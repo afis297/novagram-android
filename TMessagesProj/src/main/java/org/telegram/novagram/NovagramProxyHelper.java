@@ -9,6 +9,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SharedConfig.ProxyInfo;
 import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.utils.proxy.ProxySettings;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -48,7 +49,7 @@ public class NovagramProxyHelper {
     }
 
     public static boolean isMtproto(ProxyInfo info) {
-        return info != null && !TextUtils.isEmpty(info.address) && info.port > 0 && !TextUtils.isEmpty(info.secret) && isValidMtprotoSecret(info.secret);
+        return info != null && !TextUtils.isEmpty(info.settings.getAddress()) && info.settings.getPort() > 0 && !TextUtils.isEmpty(info.settings.getSecret()) && isValidMtprotoSecret(info.settings.getSecret());
     }
 
     public static List<ProxyInfo> parseMtprotoProxies(String text) {
@@ -292,14 +293,14 @@ public class NovagramProxyHelper {
     }
 
     public static String getProxyKey(ProxyInfo p) {
-        if (p == null || TextUtils.isEmpty(p.address)) {
+        if (p == null || TextUtils.isEmpty(p.settings.getAddress())) {
             return "";
         }
-        String addr = p.address.trim().toLowerCase();
+        String addr = p.settings.getAddress().trim().toLowerCase();
         while (addr.endsWith(".")) {
             addr = addr.substring(0, addr.length() - 1);
         }
-        return addr + ":" + p.port;
+        return addr + ":" + p.settings.getPort();
     }
 
     public static int deduplicateProxies() {
@@ -315,17 +316,24 @@ public class NovagramProxyHelper {
         ProxyInfo newCurrent = SharedConfig.currentProxy;
 
         for (ProxyInfo p : SharedConfig.proxyList) {
-            if (p == null || TextUtils.isEmpty(p.address) || p.port <= 0) {
+            if (p == null || TextUtils.isEmpty(p.settings.getAddress()) || p.settings.getPort() <= 0) {
                 removed++;
                 modified = true;
                 continue;
             }
-            String addr = p.address.trim();
+            String addr = p.settings.getAddress().trim();
             if (addr.endsWith(".")) {
                 while (addr.endsWith(".")) {
                     addr = addr.substring(0, addr.length() - 1);
                 }
-                p.address = addr;
+                p.settings = ProxySettings.builder()
+                        .setAddress(addr)
+                        .setPort(p.settings.getPort())
+                        .setUser(p.settings.getUser())
+                        .setPassword(p.settings.getPassword())
+                        .setSecret(p.settings.getSecret())
+                        .setType(p.settings.getType())
+                        .build();
                 modified = true;
             }
 
@@ -470,7 +478,7 @@ public class NovagramProxyHelper {
                 ProxyInfo best = findBestProxyForNetwork(wifi);
                 if (best != null && best != current) {
                     SharedConfig.currentProxy = best;
-                    ConnectionsManager.setProxySettings(true, best.address, best.port, best.username, best.password, best.secret);
+                    ConnectionsManager.setProxySettings(true, best.settings);
                     SharedConfig.saveProxyList();
                     return best;
                 }

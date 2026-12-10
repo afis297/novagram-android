@@ -288,7 +288,7 @@ public class NovagramServers {
             return true;
         }
         MessagesController mc = MessagesController.getInstance(accountNum);
-        return !mc.premiumLocked || !mc.starsLocked;
+        return !mc.premiumPurchaseBlocked() || mc.starsPurchaseAvailable();
     }
 
     /**

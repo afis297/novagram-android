@@ -225,7 +225,7 @@ public class NovagramScanner {
     private static ProxyInfo findProxyByEndpoint(String host, int port) {
         String normalized = normalizeHost(host);
         for (ProxyInfo info : SharedConfig.proxyList) {
-            if (info != null && info.port == port && normalizeHost(info.address).equals(normalized)) {
+            if (info != null && info.settings.getPort() == port && normalizeHost(info.settings.getAddress()).equals(normalized)) {
                 return info;
             }
         }
@@ -312,7 +312,7 @@ public class NovagramScanner {
                                 return;
                             }
                             activeThreads.incrementAndGet();
-                            long ping = testProxyTcp(candidate.address, candidate.port, 2000);
+                            long ping = testProxyTcp(candidate.settings.getAddress(), candidate.settings.getPort(), 2000);
                             int tested = testedCount.incrementAndGet();
                             if (ping > 0 && scanning.get()) {
                                 candidate.ping = ping;
@@ -330,7 +330,7 @@ public class NovagramScanner {
 
                                 int alive = aliveCount.incrementAndGet();
                                 AndroidUtilities.runOnUIThread(() -> {
-                                    ProxyInfo existing = findProxyByEndpoint(candidate.address, candidate.port);
+                                    ProxyInfo existing = findProxyByEndpoint(candidate.settings.getAddress(), candidate.settings.getPort());
                                     if (existing == null) {
                                         candidate.source = "scanner";
                                         SharedConfig.addProxy(candidate);
