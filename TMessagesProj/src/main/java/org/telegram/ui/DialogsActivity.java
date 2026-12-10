@@ -3517,9 +3517,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             } else {
                 statusDrawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(null, dp(26));
                 statusDrawable.center = true;
-                // Show the current account's server name in the header instead of "Telegram".
-                String serverName = org.telegram.owpengram.OwpengramServers.serverNameForAccount(currentAccount);
-                actionBar.setTitle(serverName != null ? serverName : getString(R.string.AppName), statusDrawable);
+                // Show custom title or current account's server name in the header instead of "Telegram".
+                String serverName = org.telegram.novagram.NovagramServers.serverNameForAccount(currentAccount);
+                String customTitle = org.telegram.novagram.NovagramConfig.customDialogsTitle;
+                String headerTitle = !android.text.TextUtils.isEmpty(customTitle) ? customTitle : (serverName != null ? serverName : getString(R.string.AppName));
+                actionBar.setTitle(headerTitle, statusDrawable);
                 updateStatus(UserConfig.getInstance(currentAccount).getCurrentUser(), false);
             }
             if (folderId == 0) {
@@ -7040,6 +7042,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         if (!onlySelect && folderId == 0 && communityId == 0) {
             getMediaDataController().checkStickers(MediaDataController.TYPE_EMOJI);
+            if (actionBar != null && statusDrawable != null) {
+                String serverName = org.telegram.novagram.NovagramServers.serverNameForAccount(currentAccount);
+                String customTitle = org.telegram.novagram.NovagramConfig.customDialogsTitle;
+                String headerTitle = !android.text.TextUtils.isEmpty(customTitle) ? customTitle : (serverName != null ? serverName : getString(R.string.AppName));
+                actionBar.setTitle(headerTitle, statusDrawable);
+            }
         }
         if (searchViewPager != null) {
             searchViewPager.onResume();
@@ -13769,19 +13777,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 io.dismiss();
                 presentFragment(new ProxyListActivity());
             });
-
-            final SharedPreferences preferences = ApplicationLoader.applicationContext
-                    .getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
-
-            final String proxyAddress = preferences.getString("proxy_ip", "");
-            final boolean proxyEnabled = preferences.getBoolean("proxy_enabled", false);
-            final boolean proxyVisible = proxyEnabled && !TextUtils.isEmpty(proxyAddress)
-                    || getMessagesController().blockedCountry && !SharedConfig.proxyList.isEmpty();
-
-            if (proxyVisible) {
-                io.addGap();
-                io.add(proxyMenuSubItem);
-            }
+            // Always reachable: the item used to appear only once a proxy was already configured,
+            // so there was no way to add one from the menu.
+            io.addGap();
+            io.add(proxyMenuSubItem);
         }
 
         io.show();

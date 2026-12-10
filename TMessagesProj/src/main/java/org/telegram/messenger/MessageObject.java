@@ -223,6 +223,7 @@ public class MessageObject {
     public int dateKeyInt;
     public String monthKey;
     public boolean deleted;
+    public boolean isDeleted;
     public boolean deletedByThanos;
     public float audioProgress;
     public float forceSeekTo = -1;
@@ -1921,6 +1922,7 @@ public class MessageObject {
 
         currentAccount = accountNum;
         messageOwner = message;
+        isDeleted = message != null && (message.isDeleted || (currentAccount >= 0 && MessagesStorage.getInstance(currentAccount).isMessageDeleted(message.id)));
         replyMessageObject = replyToMessage;
         eventId = eid;
         wasUnread = !messageOwner.out && messageOwner.unread;
@@ -6073,6 +6075,13 @@ public class MessageObject {
                     messageText = messageOwner.message;
                 }
             }
+        }
+
+        if (messageOwner != null && org.telegram.novagram.NovagramE2EE.isEncrypted(messageOwner.message)) {
+            long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
+            long peerId = getDialogId();
+            String dec = org.telegram.novagram.NovagramE2EE.decryptMessage(ownerId, peerId, messageOwner.message);
+            messageText = "🔒 " + dec;
         }
 
         if (messageText == null) {
@@ -11598,7 +11607,7 @@ public class MessageObject {
     public boolean canForwardMessage() {
         if (isQuickReply()) return false;
         if (type == TYPE_GIFT_STARS || type == TYPE_GIFT_THEME_UPDATE || type == TYPE_SUGGEST_BIRTHDAY || type == TYPE_GIFT_OFFER || type == TYPE_SHARING_OFFER || type == TYPE_COMMUNITY_CHANGED) return false;
-        return !(messageOwner instanceof TLRPC.TL_message_secret) && !needDrawBluredPreview() && !isLiveLocation() && type != MessageObject.TYPE_PHONE_CALL && !isSponsored() && !messageOwner.noforwards;
+        return !(messageOwner instanceof TLRPC.TL_message_secret) && !needDrawBluredPreview() && !isLiveLocation() && type != MessageObject.TYPE_PHONE_CALL && !isSponsored() && (!messageOwner.noforwards || org.telegram.novagram.NovagramConfig.allowCopyProtected);
     }
 
     public boolean canEditMedia() {

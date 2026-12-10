@@ -1,4 +1,4 @@
-package org.telegram.owpengram;
+package org.telegram.novagram;
 
 import java.util.HashMap;
 import java.util.Map;

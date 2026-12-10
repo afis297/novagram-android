@@ -26,8 +26,8 @@ public class BuildVars {
     public static boolean NO_SCOPED_STORAGE = Build.VERSION.SDK_INT <= 29;
     public static String BUILD_VERSION_STRING = BuildConfig.BUILD_VERSION_STRING;
 
-    public static int APP_ID = 3893395;
-    public static String APP_HASH = "e2adbe11ee0f092ced6043c4e051fdda";
+    public static int APP_ID = 17349;
+    public static String APP_HASH = "344583e4ff741c16567bb344f97b7752";
 
     // SafetyNet key for Google Identity SDK, set it to empty to disable
     public static String SAFETYNET_KEY = "AIzaSyDqt8P-7F7CPCseMkOiVRgb1LY8RN1bvH8";
@@ -37,7 +37,7 @@ public class BuildVars {
 
     public static String HUAWEI_APP_ID = "101184875";
 
-    // OwpenGram has no FCM push infra — keep MTProto alive in background via foreground service.
+    // Novagram has no FCM push infra — keep MTProto alive in background via foreground service.
     public static boolean FORCE_BACKGROUND_WORK = true;
 
     // You can use this flag to disable Google Play Billing (If you're making fork and want it to be in Google Play)

@@ -160,10 +160,14 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     private int raiseToListenRow;
     private int nextMediaTapRow;
     private int sendByEnterRow;
+    private int showSecondsRow;
+    private int confirmSendMediaRow;
     private int saveToGalleryOption1Row;
     private int saveToGalleryOption2Row;
     private int saveToGallerySectionRow;
     private int distanceRow;
+    private int stickerSizeRow;
+    private int gifSizeRow;
     private int searchEngineRow;
     private int bluetoothScoRow;
     private int enableAnimationsRow;
@@ -590,10 +594,14 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         raiseToListenRow = -1;
         nextMediaTapRow = -1;
         sendByEnterRow = -1;
+        showSecondsRow = -1;
+        confirmSendMediaRow = -1;
         saveToGalleryOption1Row = -1;
         saveToGalleryOption2Row = -1;
         saveToGallerySectionRow = -1;
         distanceRow = -1;
+        stickerSizeRow = -1;
+        gifSizeRow = -1;
         searchEngineRow = -1;
         bluetoothScoRow = -1;
         settings2Row = -1;
@@ -705,6 +713,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             }
             sendByEnterRow = rowCount++;
             distanceRow = rowCount++;
+            stickerSizeRow = rowCount++;
+            gifSizeRow = rowCount++;
+            showSecondsRow = rowCount++;
+            confirmSendMediaRow = rowCount++;
             otherSectionRow = rowCount++;
         } else {
             nightDisabledRow = rowCount++;  // TYPE_THEME_TYPE
@@ -1127,6 +1139,16 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 if (view instanceof TextCheckCell) {
                     ((TextCheckCell) view).setChecked(!send);
                 }
+            } else if (position == showSecondsRow) {
+                org.telegram.novagram.NovagramConfig.setShowSecondsInMessages(!org.telegram.novagram.NovagramConfig.showSecondsInMessages);
+                if (view instanceof TextCheckCell) {
+                    ((TextCheckCell) view).setChecked(org.telegram.novagram.NovagramConfig.showSecondsInMessages);
+                }
+            } else if (position == confirmSendMediaRow) {
+                org.telegram.novagram.NovagramConfig.setConfirmSendMediaMessages(!org.telegram.novagram.NovagramConfig.confirmSendMediaMessages);
+                if (view instanceof TextCheckCell) {
+                    ((TextCheckCell) view).setChecked(org.telegram.novagram.NovagramConfig.confirmSendMediaMessages);
+                }
             } else if (position == raiseToSpeakRow) {
                 SharedConfig.toggleRaiseToSpeak();
                 if (view instanceof TextCheckCell) {
@@ -1202,6 +1224,36 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         .create();
                 dialogRef.set(dialog);
                 showDialog(dialog);
+            } else if (position == stickerSizeRow || position == gifSizeRow) {
+                if (getParentActivity() == null) {
+                    return;
+                }
+                final boolean isSticker = (position == stickerSizeRow);
+                final float[] scales = new float[]{0.70f, 0.85f, 1.0f, 1.30f, 1.60f};
+                final String[] titles = new String[]{"70% (Small)", "85%", "100% (Default)", "130% (Large)", "160% (Huge)"};
+                float currentScale = isSticker ? org.telegram.novagram.NovagramConfig.stickerScale : org.telegram.novagram.NovagramConfig.gifScale;
+                int selected = 2;
+                for (int i = 0; i < scales.length; i++) {
+                    if (Math.abs(scales[i] - currentScale) < 0.05f) {
+                        selected = i;
+                        break;
+                    }
+                }
+                AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                builder.setTitle(isSticker ? "Sticker size" : "GIF size");
+                builder.setItems(titles, (dialog, which) -> {
+                    if (isSticker) {
+                        org.telegram.novagram.NovagramConfig.setStickerScale(scales[which]);
+                    } else {
+                        org.telegram.novagram.NovagramConfig.setGifScale(scales[which]);
+                    }
+                    RecyclerView.ViewHolder h = listView.findViewHolderForAdapterPosition(position);
+                    if (h != null) {
+                        listAdapter.onBindViewHolder(h, position);
+                    }
+                });
+                builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+                showDialog(builder.create());
             } else if (position == searchEngineRow) {
                 if (getParentActivity() == null) {
                     return;
@@ -2514,6 +2566,12 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         }
                         cell.setTextAndValue(getString("DistanceUnits", R.string.DistanceUnits), value, updateDistance, otherSectionRow >= 0);
                         updateDistance = false;
+                    } else if (position == stickerSizeRow) {
+                        int pct = Math.round(org.telegram.novagram.NovagramConfig.stickerScale * 100);
+                        cell.setTextAndValue("Sticker size", pct + "%", otherSectionRow >= 0);
+                    } else if (position == gifSizeRow) {
+                        int pct = Math.round(org.telegram.novagram.NovagramConfig.gifScale * 100);
+                        cell.setTextAndValue("GIF size", pct + "%", otherSectionRow >= 0);
                     } else if (position == searchEngineRow) {
                         cell.setTextAndValue(getString(R.string.SearchEngine), SearchEngine.getCurrent().name, updateSearchEngine, false);
                     } else if (position == bluetoothScoRow) {
@@ -2605,6 +2663,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     } else if (position == sendByEnterRow) {
                         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
                         textCheckCell.setTextAndCheck(getString("SendByEnter", R.string.SendByEnter), preferences.getBoolean("send_by_enter", false), true);
+                    } else if (position == showSecondsRow) {
+                        textCheckCell.setTextAndCheck(LocaleController.getString(R.string.NovagramShowSeconds), org.telegram.novagram.NovagramConfig.showSecondsInMessages, true);
+                    } else if (position == confirmSendMediaRow) {
+                        textCheckCell.setTextAndCheck(LocaleController.getString(R.string.NovagramConfirmMedia), org.telegram.novagram.NovagramConfig.confirmSendMediaMessages, false);
                     } else if (position == raiseToSpeakRow) {
                         textCheckCell.setTextAndValueAndCheck(getString("RaiseToSpeak", R.string.RaiseToSpeak), getString("RaiseToSpeakInfo", R.string.RaiseToSpeakInfo), SharedConfig.raiseToSpeak, true, true);
                     } else if (position == raiseToListenRow) {
@@ -2731,6 +2793,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         @Override
         public int getItemViewType(int position) {
             if (position == scheduleFromRow || position == distanceRow ||
+                    position == stickerSizeRow || position == gifSizeRow ||
                     position == scheduleToRow || position == scheduleUpdateLocationRow ||
                     position == contactsReimportRow || position == contactsSortRow ||
                     position == bluetoothScoRow || position == searchEngineRow) {
@@ -2752,7 +2815,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 return TYPE_HEADER;
             } else if (position == automaticBrightnessRow) {
                 return TYPE_BRIGHTNESS;
-            } else if (position == scheduleLocationRow || position == sendByEnterRow ||
+            } else if (position == scheduleLocationRow || position == sendByEnterRow || position == showSecondsRow || position == confirmSendMediaRow ||
                     position == raiseToSpeakRow || position == raiseToListenRow || position == pauseOnRecordRow ||
                     position == directShareRow || position == chatBlurRow || position == pauseOnMediaRow || position == nextMediaTapRow || position == sensitiveContentRow) {
                 return TYPE_TEXT_CHECK;

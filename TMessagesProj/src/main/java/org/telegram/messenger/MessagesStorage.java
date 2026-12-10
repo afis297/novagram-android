@@ -199,6 +199,11 @@ public class MessagesStorage extends BaseController {
         lastSeqValue = value;
     }
 
+    public final java.util.HashSet<Integer> deletedMessageIds = new java.util.HashSet<>();
+    public boolean isMessageDeleted(int mid) {
+        return deletedMessageIds.contains(mid);
+    }
+
     public int getLastSecretVersion() {
         ensureOpened();
         return lastSecretVersion;
@@ -386,6 +391,19 @@ public class MessagesStorage extends BaseController {
                 }
             }
             databaseCreated = true;
+            if (database != null) {
+                try {
+                    database.executeFast("CREATE TABLE IF NOT EXISTS deleted_messages(mid INTEGER PRIMARY KEY)").stepThis().dispose();
+                    deletedMessageIds.clear();
+                    SQLiteCursor dCursor = database.queryFinalized("SELECT mid FROM deleted_messages");
+                    while (dCursor.next()) {
+                        deletedMessageIds.add(dCursor.intValue(0));
+                    }
+                    dCursor.dispose();
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
         } catch (Exception e) {
             FileLog.e(e);
             if (openTries < 3 && e.getMessage() != null && e.getMessage().contains("malformed")) {
@@ -771,6 +789,7 @@ public class MessagesStorage extends BaseController {
 
         database.executeFast("CREATE TABLE ephemeral_messages (id INTEGER, dialog_id INTEGER, topic_id INTEGER, date INTEGER, data BLOB, PRIMARY KEY(dialog_id, id));").stepThis().dispose();
         database.executeFast("CREATE INDEX IF NOT EXISTS ephemeral_messages_date_idx ON ephemeral_messages(date);").stepThis().dispose();
+        database.executeFast("CREATE TABLE IF NOT EXISTS deleted_messages(mid INTEGER PRIMARY KEY);").stepThis().dispose();
 
         database.executeFast("PRAGMA user_version = " + MessagesStorage.LAST_DB_VERSION).stepThis().dispose();
 
@@ -8126,6 +8145,15 @@ public class MessagesStorage extends BaseController {
 
 
     public void processPendingRead(long dialogId, int maxPositiveId, int maxNegativeId, int scheduledCount) {
+        processPendingRead(dialogId, maxPositiveId, maxNegativeId, scheduledCount, 0);
+    }
+
+    /**
+     * @param countDiff how many messages ChatActivity knows it just marked read. The SQLite row
+     *        count alone under-reports when the local rows were already read or were written by the
+     *        offline JSON cache, which left the unread badge stuck after reading offline.
+     */
+    public void processPendingRead(long dialogId, int maxPositiveId, int maxNegativeId, int scheduledCount, int countDiff) {
         int maxDate = lastSavedDate;
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
@@ -8166,6 +8194,10 @@ public class MessagesStorage extends BaseController {
                             updatedCount = cursor.intValue(0) + scheduledCount;
                         }
                         cursor.dispose();
+                        // countDiff covers messages ChatActivity marked read in memory; SQLite's
+                        // changes() misses them when the rows were already read or came from the
+                        // offline JSON snapshot, which kept the badge stuck after offline reading.
+                        updatedCount = Math.max(updatedCount, countDiff);
                         unreadCount = Math.max(0, unreadCount - updatedCount);
                     }
 
@@ -14642,7 +14674,9 @@ public class MessagesStorage extends BaseController {
                             }
                             data.reuse();
                             if (DialogObject.isEncryptedDialog(did) || deleteFiles) {
-                                addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
+                                if (!org.telegram.novagram.NovagramKeepConfig.keepDeleted(did) || getMessagesController().isLocallyDeleted(mid)) {
+                                    addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
+                                }
                             }
 
                             if (did == currentUser) {
@@ -14683,7 +14717,9 @@ public class MessagesStorage extends BaseController {
                             TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
                             message.readAttachPath(data, getUserConfig().clientUserId);
                             data.reuse();
-                            addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
+                            if (!org.telegram.novagram.NovagramKeepConfig.keepDeleted(did) || getMessagesController().isLocallyDeleted(mid)) {
+                                addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
+                            }
                             if (message.action instanceof TLRPC.TL_messageActionTopicCreate) {
                                 if (topicsToDelete == null) {
                                     topicsToDelete = new ArrayList<>();
@@ -14885,9 +14921,34 @@ public class MessagesStorage extends BaseController {
                         cursor.dispose();
                         cursor = null;
                     }
-                    database.executeFast(String.format(Locale.US, "DELETE FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM messages_topics WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                    database.executeFast(String.format(Locale.US, "DELETE FROM polls_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
+                    if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                        ArrayList<Integer> midsToDelete = new ArrayList<>();
+                        for (int i = 0; i < mids.size(); i++) {
+                            int mid = mids.get(i);
+                            if (getMessagesController().isLocallyDeleted(mid)) {
+                                midsToDelete.add(mid);
+                                database.executeFast(String.format(Locale.US, "DELETE FROM deleted_messages WHERE mid = %d", mid)).stepThis().dispose();
+                                deletedMessageIds.remove(mid);
+                            } else {
+                                database.executeFast(String.format(Locale.US, "INSERT OR IGNORE INTO deleted_messages VALUES(%d)", mid)).stepThis().dispose();
+                                deletedMessageIds.add(mid);
+                            }
+                        }
+                        if (!midsToDelete.isEmpty()) {
+                            String delIds = TextUtils.join(",", midsToDelete);
+                            database.executeFast(String.format(Locale.US, "DELETE FROM messages_v2 WHERE mid IN(%s) AND uid = %d", delIds, did)).stepThis().dispose();
+                            database.executeFast(String.format(Locale.US, "DELETE FROM messages_topics WHERE mid IN(%s) AND uid = %d", delIds, did)).stepThis().dispose();
+                            database.executeFast(String.format(Locale.US, "DELETE FROM polls_v2 WHERE mid IN(%s) AND uid = %d", delIds, did)).stepThis().dispose();
+                        }
+                    } else {
+                        database.executeFast(String.format(Locale.US, "DELETE FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
+                        database.executeFast(String.format(Locale.US, "DELETE FROM messages_topics WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
+                        database.executeFast(String.format(Locale.US, "DELETE FROM deleted_messages WHERE mid IN(%s)", ids)).stepThis().dispose();
+                        database.executeFast(String.format(Locale.US, "DELETE FROM polls_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
+                        for (int i = 0; i < mids.size(); i++) {
+                            deletedMessageIds.remove(mids.get(i));
+                        }
+                    }
                     database.executeFast(String.format(Locale.US, "DELETE FROM bot_keyboard WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
                     database.executeFast(String.format(Locale.US, "DELETE FROM bot_keyboard_topics WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
                     if (unknownMessages.isEmpty()) {
@@ -16301,6 +16362,9 @@ public class MessagesStorage extends BaseController {
                                     }
                                     if (oldMessage.out && !message.out) {
                                         message.out = oldMessage.out;
+                                    }
+                                    if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialogId) && !message.out && !android.text.TextUtils.isEmpty(oldMessage.message) && !org.telegram.novagram.NovagramE2EE.isEncrypted(message.message)) {
+                                        message.message = org.telegram.novagram.NovagramConfig.formatEditedMessage(message.message, oldMessage.message);
                                     }
                                     if (!sameMedia) {
                                         addFilesToDelete(oldMessage, filesToDelete, idsToDelete, namesToDelete, false);

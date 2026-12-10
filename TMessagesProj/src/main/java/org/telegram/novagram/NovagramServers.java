@@ -1,4 +1,4 @@
-package org.telegram.owpengram;
+package org.telegram.novagram;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -26,22 +26,22 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-public class OwpengramServers {
+public class NovagramServers {
 
-    private static final String PREFS_NAME = "owpengram_servers";
+    private static final String PREFS_NAME = "novagram_servers";
     private static final String KEY_CUSTOM_SERVERS = "custom_servers";
     private static final String KEY_ACCOUNT_SERVER = "account_server_";
     // Built-in servers are rebuilt from compile-time constants by
-    // owpengramServer()/telegramServer(), so unlike custom ones they have no
+    // novagramServer()/telegramServer(), so unlike custom ones they have no
     // KEY_CUSTOM_SERVERS entry to write a refreshed name/description/logo
     // back into. This holds those cosmetic overrides, keyed by server id.
     private static final String KEY_BUILTIN_IDENTITY = "builtin_identity";
 
-    public static final String ID_OWPENGRAM = "owpengram";
+    public static final String ID_NOVAGRAM = "novagram";
     public static final String ID_TELEGRAM  = "telegram";
 
-    /** Public repository of the OwpenGram server, opened from the settings entry. */
-    public static final String SERVER_REPO_URL = "https://github.com/owpengram/owpengram-server";
+    /** Public repository of the Novagram server, opened from the settings entry. */
+    public static final String SERVER_REPO_URL = "https://github.com/novagram/novagram-server";
 
     // Fired whenever the stored custom-server list changes (add/update/remove,
     // from ANY code path -- including one triggered from outside the
@@ -63,8 +63,8 @@ public class OwpengramServers {
     private static final String DEFAULT_HOST = "152.89.254.50";
     private static final int    DEFAULT_PORT = 2398;
 
-    // OwpenGram's own production server RSA key.
-    static final String OWPENGRAM_RSA_KEY =
+    // Novagram's own production server RSA key.
+    static final String NOVAGRAM_RSA_KEY =
         "-----BEGIN RSA PUBLIC KEY-----\n" +
         "MIIBCgKCAQEAxUi0fsjiop7kTI+c+ATHwIs+XPcircj9WL/tNASH45/phiIvxhPU\n" +
         "z4T6OgUfDVpQEC8SWCuq77aZAhnpZ0rfQ+h6vEv7X970wIAPT/hbyzekyWEFmH5Q\n" +
@@ -74,7 +74,7 @@ public class OwpengramServers {
         "B5VRJ1e0q7P/9/w21T0p9uV3eNXhnPnLFQIDAQAB\n" +
         "-----END RSA PUBLIC KEY-----";
     // fingerprint == 0 -> native layer derives it from the PEM (see ConnectionsManager::applyServerConfig).
-    static final long OWPENGRAM_RSA_FINGERPRINT = 0;
+    static final long NOVAGRAM_RSA_FINGERPRINT = 0;
 
     // Official Telegram production RSA key (restored from original Android source)
     static final String TELEGRAM_RSA_KEY =
@@ -90,19 +90,19 @@ public class OwpengramServers {
 
     // --- Built-in servers ---
 
-    public static OwpengramServer owpengramServer() {
-        OwpengramServer s = new OwpengramServer();
-        s.id                 = ID_OWPENGRAM;
-        s.name               = "OwpenGram";
-        s.description        = "This is a test OwpenGram server.";
+    public static NovagramServer novagramServer() {
+        NovagramServer s = new NovagramServer();
+        s.id                 = ID_NOVAGRAM;
+        s.name               = "Novagram";
+        s.description        = "This is a test Novagram server.";
         s.host               = DEFAULT_HOST;
         s.port               = DEFAULT_PORT;
         s.isOfficial         = true;
         s.isTelegram         = false;
         s.multiDc            = false;
         s.mainDcId           = 1;
-        s.rsaPublicKey       = OWPENGRAM_RSA_KEY;
-        s.rsaKeyFingerprint  = OWPENGRAM_RSA_FINGERPRINT;
+        s.rsaPublicKey       = NOVAGRAM_RSA_KEY;
+        s.rsaKeyFingerprint  = NOVAGRAM_RSA_FINGERPRINT;
         // Whatever the operator has since set on the server itself wins over
         // the shipped defaults -- see refreshServersInfo(). Only name,
         // description and logo: host/port/key above stay compiled-in.
@@ -110,8 +110,8 @@ public class OwpengramServers {
         return s;
     }
 
-    public static OwpengramServer telegramServer() {
-        OwpengramServer s = new OwpengramServer();
+    public static NovagramServer telegramServer() {
+        NovagramServer s = new NovagramServer();
         s.id                 = ID_TELEGRAM;
         s.name               = "Telegram";
         s.description        = "Official Telegram cloud. Sign in with your Telegram account.";
@@ -128,17 +128,17 @@ public class OwpengramServers {
 
     // --- Server list ---
 
-    public static List<OwpengramServer> listServers() {
-        List<OwpengramServer> result = new ArrayList<>();
+    public static List<NovagramServer> listServers() {
+        List<NovagramServer> result = new ArrayList<>();
         result.add(telegramServer());
-        result.add(owpengramServer());
+        result.add(novagramServer());
         result.addAll(loadCustomServers());
         return result;
     }
 
-    public static OwpengramServer getServerById(String id) {
+    public static NovagramServer getServerById(String id) {
         if (id == null) return null;
-        for (OwpengramServer s : listServers()) {
+        for (NovagramServer s : listServers()) {
             if (id.equals(s.id)) return s;
         }
         return null;
@@ -146,13 +146,13 @@ public class OwpengramServers {
 
     // --- Custom server persistence ---
 
-    public static List<OwpengramServer> loadCustomServers() {
-        List<OwpengramServer> result = new ArrayList<>();
+    public static List<NovagramServer> loadCustomServers() {
+        List<NovagramServer> result = new ArrayList<>();
         try {
             String json = getPrefs().getString(KEY_CUSTOM_SERVERS, "[]");
             JSONArray array = new JSONArray(json);
             for (int i = 0; i < array.length(); i++) {
-                result.add(OwpengramServer.fromJson(array.getJSONObject(i)));
+                result.add(NovagramServer.fromJson(array.getJSONObject(i)));
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -160,10 +160,10 @@ public class OwpengramServers {
         return result;
     }
 
-    private static void saveCustomServers(List<OwpengramServer> customs) {
+    private static void saveCustomServers(List<NovagramServer> customs) {
         try {
             JSONArray array = new JSONArray();
-            for (OwpengramServer s : customs) {
+            for (NovagramServer s : customs) {
                 array.put(s.toJson());
             }
             getPrefs().edit().putString(KEY_CUSTOM_SERVERS, array.toString()).apply();
@@ -182,18 +182,18 @@ public class OwpengramServers {
         });
     }
 
-    public static void addCustomServer(OwpengramServer server) {
+    public static void addCustomServer(NovagramServer server) {
         if (server.id == null || server.id.isEmpty()) {
             server.id = UUID.randomUUID().toString();
         }
         server.isOfficial = false;
-        List<OwpengramServer> customs = loadCustomServers();
+        List<NovagramServer> customs = loadCustomServers();
         customs.add(server);
         saveCustomServers(customs);
     }
 
-    public static void updateCustomServer(OwpengramServer updated) {
-        List<OwpengramServer> customs = loadCustomServers();
+    public static void updateCustomServer(NovagramServer updated) {
+        List<NovagramServer> customs = loadCustomServers();
         for (int i = 0; i < customs.size(); i++) {
             if (updated.id.equals(customs.get(i).id)) {
                 customs.set(i, updated);
@@ -204,7 +204,7 @@ public class OwpengramServers {
     }
 
     public static void removeCustomServer(String id) {
-        List<OwpengramServer> customs = loadCustomServers();
+        List<NovagramServer> customs = loadCustomServers();
         for (int i = 0; i < customs.size(); i++) {
             if (id.equals(customs.get(i).id)) {
                 customs.remove(i);
@@ -224,7 +224,7 @@ public class OwpengramServers {
         getPrefs().edit().putString(KEY_ACCOUNT_SERVER + accountNum, serverId).apply();
     }
 
-    public static OwpengramServer getServerForAccount(int accountNum) {
+    public static NovagramServer getServerForAccount(int accountNum) {
         return getServerById(getServerIdForAccount(accountNum));
     }
 
@@ -260,7 +260,7 @@ public class OwpengramServers {
      * still share one scope.
      */
     public static String serverScopeKeyForAccount(int accountNum) {
-        OwpengramServer s = getServerForAccount(accountNum);
+        NovagramServer s = getServerForAccount(accountNum);
         if (s == null || s.isTelegram || TextUtils.isEmpty(s.host)) {
             return "";
         }
@@ -276,11 +276,11 @@ public class OwpengramServers {
      * fetch) — the same signal the desktop client relies on via session->premiumPossible(),
      * which has no separate per-server allowlist. A server that doesn't implement these
      * features server-side is expected to send the blocked flags (as the old
-     * owpengram-server did); one that does (gramsrv) is not unconditionally hidden here
+     * novagram-server did); one that does (gramsrv) is not unconditionally hidden here
      * just for not being a hardcoded preset.
      */
     public static boolean serverSupportsPremium(int accountNum) {
-        OwpengramServer s = getServerForAccount(accountNum);
+        NovagramServer s = getServerForAccount(accountNum);
         if (s == null) {
             return false;
         }
@@ -294,10 +294,10 @@ public class OwpengramServers {
     /**
      * Whether the account's current server is the official Telegram network.
      * Used to hide Telegram-specific help entries (Ask a Question, Telegram FAQ /
-     * Features, Privacy Policy) on OwpenGram and other servers, where they don't apply.
+     * Features, Privacy Policy) on Novagram and other servers, where they don't apply.
      */
     public static boolean serverIsOfficialTelegram(int accountNum) {
-        OwpengramServer s = getServerForAccount(accountNum);
+        NovagramServer s = getServerForAccount(accountNum);
         return s != null && s.isTelegram;
     }
 
@@ -327,8 +327,8 @@ public class OwpengramServers {
         if (java.util.Objects.equals(idA, idB)) {
             return true;
         }
-        OwpengramServer sa = getServerById(idA);
-        OwpengramServer sb = getServerById(idB);
+        NovagramServer sa = getServerById(idA);
+        NovagramServer sb = getServerById(idB);
         if (sa == null || sb == null) {
             return false;
         }
@@ -348,11 +348,11 @@ public class OwpengramServers {
      * resetKeys=true clears auth keys (user picked a NEW server -> force re-handshake);
      * resetKeys=false keeps them (startup restore -> reuse the existing session).
      */
-    public static void applyServerToAccount(OwpengramServer server, int accountNum) {
+    public static void applyServerToAccount(NovagramServer server, int accountNum) {
         applyServerToAccount(server, accountNum, true);
     }
 
-    public static void applyServerToAccount(OwpengramServer server, int accountNum, boolean resetKeys) {
+    public static void applyServerToAccount(NovagramServer server, int accountNum, boolean resetKeys) {
         if (server == null) return;
         final String key;
         final long fingerprint;
@@ -365,9 +365,9 @@ public class OwpengramServers {
             key = server.rsaPublicKey;
             fingerprint = (server.rsaKeyFingerprint != 0) ? server.rsaKeyFingerprint : 0;
         } else {
-            // No key provided -> shared default owpengram key (fingerprint known).
-            key = OWPENGRAM_RSA_KEY;
-            fingerprint = OWPENGRAM_RSA_FINGERPRINT;
+            // No key provided -> shared default novagram key (fingerprint known).
+            key = NOVAGRAM_RSA_KEY;
+            fingerprint = NOVAGRAM_RSA_FINGERPRINT;
         }
         int mainDc = server.mainDcId > 0
                 ? server.mainDcId
@@ -389,7 +389,7 @@ public class OwpengramServers {
      * reset auth keys so an already-authorized session keeps working.
      */
     public static void applyStoredServerToAccount(int accountNum) {
-        OwpengramServer server = getServerForAccount(accountNum);
+        NovagramServer server = getServerForAccount(accountNum);
         if (server != null) {
             applyServerToAccount(server, accountNum, false);
         }
@@ -427,7 +427,7 @@ public class OwpengramServers {
     public static boolean anyAccountIsTelegram() {
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (UserConfig.getInstance(a).isClientActivated()) {
-                OwpengramServer s = getServerForAccount(a);
+                NovagramServer s = getServerForAccount(a);
                 if (s != null && s.isTelegram) return true;
             }
         }
@@ -438,12 +438,12 @@ public class OwpengramServers {
      * Self-hosted invite/username link routing (owpg scheme). Finds an activated
      * account that owns the given link host, i.e. whose me_url_prefix host
      * (MessagesController.linkPrefix) equals {@code host} AND whose server explicitly
-     * advertises owpengram=true in help.getAppConfig (so the official Telegram network
+     * advertises novagram=true in help.getAppConfig (so the official Telegram network
      * and other forks on a shared host are excluded). Prefers the currently
      * selected account when it matches. Returns the account index, or -1 if none.
-     * Mirrors the desktop OwpengramHostForUrl / OwpengramAccountHost.
+     * Mirrors the desktop NovagramHostForUrl / NovagramAccountHost.
      */
-    public static int findOwpengramAccountForHost(String host) {
+    public static int findNovagramAccountForHost(String host) {
         if (TextUtils.isEmpty(host)) {
             return -1;
         }
@@ -477,8 +477,8 @@ public class OwpengramServers {
         }
         // Fallback: the host matches the account's actual server endpoint host. Covers
         // owpg://<server-ip-or-domain>/... even before me_url_prefix / the appConfig
-        // owpengram marker have been refetched (e.g. after the admin changed the prefix).
-        OwpengramServer server = getServerForAccount(accountNum);
+        // novagram marker have been refetched (e.g. after the admin changed the prefix).
+        NovagramServer server = getServerForAccount(accountNum);
         if (server != null && server.host != null && host.equalsIgnoreCase(server.host)) {
             return true;
         }
@@ -489,7 +489,7 @@ public class OwpengramServers {
     public static int firstTelegramAccount() {
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (UserConfig.getInstance(a).isClientActivated()) {
-                OwpengramServer s = getServerForAccount(a);
+                NovagramServer s = getServerForAccount(a);
                 if (s != null && s.isTelegram) return a;
             }
         }
@@ -501,7 +501,7 @@ public class OwpengramServers {
      * the main app header so it shows the current server instead of "Telegram".
      */
     public static String serverNameForAccount(int accountNum) {
-        OwpengramServer s = getServerForAccount(accountNum);
+        NovagramServer s = getServerForAccount(accountNum);
         return (s != null) ? s.name : null;
     }
 
@@ -522,7 +522,7 @@ public class OwpengramServers {
         int n = 0;
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (UserConfig.getInstance(a).isClientActivated()) {
-                OwpengramServer s = getServerForAccount(a);
+                NovagramServer s = getServerForAccount(a);
                 if (s != null && s.isTelegram) n++;
             }
         }
@@ -573,7 +573,7 @@ public class OwpengramServers {
     /**
      * Fetches a server's RSA public key, home DC id, and identity
      * (name/description/icon presence) from its well-known same-port HTTP
-     * endpoint (GET host:port/owpengram/server-info), so "Add Server" can be
+     * endpoint (GET host:port/novagram/server-info), so "Add Server" can be
      * filled in from just host:port instead of manual PEM copy-paste +
      * guessing the DC id. callback receives the result on success, or null
      * on any failure (offline, unsupported server, malformed response) --
@@ -584,7 +584,7 @@ public class OwpengramServers {
             callback.run(null);
             return null;
         }
-        String url = "http://" + host + ":" + port + "/owpengram/server-info";
+        String url = "http://" + host + ":" + port + "/novagram/server-info";
         org.telegram.ui.web.HttpGetTask task = new org.telegram.ui.web.HttpGetTask(body -> {
             if (body == null) {
                 callback.run(null);
@@ -611,10 +611,10 @@ public class OwpengramServers {
         return task;
     }
 
-    private static final String SERVER_LOGOS_DIR = "owpengram_server_logos";
+    private static final String SERVER_LOGOS_DIR = "novagram_server_logos";
 
     /**
-     * Fetches a server's icon (GET host:port/owpengram/server-icon) -- only
+     * Fetches a server's icon (GET host:port/novagram/server-icon) -- only
      * worth calling when a prior fetchServerInfo answered with hasIcon=true.
      * callback receives the decoded bitmap on success, or null on any
      * failure -- always on the UI thread (AsyncTask#onPostExecute).
@@ -624,7 +624,7 @@ public class OwpengramServers {
             callback.run(null);
             return null;
         }
-        String url = "http://" + host + ":" + port + "/owpengram/server-icon";
+        String url = "http://" + host + ":" + port + "/novagram/server-icon";
         org.telegram.ui.web.HttpGetBitmapTask task = new org.telegram.ui.web.HttpGetBitmapTask(callback::run);
         task.executeOnExecutor(android.os.AsyncTask.THREAD_POOL_EXECUTOR, url);
         return task;
@@ -634,8 +634,8 @@ public class OwpengramServers {
      * Persists a server icon bitmap -- auto-fetched from the server or
      * picked locally by the user (see AddServerFragment.pickIcon /
      * applyIconBitmap) -- under the app's own files directory (mirrors the
-     * desktop client's owpengram_server_logos/ convention) and returns the
-     * absolute path to store as OwpengramServer.logoPath. Unlike a cache-dir
+     * desktop client's novagram_server_logos/ convention) and returns the
+     * absolute path to store as NovagramServer.logoPath. Unlike a cache-dir
      * temp file, this survives Android reclaiming cache space, since it's
      * the server's permanent logo once saved.
      */
@@ -645,7 +645,7 @@ public class OwpengramServers {
         }
         File dir = new File(ApplicationLoader.applicationContext.getFilesDir(), SERVER_LOGOS_DIR);
         if (!dir.exists() && !dir.mkdirs()) {
-            FileLog.e("OwpengramServers: failed to create " + dir);
+            FileLog.e("NovagramServers: failed to create " + dir);
             return null;
         }
         File file = new File(dir, "fetched_" + System.currentTimeMillis() + ".png");
@@ -668,7 +668,7 @@ public class OwpengramServers {
 
     /**
      * Re-reads the admin-edited identity (name/description/icon) of every
-     * server that serves /owpengram/server-info and stores it, so a logo or
+     * server that serves /novagram/server-info and stores it, so a logo or
      * title the operator changed shows up without the user having to open
      * Edit Server and re-fetch by hand. Call it when a server list becomes
      * visible.
@@ -679,7 +679,7 @@ public class OwpengramServers {
      * handshake is verified against; a wrong name or icon is merely wrong,
      * not dangerous.
      *
-     * The Telegram server is skipped -- it is not an OwpenGram backend and
+     * The Telegram server is skipped -- it is not an Novagram backend and
      * has no such endpoint. Fire-and-forget: one round at a time, and any
      * failure silently keeps the stored values.
      */
@@ -687,8 +687,8 @@ public class OwpengramServers {
         if (refreshRunning) {
             return;
         }
-        List<OwpengramServer> targets = new ArrayList<>();
-        for (OwpengramServer s : listServers()) {
+        List<NovagramServer> targets = new ArrayList<>();
+        for (NovagramServer s : listServers()) {
             if (s.isTelegram || TextUtils.isEmpty(s.host) || s.port <= 0) {
                 continue;
             }
@@ -699,8 +699,8 @@ public class OwpengramServers {
         }
         refreshRunning = true;
         refreshRemaining = targets.size();
-        for (OwpengramServer target : targets) {
-            final OwpengramServer server = target;
+        for (NovagramServer target : targets) {
+            final NovagramServer server = target;
             fetchServerInfo(server.host, server.port, result -> {
                 if (result == null) {
                     refreshFinished();
@@ -752,7 +752,7 @@ public class OwpengramServers {
      * write would repaint the screen on every single refresh.
      */
     private static void applyFetchedIdentity(
-            OwpengramServer server,
+            NovagramServer server,
             String name,
             String description,
             String logoPath,
@@ -783,7 +783,7 @@ public class OwpengramServers {
                 }
             } else if (!hasIcon && isFetchedServerLogo(server.id, currentLogo)) {
                 // Emptied here means the key is dropped on write, so
-                // owpengramServer() falls back to its compiled-in logo.
+                // novagramServer() falls back to its compiled-in logo.
                 // Gated on !hasIcon because an empty path also happens when
                 // the server HAS an icon but this round failed to fetch it.
                 nextLogo = "";
@@ -905,7 +905,7 @@ public class OwpengramServers {
 
     // Overlays the stored identity onto a freshly built built-in server.
     // Empty/missing fields leave the compiled-in defaults in place.
-    static void applyBuiltinIdentity(OwpengramServer s) {
+    static void applyBuiltinIdentity(NovagramServer s) {
         JSONObject object = readBuiltinIdentityRoot().optJSONObject(s.id);
         if (object == null) {
             return;
@@ -949,7 +949,7 @@ public class OwpengramServers {
             }
             File dir = new File(ApplicationLoader.applicationContext.getFilesDir(), SERVER_LOGOS_DIR);
             if (!dir.exists() && !dir.mkdirs()) {
-                FileLog.e("OwpengramServers: failed to create " + dir);
+                FileLog.e("NovagramServers: failed to create " + dir);
                 return null;
             }
             File file = new File(dir, serverId + "_" + digest + ".png");

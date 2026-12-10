@@ -958,6 +958,8 @@ public class ChatActivity extends BaseFragment implements
     private boolean first = true;
     private int first_unread_id;
     private boolean loadingForward;
+    private long lastForwardLoadTime;
+    private final Runnable forwardLoadRecheckRunnable = () -> checkScrollForLoad(false);
     private MessageObject unreadMessageObject;
     private MessageObject scrollToMessage;
     public int highlightMessageId = Integer.MAX_VALUE;
@@ -1228,6 +1230,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_TRANSCRIBE = 30;
     public final static int OPTION_HIDE_SPONSORED_MESSAGE = 31;
     public final static int OPTION_VIEW_IN_TOPIC = 32;
+    public final static int OPTION_COPY_WITHOUT_AUTHOR = 99;
     public final static int OPTION_ABOUT_REVENUE_SHARING_ADS = 33;
     public final static int OPTION_REPORT_AD = 34;
     public final static int OPTION_REMOVE_ADS = 35;
@@ -1624,6 +1627,7 @@ public class ChatActivity extends BaseFragment implements
     };
 
     private final static int copy = 10;
+    private final static int copy_without_author = 98;
     private final static int forward = 11;
     private final static int delete = 12;
     private final static int chat_enc_timer = 13;
@@ -1644,6 +1648,8 @@ public class ChatActivity extends BaseFragment implements
     private final static int change_colors = 27;
     private final static int tag_message = 28;
     private final static int boost_group = 29;
+    private final static int novagram_e2ee = 998;
+    private final static int novagram_offline = 997;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;
@@ -1666,6 +1672,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int text_date = 74;
 
     private final static int view_as_topics = 59;
+    private final static int local_tags_sync = 199;
 
     private final static int search = 40;
 
@@ -2408,6 +2415,22 @@ public class ChatActivity extends BaseFragment implements
                     chatListView.stopScroll();
                     chatAdapter.updateRowsSafe();
                 } else if (state == 1 || state == 3 || state == 4) {
+                    if (org.telegram.novagram.NovagramConfig.confirmSendMediaMessages && (state == 1 || state == 3) && getParentActivity() != null) {
+                        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                        builder.setTitle(LocaleController.getString(R.string.NovagramConfirmVideoTitle));
+                        builder.setPositiveButton(LocaleController.getString(R.string.Send), (dialog, which) -> {
+                            if (instantCameraView != null) {
+                                instantCameraView.send(state, notify, scheduleDate, 0, ttl, effectId, stars);
+                            }
+                        });
+                        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), (dialog, which) -> {
+                            if (instantCameraView != null) {
+                                instantCameraView.cancel(true);
+                            }
+                        });
+                        showDialog(builder.create());
+                        return;
+                    }
                     instantCameraView.send(state, notify, scheduleDate, 0, ttl, effectId, stars);
                 } else if (state == 2 || state == 5) {
                     instantCameraView.cancel(state == 2);
@@ -3384,6 +3407,7 @@ public class ChatActivity extends BaseFragment implements
             chatInviteRunnable = null;
         }
         getNotificationCenter().removePostponeNotificationsCallback(postponeNotificationsWhileLoadingCallback);
+        AndroidUtilities.cancelRunOnUIThread(forwardLoadRecheckRunnable);
         getMessagesController().setLastCreatedDialogId(dialog_id, chatMode == MODE_SCHEDULED, false);
 
         if (observersGroup != null) {
@@ -3724,6 +3748,8 @@ public class ChatActivity extends BaseFragment implements
                         getMessagesController().getTopicsController().toggleViewForumAsMessages(-dialog_id, false);
                         TopicsFragment.prepareToSwitchAnimation(ChatActivity.this);
                     }
+                } else if (id == local_tags_sync) {
+                    org.telegram.novagram.NovagramTagsUI.showTagsDialog(ChatActivity.this);
                 } else if (id == copy) {
                     SpannableStringBuilder str = new SpannableStringBuilder();
                     long previousUid = 0;
@@ -3760,6 +3786,8 @@ public class ChatActivity extends BaseFragment implements
                     createDeleteMessagesAlert(null, null);
                 } else if (id == forward) {
                     openForward(true);
+                } else if (id == copy_without_author) {
+                    openForward(true, true);
                 } else if (id == share) {
                     share();
                 } else if (id == open_direct) {
@@ -3822,6 +3850,39 @@ public class ChatActivity extends BaseFragment implements
                             BulletinFactory.of(ChatActivity.this).createDownloadBulletin(isMusic ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
                         }
                     });
+                } else if (id == novagram_e2ee) {
+                    if (currentUser != null) {
+                        org.telegram.novagram.NovagramE2EEUI.showSetupDialog(ChatActivity.this, currentUser.id, UserObject.getUserName(currentUser));
+                    }
+                } else if (id == novagram_offline) {
+                    boolean current = org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dialog_id);
+                    if (!current) {
+                        org.telegram.novagram.NovagramOfflineCache.getInstance().setChatOptedIn(dialog_id, true);
+                        org.telegram.novagram.NovagramOfflinePreloader.getInstance().startPreload(dialog_id, currentAccount);
+                        if (BulletinFactory.canShowBulletin(ChatActivity.this)) {
+                            BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.contact_check, "Офлайн-доступ включён. Идёт загрузка сообщений").show();
+                        }
+                    } else {
+                        if (getParentActivity() != null) {
+                            org.telegram.ui.ActionBar.AlertDialog.Builder builder = new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity());
+                            builder.setTitle("Офлайн-доступ");
+                            builder.setItems(new CharSequence[]{"Синхронизировать сейчас", "Отключить офлайн доступ"}, (dialog, which) -> {
+                                if (which == 0) {
+                                    org.telegram.novagram.NovagramOfflinePreloader.getInstance().startPreload(dialog_id, currentAccount);
+                                    if (BulletinFactory.canShowBulletin(ChatActivity.this)) {
+                                        BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.contact_check, "Загрузка сообщений началась").show();
+                                    }
+                                } else if (which == 1) {
+                                    org.telegram.novagram.NovagramOfflineCache.getInstance().setChatOptedIn(dialog_id, false);
+                                    org.telegram.novagram.NovagramOfflinePreloader.getInstance().cancelPreload(dialog_id);
+                                    if (BulletinFactory.canShowBulletin(ChatActivity.this)) {
+                                        BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.contact_check, "Офлайн-доступ отключён").show();
+                                    }
+                                }
+                            });
+                            showDialog(builder.create());
+                        }
+                    }
                 } else if (id == chat_enc_timer) {
                     if (getParentActivity() == null) {
                         return;
@@ -4430,6 +4491,16 @@ public class ChatActivity extends BaseFragment implements
             }
             if (currentUser != null && currentUser.id != UserObject.VERIFY && currentUser.id != UserObject.REPLY_BOT) {
                 addContactItem = headerItem.lazilyAddSubItem(share_contact, R.drawable.msg_addcontact, LocaleController.getString(R.string.AddToContacts));
+                if (!currentUser.self && !UserObject.isBot(currentUser)) {
+                    long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
+                    boolean active = org.telegram.novagram.NovagramE2EE.isE2EEActive(selfId, currentUser.id);
+                    boolean enabled = active && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(selfId, currentUser.id);
+                    headerItem.lazilyAddSubItem(novagram_e2ee, R.drawable.msg_secret, active ? (enabled ? "🔒 E2EE: Включено" : "🔓 E2EE: Отключено") : "🔒 Сквозное шифрование (E2EE)");
+                }
+            }
+            if (dialog_id != 0) {
+                boolean offlineOpted = org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dialog_id);
+                headerItem.lazilyAddSubItem(novagram_offline, R.drawable.menu_download_round, offlineOpted ? "📥 Офлайн доступ (Вкл)" : "📥 Офлайн доступ (Выкл)");
             }
             if (currentEncryptedChat != null) {
                 timeItem2 = headerItem.lazilyAddSubItem(chat_enc_timer, R.drawable.msg_autodelete, LocaleController.getString(R.string.SetTimer));
@@ -10322,6 +10393,7 @@ public class ChatActivity extends BaseFragment implements
             actionModeViews.add(actionMode.addItemWithWidth(copy, R.drawable.msg_copy, dp(48), LocaleController.getString(R.string.Copy)));
             if (!isSavedMessages && getDialogId() != UserObject.VERIFY) {
                 actionModeViews.add(actionMode.addItemWithWidth(forward, R.drawable.msg_forward, dp(48), LocaleController.getString(R.string.Forward)));
+                actionModeViews.add(actionMode.addItemWithWidth(copy_without_author, R.drawable.msg_copy, dp(48), LocaleController.getString(R.string.NovagramCopyWithoutAuthor)));
             }
             actionModeViews.add(actionMode.addItemWithWidth(share, R.drawable.msg_shareout, dp(48), LocaleController.getString(R.string.ShareFile)));
             actionModeViews.add(actionMode.addItemWithWidth(delete, R.drawable.msg_delete, dp(48), LocaleController.getString(R.string.Delete)));
@@ -10335,7 +10407,7 @@ public class ChatActivity extends BaseFragment implements
         actionMode.setItemVisibility(copy, !isPeerNoForwards() && selectedMessagesCanCopyIds[0].size() + selectedMessagesCanCopyIds[1].size() != 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(star, selectedMessagesCanStarIds[0].size() + selectedMessagesCanStarIds[1].size() != 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(delete, cantDeleteMessagesCount == 0 ? View.VISIBLE : View.GONE);
-        actionMode.setItemVisibility(tag_message, getUserConfig().isPremium() ? View.VISIBLE : View.GONE);
+        actionMode.setItemVisibility(tag_message, (getUserConfig().getCurrentUser() != null && getUserConfig().getCurrentUser().premium) ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(share, View.GONE);
     }
 
@@ -12226,6 +12298,10 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void openForward(boolean fromActionBar) {
+        openForward(fromActionBar, false);
+    }
+
+    private void openForward(boolean fromActionBar, boolean dropAuthor) {
         if (isPeerNoForwards() || hasSelectedNoforwardsMessage()) {
             // We should update text if user changed locale without re-opening chat activity
             String str;
@@ -12299,6 +12375,9 @@ public class ChatActivity extends BaseFragment implements
         Bundle args = new Bundle();
         args.putBoolean("onlySelect", true);
         args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_FORWARD);
+        if (dropAuthor) {
+            args.putBoolean("drop_author", true);
+        }
         args.putInt("messagesCount", canForwardMessagesCount);
         args.putInt("hasPoll", hasPoll);
         args.putBoolean("hasInvoice", hasInvoice);
@@ -13818,15 +13897,31 @@ public class ChatActivity extends BaseFragment implements
                     getMessagesController().loadMessages(mergeDialogId, 0, false, 50, maxMessageId[1], 0, !cacheEndReached[1], minDate[1], classGuid, 0, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
                 }
             }
-            if (visibleItemCountFinal > 0 && !loadingForward && firstVisibleItemFinal <= 10) {
+            // If a forward request was never answered (for example its response was consumed by an
+            // early return in onMessagesDidLoad), loadingForward stays true and no further pages are
+            // ever requested. Allow a retry after a second instead of hanging forever.
+            final boolean forwardStale = !loadingForward || SystemClock.elapsedRealtime() - lastForwardLoadTime > 1000;
+            if (visibleItemCountFinal > 0 && forwardStale && firstVisibleItemFinal <= 10) {
+                boolean issued = false;
                 if (mergeDialogId != 0 && !forwardEndReached[1]) {
                     waitingForLoad.add(lastLoadIndex);
                     getMessagesController().loadMessages(mergeDialogId, 0, false, 50, minMessageId[1], 0, true, maxDate[1], classGuid, 1, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
                     loadingForward = true;
+                    lastForwardLoadTime = SystemClock.elapsedRealtime();
+                    issued = true;
                 } else if (!forwardEndReached[0]) {
                     waitingForLoad.add(lastLoadIndex);
                     getMessagesController().loadMessages(dialog_id, mergeDialogId, false, 50, minMessageId[0], 0, true, maxDate[0], classGuid, 1, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
                     loadingForward = true;
+                    lastForwardLoadTime = SystemClock.elapsedRealtime();
+                    issued = true;
+                }
+                if (issued) {
+                    // Once the list sits at the bottom of the loaded window, no scroll events fire
+                    // anymore, so paging would stop here even though newer messages remain. Re-check
+                    // from time to time so the rest of the unread history keeps loading.
+                    AndroidUtilities.cancelRunOnUIThread(forwardLoadRecheckRunnable);
+                    AndroidUtilities.runOnUIThread(forwardLoadRecheckRunnable, 1200);
                 }
             }
         });
@@ -16509,7 +16604,12 @@ public class ChatActivity extends BaseFragment implements
         }
         updateFloatingTopicView();
         invalidateChatListViewTopPadding();
-        if (!firstLoading && !paused && !inPreviewMode && (chatMode == 0 || chatMode == MODE_SUGGESTIONS) && !getMessagesController().ignoreSetOnline) {
+        if (!firstLoading && !paused && !inPreviewMode
+                // Reading used to be processed only with a live connection, so an offline reading
+                // session never marked anything read locally. MessagesController.markDialogAsRead()
+                // now persists such reads and ConnectionsManager flushes them once online.
+                && (chatMode == 0 || chatMode == MODE_SUGGESTIONS)
+                && !getMessagesController().ignoreSetOnline) {
             int scheduledRead = 0;
             if ((maxPositiveUnreadId != Integer.MIN_VALUE || maxNegativeUnreadId != Integer.MAX_VALUE)) {
                 int counterDecrement = 0;
@@ -20612,7 +20712,10 @@ public class ChatActivity extends BaseFragment implements
 
             resumeDelayedFragmentAnimation();
             MessageObject messageObject = messArr.get(0);
-            getMessagesController().markDialogAsRead(dialog_id, messageObject.getId(), messageObject.getId(), messageObject.messageOwner.date, false, 0, 0, true, 0);
+            if (ApplicationLoader.isNetworkOnline()
+                    && getConnectionsManager().getConnectionState() == ConnectionsManager.ConnectionStateConnected) {
+                getMessagesController().markDialogAsRead(dialog_id, messageObject.getId(), messageObject.getId(), messageObject.messageOwner.date, false, 0, 0, true, 0);
+            }
             AndroidUtilities.cancelRunOnUIThread(fragmentTransitionRunnable);
             fragmentTransitionRunnable.run();
             return;
@@ -20679,6 +20782,14 @@ public class ChatActivity extends BaseFragment implements
         int loaded_max_id = (Integer) args[12];
         int loaded_mentions_count = chatWasReset ? 0 : (Integer) args[13];
 
+        if (load_type == 1) {
+            // A forward response arrived, so a request is no longer in flight. Clear the flag here,
+            // before any early return below (postponed scroll, filters, etc.); otherwise it stays
+            // true, no further forward pages are ever requested and the "loading down" spinner
+            // stays on screen forever.
+            loadingForward = false;
+        }
+
         if (loaded_mentions_count < 0) {
             loaded_mentions_count *= -1;
             hasAllMentionsLocal = false;
@@ -20697,7 +20808,7 @@ public class ChatActivity extends BaseFragment implements
             }
         }
 
-        if (postponedScroll) {
+        if (postponedScroll && load_type != 1) {
             if (load_type == 0 && isCache && messArr.size() < count) {
                 postponedScrollToLastMessageQueryIndex = lastLoadIndex;
                 waitingForLoad.add(lastLoadIndex);
@@ -20965,6 +21076,11 @@ public class ChatActivity extends BaseFragment implements
         int approximateHeightSum = 0;
         if (!chatWasReset && (load_type == 2 || load_type == 1) && messArr.isEmpty() && !isCache) {
             forwardEndReached[0] = true;
+            // This path does not go through the load_type == 1 block below, so the loading row must
+            // be removed here or it stays visible forever (the "infinite spinner" symptom).
+            if (!universalNotify && chatAdapter != null && !chatAdapter.isFiltered && chatAdapter.loadingDownRow >= 0) {
+                chatAdapter.notifyItemRemoved(chatAdapter.loadingDownRow);
+            }
         }
         LongSparseArray<MessageObject.GroupedMessages> newGroups = null;
         LongSparseArray<MessageObject.GroupedMessages> changedGroups = null;
@@ -24905,7 +25021,7 @@ public class ChatActivity extends BaseFragment implements
     private Pattern sponsoredUrlPattern;
     private MessageObject botSponsoredMessage;
     private void addSponsoredMessages(boolean animated) {
-        if (sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {
+        if (sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport() || (org.telegram.novagram.NovagramConfig.isAdblockEnabled() && !org.telegram.novagram.NovagramConfig.isAdblockWhitelisted(dialog_id))) {
             return;
         }
         MessagesController.SponsoredMessagesInfo res = getMessagesController().getSponsoredMessages(dialog_id);
@@ -26327,6 +26443,15 @@ public class ChatActivity extends BaseFragment implements
                 updateReplyMessageOwners(mid, null);
             }
             if (obj != null) {
+                if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialog_id) && !getMessagesController().isLocallyDeleted(mid)) {
+                    obj.isDeleted = true;
+                    obj.deleted = false;
+                    int index = chatAdapter != null && chatAdapter.isFiltered && filteredMessagesDict != null ? chatAdapter.filteredMessages.indexOf(filteredMessagesDict.get(mid)) : messages.indexOf(obj);
+                    if (index != -1 && chatAdapter != null && !chatAdapter.isFrozen) {
+                        chatAdapter.notifyItemChanged(chatAdapter.messagesStartRow + index);
+                    }
+                    continue;
+                }
                 if (obj.messageOwner.reply_to != null && !(obj.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage)) {
                     int replyId = obj.getReplyAnyMsgId();
                     if (threadMessageObject != null && threadMessageObject.getId() == replyId) {
@@ -26658,6 +26783,17 @@ public class ChatActivity extends BaseFragment implements
             }
 
             addToPolls(messageObject, old);
+            if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialog_id) && !messageObject.isOut() && old != null && old.messageOwner != null && !android.text.TextUtils.isEmpty(old.messageOwner.message) && messageObject.messageOwner != null && !org.telegram.novagram.NovagramE2EE.isEncrypted(messageObject.messageOwner.message)) {
+                {
+                    String formatted = org.telegram.novagram.NovagramConfig.formatEditedMessage(messageObject.messageOwner.message, old.messageOwner.message);
+                    if (!formatted.equals(messageObject.messageOwner.message)) {
+                        messageObject.messageOwner.message = formatted;
+                        messageObject.updateMessageText();
+                        messageObject.resetLayout();
+                        messageObject.generateCaption();
+                    }
+                }
+            }
             if (old.richCheckboxEcho && messageObject.type == MessageObject.TYPE_ARTICLE && old.richLayout != null && messageObject.messageOwner != null) {
                 messageObject.richLayout = old.richLayout;
                 messageObject.messageOwner.rich_message = old.messageOwner.rich_message;
@@ -33359,6 +33495,32 @@ public class ChatActivity extends BaseFragment implements
                 presentFragment(fragment);
                 break;
             }
+            case OPTION_COPY_WITHOUT_AUTHOR: {
+                if (getMessagesController().isFrozen()) {
+                    AccountFrozenAlert.show(currentAccount);
+                    selectedObject = null;
+                    selectedObjectToEditCaption = null;
+                    selectedObjectGroup = null;
+                    return;
+                }
+                forwardingMessage = selectedObject;
+                forwardingMessageGroup = selectedObjectGroup;
+                Bundle args = new Bundle();
+                args.putBoolean("onlySelect", true);
+                args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_FORWARD);
+                args.putInt("messagesCount", 1);
+                args.putBoolean("drop_author", true);
+                args.putInt("hasPoll", forwardingMessage.isTodo() ? 3 : forwardingMessage.isPoll() ? (forwardingMessage.isPublicPoll() ? 2 : 1) : 0);
+                if (ChatObject.isMonoForum(currentChat) && ChatObject.canManageMonoForum(currentAccount, currentChat) && currentChat.linked_monoforum_id != 0) {
+                    args.putLong("forward_into_channel", -currentChat.linked_monoforum_id);
+                }
+                args.putBoolean("hasInvoice", forwardingMessage.isInvoice());
+                args.putBoolean("canSelectTopics", true);
+                DialogsActivity fragment = new DialogsActivity(args);
+                fragment.setDelegate(this);
+                presentFragment(fragment);
+                break;
+            }
             case OPTION_COPY: {
                 final TL_iv.RichMessage copyRichMessage = selectedObject.messageOwner != null ? selectedObject.messageOwner.rich_message : null;
                 if (selectedObject.isDice()) {
@@ -34429,7 +34591,8 @@ public class ChatActivity extends BaseFragment implements
                         params.suggestionParams = messageSuggestionParams;
                         getSendMessagesHelper().sendMessage(params);
                     }
-                    getSendMessagesHelper().sendMessage(fmessages, did, false, false, notify, scheduleDate, scheduleRepeatPeriod, null, -1, price == null ? 0 : price, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
+                    final boolean dropAuthor = fragment.getArguments() != null && fragment.getArguments().getBoolean("drop_author", false);
+                    getSendMessagesHelper().sendMessage(fmessages, did, dropAuthor, false, notify, scheduleDate, scheduleRepeatPeriod, null, -1, price == null ? 0 : price, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
                 }
                 fragment.finishFragment();
                 createUndoView();
@@ -34517,6 +34680,10 @@ public class ChatActivity extends BaseFragment implements
                         chatActivity.showFieldPanelForReplyQuote(replyingMessageObject, replyingQuote);
                     } else {
                         chatActivity.showFieldPanelForForward(true, fmessages);
+                        boolean dropAuthor = fragment.getArguments() != null && fragment.getArguments().getBoolean("drop_author", false);
+                        if (dropAuthor && chatActivity.messagePreviewParams != null) {
+                            chatActivity.messagePreviewParams.hideForwardSendersName = true;
+                        }
                     }
                     if (chatActivity.getDialogId() == getDialogId() && !AndroidUtilities.isTablet()) {
                         removeSelfFromStack();
@@ -43346,6 +43513,9 @@ public class ChatActivity extends BaseFragment implements
             });
         }
         TLRPC.WallPaper wallPaper = chatThemeController.getDialogWallpaper(dialog_id);
+        if (org.telegram.novagram.NovagramConfig.disableChannelWallpapers && (isChannel() || org.telegram.messenger.ChatObject.isChannel(currentChat))) {
+            wallPaper = null;
+        }
         themeDelegate.setCurrentTheme(themeDelegate.chatTheme, wallPaper, openAnimationStartTime != 0, null);
     }
 
@@ -43407,6 +43577,9 @@ public class ChatActivity extends BaseFragment implements
             if (isThemeChangeAvailable(false)) {
                 chatTheme = ChatThemeController.getInstance(currentAccount).getDialogTheme(dialog_id);
                 wallpaper = ChatThemeController.getInstance(currentAccount).getDialogWallpaper(dialog_id);
+                if (org.telegram.novagram.NovagramConfig.disableChannelWallpapers && (isChannel() || org.telegram.messenger.ChatObject.isChannel(currentChat))) {
+                    wallpaper = null;
+                }
                 if (chatTheme != null || wallpaper != null) {
                     setup = true;
                     setupChatTheme(chatTheme, wallpaper, false, true);
@@ -46144,6 +46317,10 @@ public class ChatActivity extends BaseFragment implements
                     items.add(LocaleController.getString(R.string.Forward));
                     options.add(OPTION_FORWARD);
                     icons.add(R.drawable.msg_forward);
+
+                    items.add(LocaleController.getString(R.string.NovagramCopyWithoutAuthor));
+                    options.add(OPTION_COPY_WITHOUT_AUTHOR);
+                    icons.add(R.drawable.msg_copy);
                 }
                 if (allowUnpin) {
                     items.add(LocaleController.getString(R.string.UnpinMessage));

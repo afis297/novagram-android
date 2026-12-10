@@ -971,7 +971,9 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
                 ((AnimatedEmojiDrawable.WrapSizeDrawable) titleTextView.getRightDrawable()).getDrawable() instanceof AnimatedEmojiDrawable) {
                 ((AnimatedEmojiDrawable) ((AnimatedEmojiDrawable.WrapSizeDrawable) titleTextView.getRightDrawable()).getDrawable()).removeView(titleTextView);
             }
-            if (DialogObject.getEmojiStatusDocumentId(emojiStatus) != 0) {
+            if (org.telegram.novagram.NovagramConfig.hidePremiumStar) {
+                emojiStatusDrawable.set((Drawable) null, animated);
+            } else if (DialogObject.getEmojiStatusDocumentId(emojiStatus) != 0) {
                 emojiStatusDrawable.set(DialogObject.getEmojiStatusDocumentId(emojiStatus), animated);
             } else if (premium) {
                 emojiStatusDefaultDrawable = ContextCompat.getDrawable(ApplicationLoader.applicationContext, R.drawable.msg_premium_liststar).mutate();

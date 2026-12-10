@@ -4283,6 +4283,30 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         HashMap<String, String> params = sendMessageParams.params;
         boolean notify = sendMessageParams.notify;
         int scheduleDate = sendMessageParams.scheduleDate;
+
+        if (scheduleDate == 0 && org.telegram.novagram.NovagramConfig.ghostReadOnReply
+                && org.telegram.novagram.NovagramKeepConfig.shouldGhost(currentAccount, peer)) {
+            TLRPC.Dialog d = getMessagesController().getDialog(peer);
+            if (d != null && d.top_message > 0) {
+                org.telegram.novagram.NovagramConfig.ghostReadBypassed = true;
+                try {
+                    getMessagesController().markDialogAsRead(peer, d.top_message, d.top_message, 0, false, 0, 0, true, 0);
+                } finally {
+                    org.telegram.novagram.NovagramConfig.ghostReadBypassed = false;
+                }
+            }
+        }
+
+        if (message != null && location == null && photo == null && document == null && peer > 0) {
+            long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
+            if (org.telegram.novagram.NovagramE2EE.isE2EEActive(ownerId, peer) && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(ownerId, peer)) {
+                String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(ownerId, peer, message);
+                if (enc != null) {
+                    message = enc;
+                    sendMessageParams.message = enc;
+                }
+            }
+        }
         int scheduleRepeatPeriod = sendMessageParams.scheduleRepeatPeriod;
         int ttl = sendMessageParams.ttl;
         Object parentObject = sendMessageParams.parentObject;

@@ -2255,6 +2255,14 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
         }
 
+        if (org.telegram.novagram.NovagramConfig.isScreenshotMode) {
+            if (chat != null) {
+                nameString = org.telegram.novagram.NovagramConfig.getMaskedName(chat.id, false, ChatObject.isChannel(chat));
+            } else if (user != null) {
+                nameString = org.telegram.novagram.NovagramConfig.getMaskedName(user.id, true, false);
+            }
+        }
+
         int timeWidth;
         if (drawTime) {
             final TextPaint tp = getTimeTextPaint();
@@ -2724,6 +2732,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
         try {
             CharSequence messageStringFinal;
+            if (org.telegram.novagram.NovagramConfig.isScreenshotMode) {
+                messageString = "••••••••••••";
+                messageNameString = null;
+                thumbsCount = 0;
+            }
             // Removing links and bold spans to get rid of underlining and boldness
             if (messageString instanceof Spannable) {
                 Spannable messageStringSpannable = (Spannable) messageString;
@@ -3537,7 +3550,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
             drawCommunityAvatar = !insideCommunityList && ChatObject.isCommunity(chat) && isDialogCell;
 
-            if (currentDialogFolderId != 0) {
+            if (org.telegram.novagram.NovagramConfig.isScreenshotMode && (user != null || chat != null)) {
+                long pid = user != null ? user.id : chat.id;
+                avatarDrawable.setInfo(pid, "A", null);
+                avatarImage.setImage(null, null, avatarDrawable, null, user != null ? user : chat, 0);
+            } else if (currentDialogFolderId != 0) {
                 Theme.dialogs_archiveAvatarDrawable.setCallback(this);
                 avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_ARCHIVED);
                 avatarImage.setImage(null, null, avatarDrawable, null, user, 0);

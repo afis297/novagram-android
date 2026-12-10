@@ -54,6 +54,9 @@ public class UserObject {
 
     @NonNull
     public static String getUserName(TLRPC.User user) {
+        if (org.telegram.novagram.NovagramConfig.isScreenshotMode && user != null) {
+            return org.telegram.novagram.NovagramConfig.getMaskedName(user.id, true, false);
+        }
         if (user == null || isDeleted(user)) {
             return LocaleController.getString(R.string.HiddenName);
         }
@@ -62,6 +65,9 @@ public class UserObject {
     }
 
     public static String getPublicUsername(TLRPC.User user, boolean editable) {
+        if (org.telegram.novagram.NovagramConfig.isScreenshotMode && user != null) {
+            return org.telegram.novagram.NovagramConfig.getMaskedUsername(user.id);
+        }
         if (user == null) {
             return null;
         }

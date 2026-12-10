@@ -638,7 +638,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int questionRow;
     private int faqRow;
     private int policyRow;
-    private int owpengramRow;
+    private int novagramRow;
     private int helpSectionCell;
     private int debugHeaderRow;
     private int sendLogsRow;
@@ -658,6 +658,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int userInfoRow;
     private int channelInfoRow;
     private int usernameRow;
+    private int idRow;
+    private int dcRow;
+    private int offlineAccessRow;
+    private int offlineSyncRow;
+    private int e2eeRow;
     private int notificationsDividerRow;
     private int notificationsRow;
     private int bizHoursRow;
@@ -2226,6 +2231,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         sharedMediaPreloader.addDelegate(this);
 
         getNotificationCenter().addObserver(this, NotificationCenter.updateInterfaces);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.mainUserInfoChanged);
         getNotificationCenter().addObserver(this, NotificationCenter.didReceiveNewMessages);
         getNotificationCenter().addObserver(this, NotificationCenter.closeChats);
         getNotificationCenter().addObserver(this, NotificationCenter.closeProfileActivity);
@@ -2385,6 +2391,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().removeObserver(this, NotificationCenter.starUserGiftsLoaded);
         getNotificationCenter().removeObserver(this, NotificationCenter.profileMusicUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatRanks);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.mainUserInfoChanged);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         if (avatarsViewPager != null) {
             avatarsViewPager.onDestroy();
@@ -4477,7 +4484,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 onMemberClick(participant, false, view);
             } else if (position == addMemberRow) {
                 openAddMember();
-            } else if (position == usernameRow) {
+            } else if (position == usernameRow || position == idRow || position == dcRow || position == offlineAccessRow || position == offlineSyncRow || position == e2eeRow) {
                 processOnClickOrPress(position, view, x, y);
             } else if (position == linkedCommunityRow) {
                 if (currentChat != null) {
@@ -4553,8 +4560,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 Browser.openUrl(getParentActivity(), LocaleController.getString(R.string.TelegramFaqUrl));
             } else if (position == policyRow) {
                 Browser.openUrl(getParentActivity(), LocaleController.getString(R.string.PrivacyPolicyUrl));
-            } else if (position == owpengramRow) {
-                Browser.openUrl(getParentActivity(), org.telegram.owpengram.OwpengramServers.SERVER_REPO_URL);
+            } else if (position == novagramRow) {
+                Browser.openUrl(getParentActivity(), org.telegram.novagram.NovagramServers.SERVER_REPO_URL);
             } else if (position == sendLogsRow) {
                 sendLogs(getParentActivity(), false);
             } else if (position == sendLastLogsRow) {
@@ -7292,6 +7299,59 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private boolean processOnClickOrPress(final int position, final View view, final float x, final float y) {
+        if (position == idRow || position == dcRow) {
+            long id = userId != 0 ? userId : (dialogId != 0 ? dialogId : (currentChat != null ? currentChat.id : 0));
+            int dc = 0;
+            if (userId != 0) {
+                TLRPC.User user = getMessagesController().getUser(userId);
+                if (user != null && user.photo != null && user.photo.dc_id != 0) {
+                    dc = user.photo.dc_id;
+                }
+            } else if (currentChat != null && currentChat.photo != null && currentChat.photo.dc_id != 0) {
+                dc = currentChat.photo.dc_id;
+            }
+            if (dc == 0) {
+                dc = ConnectionsManager.getInstance(currentAccount).getCurrentDatacenterId();
+            }
+            String copyText = position == idRow ? String.valueOf(id) : ("DC " + dc);
+            AndroidUtilities.addToClipboard(copyText);
+            BulletinFactory.of(this).createCopyBulletin(LocaleController.getString(R.string.TextCopied)).show();
+            return true;
+        }
+        if (position == offlineAccessRow) {
+            long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : (currentChat != null ? -currentChat.id : (userId != 0 ? userId : (myProfile ? getUserConfig().getClientUserId() : 0))));
+            boolean current = org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dId);
+            org.telegram.novagram.NovagramOfflineCache.getInstance().setChatOptedIn(dId, !current);
+            if (!current) {
+                org.telegram.novagram.NovagramOfflinePreloader.getInstance().startPreload(dId, currentAccount);
+            } else {
+                org.telegram.novagram.NovagramOfflinePreloader.getInstance().cancelPreload(dId);
+            }
+            updateRowsIds();
+            if (listAdapter != null) {
+                listAdapter.notifyDataSetChanged();
+            }
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.NovagramOfflineChatToggle) + ": " + (!current ? LocaleController.getString(R.string.NotificationsOn) : LocaleController.getString(R.string.NotificationsOff))).show();
+            return true;
+        }
+        if (position == offlineSyncRow) {
+            long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : (currentChat != null ? -currentChat.id : (userId != 0 ? userId : (myProfile ? getUserConfig().getClientUserId() : 0))));
+            if (org.telegram.novagram.NovagramOfflinePreloader.getInstance().isPreloading(dId)) {
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.NovagramOfflinePreloadingTitle)).show();
+            } else {
+                org.telegram.novagram.NovagramOfflinePreloader.getInstance().startPreload(dId, currentAccount);
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.NovagramOfflinePreloadStarted)).show();
+                if (listAdapter != null) {
+                    listAdapter.notifyItemChanged(position);
+                }
+            }
+            return true;
+        }
+        if (position == e2eeRow) {
+            TLRPC.User u = getMessagesController().getUser(userId);
+            org.telegram.novagram.NovagramE2EEUI.showSetupDialog(this, userId, UserObject.getUserName(u));
+            return true;
+        }
         if (position == usernameRow || position == setUsernameRow) {
             final String username;
             final TLRPC.TL_username usernameObj;
@@ -9045,6 +9105,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
+        if (id == NotificationCenter.mainUserInfoChanged) {
+            if (offlineSyncRow >= 0 && listAdapter != null) {
+                listAdapter.notifyItemChanged(offlineSyncRow);
+            }
+            return;
+        }
         if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
             checkCanSendStoryForPosting();
         } else if (id == NotificationCenter.updateInterfaces) {
@@ -10490,7 +10556,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         questionRow = -1;
         faqRow = -1;
         policyRow = -1;
-        owpengramRow = -1;
+        novagramRow = -1;
         helpSectionCell = -1;
         debugHeaderRow = -1;
         sendLogsRow = -1;
@@ -10525,6 +10591,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         locationRow = -1;
         channelInfoRow = -1;
         usernameRow = -1;
+        idRow = -1;
+        dcRow = -1;
+        offlineAccessRow = -1;
+        offlineSyncRow = -1;
+        e2eeRow = -1;
         settingsTimerRow = -1;
         settingsKeyRow = -1;
         notificationsDividerRow = -1;
@@ -10656,8 +10727,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 devicesSectionRow = rowCount++;
                 // Only show the Premium section (Premium/Stars/TON/Business/Gifting)
                 // for servers that actually implement these features (Telegram).
-                // OwpenGram and custom single-servers don't, so hide it.
-                boolean serverPremium = org.telegram.owpengram.OwpengramServers.serverSupportsPremium(currentAccount);
+                // Novagram and custom single-servers don't, so hide it.
+                boolean serverPremium = org.telegram.novagram.NovagramServers.serverSupportsPremium(currentAccount);
                 if (serverPremium && !getMessagesController().premiumFeaturesBlocked()) {
                     premiumRow = rowCount++;
                 }
@@ -10681,7 +10752,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 questionRow = rowCount++;
                 faqRow = rowCount++;
                 policyRow = rowCount++;
-                owpengramRow = rowCount++;
+                novagramRow = rowCount++;
+                offlineAccessRow = rowCount++;
+                long selfId = getUserConfig().getClientUserId();
+                if (org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(selfId)) {
+                    offlineSyncRow = rowCount++;
+                }
                 if (BuildVars.LOGS_ENABLED || BuildVars.DEBUG_PRIVATE_VERSION) {
                     helpSectionCell = rowCount++;
                     debugHeaderRow = rowCount++;
@@ -10741,6 +10817,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 if (isBot && user != null && user.bot_has_main_app) {
                     botAppRow = rowCount++;
+                }
+                idRow = rowCount++;
+                dcRow = rowCount++;
+                offlineAccessRow = rowCount++;
+                long dId = userId != 0 ? userId : (dialogId != 0 ? dialogId : (currentChat != null ? -currentChat.id : 0));
+                if (org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dId)) {
+                    offlineSyncRow = rowCount++;
+                }
+                if (userId != 0 && userId != getUserConfig().getClientUserId() && !isBot) {
+                    e2eeRow = rowCount++;
                 }
                 infoEndRow = rowCount - 1;
                 infoSectionRow = rowCount++;
@@ -10849,6 +10935,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (actionsView == null) {
                 notificationsSimpleRow = rowCount++;
             }
+            idRow = rowCount++;
+            dcRow = rowCount++;
+            offlineAccessRow = rowCount++;
+            long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : 0);
+            if (org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dId)) {
+                offlineSyncRow = rowCount++;
+            }
             if (infoHeaderRowEmpty != -1) {
 //                infoEndRowEmpty = rowCount++;
             }
@@ -10857,29 +10950,34 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 sharedMediaRow = rowCount++;
             }
         } else if (chatId != 0) {
-            if (chatInfo != null && (!TextUtils.isEmpty(chatInfo.about) || chatInfo.location instanceof TLRPC.TL_channelLocation) || ChatObject.isPublic(currentChat)) {
-                if (emptyRow < 0 && emptyRow2 < 0) {
-                    if (hasMusic || peerColor != null || actionsView == null) {
-                        emptyRow2 = rowCount++;
-                    } else {
-                        emptyRow = rowCount++;
-                    }
+            if (emptyRow < 0 && emptyRow2 < 0) {
+                if (hasMusic || peerColor != null || actionsView == null) {
+                    emptyRow2 = rowCount++;
+                } else {
+                    emptyRow = rowCount++;
                 }
+            }
 
-                if (actionsView == null) {
-                    infoHeaderRow = rowCount++;
+            if (actionsView == null) {
+                infoHeaderRow = rowCount++;
+            }
+            if (chatInfo != null) {
+                if (!TextUtils.isEmpty(chatInfo.about)) {
+                    channelInfoRow = rowCount++;
                 }
-                if (chatInfo != null) {
-                    if (!TextUtils.isEmpty(chatInfo.about)) {
-                        channelInfoRow = rowCount++;
-                    }
-                    if (chatInfo.location instanceof TLRPC.TL_channelLocation) {
-                        locationRow = rowCount++;
-                    }
+                if (chatInfo.location instanceof TLRPC.TL_channelLocation) {
+                    locationRow = rowCount++;
                 }
-                if (ChatObject.isPublic(currentChat)) {
-                    usernameRow = rowCount++;
-                }
+            }
+            if (ChatObject.isPublic(currentChat)) {
+                usernameRow = rowCount++;
+            }
+            idRow = rowCount++;
+            dcRow = rowCount++;
+            offlineAccessRow = rowCount++;
+            long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : (currentChat != null ? -currentChat.id : (userId != 0 ? userId : 0)));
+            if (org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dId)) {
+                offlineSyncRow = rowCount++;
             }
             if (emptyRow < 0 && emptyRow2 < 0) {
                 if (hasMusic || peerColor != null || actionsView == null) {
@@ -13600,6 +13698,36 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         }
                         detailCell.setTextAndValue(value, LocaleController.getString(R.string.TapToChangePhone), true);
                         detailCell.setContentDescriptionValueFirst(false);
+                    } else if (position == idRow) {
+                        long id = userId != 0 ? userId : (dialogId != 0 ? dialogId : (currentChat != null ? currentChat.id : 0));
+                        detailCell.setTextAndValue(String.valueOf(id), "ID", false);
+                    } else if (position == dcRow) {
+                        int dc = 0;
+                        if (userId != 0) {
+                            TLRPC.User user = getMessagesController().getUser(userId);
+                            if (user != null && user.photo != null && user.photo.dc_id != 0) {
+                                dc = user.photo.dc_id;
+                            }
+                        } else if (currentChat != null && currentChat.photo != null && currentChat.photo.dc_id != 0) {
+                            dc = currentChat.photo.dc_id;
+                        }
+                        if (dc == 0) {
+                            dc = ConnectionsManager.getInstance(currentAccount).getCurrentDatacenterId();
+                        }
+                        detailCell.setTextAndValue("DC " + dc, "Data Center", false);
+                    } else if (position == offlineAccessRow) {
+                        long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : (currentChat != null ? -currentChat.id : (userId != 0 ? userId : (myProfile ? getUserConfig().getClientUserId() : 0))));
+                        boolean enabled = org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dId);
+                        detailCell.setTextAndValue(enabled ? LocaleController.getString(R.string.NotificationsOn) : LocaleController.getString(R.string.NotificationsOff), LocaleController.getString(R.string.NovagramOfflineChatToggle), offlineSyncRow != -1);
+                    } else if (position == offlineSyncRow) {
+                        long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : (currentChat != null ? -currentChat.id : (userId != 0 ? userId : (myProfile ? getUserConfig().getClientUserId() : 0))));
+                        String status = org.telegram.novagram.NovagramOfflinePreloader.getInstance().getStatus(dId);
+                        detailCell.setTextAndValue(status != null ? status : LocaleController.getString(R.string.NovagramOfflinePreloadDesc), LocaleController.getString(R.string.NovagramOfflinePreload), false);
+                    } else if (position == e2eeRow) {
+                        long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
+                        boolean active = org.telegram.novagram.NovagramE2EE.isE2EEActive(selfId, userId);
+                        boolean enabled = active && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(selfId, userId);
+                        detailCell.setTextAndValue(active ? (enabled ? "Включено" : "Отключено") : "Не настроено", "Сквозное шифрование (E2EE)", false);
                     } else if (position == setUsernameRow) {
                         TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
                         String text = "";
@@ -13862,8 +13990,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         textCell.setTextAndIcon(LocaleController.getString(R.string.TelegramFAQ), R.drawable.msg2_help, true);
                     } else if (position == policyRow) {
                         textCell.setTextAndIcon(LocaleController.getString(R.string.PrivacyPolicy), R.drawable.msg2_policy, true);
-                    } else if (position == owpengramRow) {
-                        textCell.setTextAndIcon("OwpenGram", R.drawable.github_logo, false);
+                    } else if (position == novagramRow) {
+                        textCell.setTextAndIcon("Novagram", R.drawable.github_logo, false);
                     } else if (position == sendLogsRow) {
                         textCell.setText(LocaleController.getString(R.string.DebugSendLogs), true);
                     } else if (position == sendLastLogsRow) {
@@ -14293,7 +14421,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         position == languageRow || position == setUsernameRow || position == bioRow ||
                         position == versionRow || position == dataRow || position == chatRow ||
                         position == questionRow || position == devicesRow || position == filtersRow || position == stickersRow ||
-                        position == faqRow || position == policyRow || position == owpengramRow || position == sendLogsRow || position == sendLastLogsRow ||
+                        position == faqRow || position == policyRow || position == novagramRow || position == sendLogsRow || position == sendLastLogsRow ||
                         position == clearLogsRow || position == switchBackendRow || position == setAvatarRow ||
                         position == addToGroupButtonRow || position == premiumRow || position == premiumGiftingRow ||
                         position == businessRow || position == liteModeRow || position == birthdayRow || position == channelRow ||
@@ -14325,7 +14453,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (position == infoHeaderRow || position == membersHeaderRow || position == settingsSectionRow2 ||
                     position == numberSectionRow || position == helpHeaderRow || position == debugHeaderRow || position == botPermissionsHeader) {
                 return VIEW_TYPE_HEADER;
-            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow) {
+            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow || position == idRow || position == dcRow || position == offlineAccessRow || position == offlineSyncRow || position == e2eeRow) {
                 return VIEW_TYPE_TEXT_DETAIL;
             } else if (position == usernameRow || position == setUsernameRow) {
                 return VIEW_TYPE_TEXT_DETAIL_MULTILINE;
@@ -14339,7 +14467,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     position == sendMessageRow || position == notificationRow || position == privacyRow ||
                     position == languageRow || position == dataRow || position == chatRow ||
                     position == questionRow || position == devicesRow || position == filtersRow || position == stickersRow ||
-                    position == faqRow || position == policyRow || position == owpengramRow || position == sendLogsRow || position == sendLastLogsRow ||
+                    position == faqRow || position == policyRow || position == novagramRow || position == sendLogsRow || position == sendLastLogsRow ||
                     position == clearLogsRow || position == switchBackendRow || position == setAvatarRow || position == addToGroupButtonRow ||
                     position == addToContactsRow || position == liteModeRow || position == premiumGiftingRow || position == businessRow ||
                     position == botStarsBalanceRow || position == botTonBalanceRow || position == channelBalanceRow || position == botPermissionLocation ||
@@ -15711,7 +15839,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             put(++pointer, questionRow, sparseIntArray);
             put(++pointer, faqRow, sparseIntArray);
             put(++pointer, policyRow, sparseIntArray);
-            put(++pointer, owpengramRow, sparseIntArray);
+            put(++pointer, novagramRow, sparseIntArray);
             put(++pointer, helpSectionCell, sparseIntArray);
             put(++pointer, debugHeaderRow, sparseIntArray);
             put(++pointer, sendLogsRow, sparseIntArray);

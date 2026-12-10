@@ -144,6 +144,12 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
     private int captureDetailRow;
 
     @Keep
+    private int panicCodeRow;
+    @Keep
+    private int megaPanicCodeRow;
+    private int panicCodeDetailRow;
+
+    @Keep
     private int disablePasscodeRow;
 
     private int rowCount;
@@ -282,6 +288,7 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
                                 .setPositiveButton(LocaleController.getString(R.string.DisablePasscodeTurnOff), (dialog, which) -> {
                                     SharedConfig.passcodeHash = "";
                                     SharedConfig.appLocked = false;
+                                    org.telegram.novagram.NovagramPasscode.clearAll();
                                     SharedConfig.saveConfig();
                                     getMediaDataController().buildShortcuts();
                                     int count = listView.getChildCount();
@@ -364,6 +371,10 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
                         if (!SharedConfig.allowScreenCapture) {
                             AlertsCreator.showSimpleAlert(PasscodeActivity.this, LocaleController.getString(R.string.ScreenCaptureAlert));
                         }
+                    } else if (position == panicCodeRow) {
+                        showDuressCodeDialog(org.telegram.novagram.NovagramPasscode.KIND_PANIC);
+                    } else if (position == megaPanicCodeRow) {
+                        showDuressCodeDialog(org.telegram.novagram.NovagramPasscode.KIND_MEGA_PANIC);
                     }
                 });
                 break;
@@ -823,6 +834,9 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
         captureHeaderRow = rowCount++;
         captureRow = rowCount++;
         captureDetailRow = rowCount++;
+        panicCodeRow = rowCount++;
+        megaPanicCodeRow = rowCount++;
+        panicCodeDetailRow = rowCount++;
         disablePasscodeRow = rowCount++;
     }
 
@@ -1075,7 +1089,8 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int position = holder.getAdapterPosition();
             return position == fingerprintRow || position == autoLockRow || position == captureRow ||
-                    position == changePasscodeRow || position == disablePasscodeRow;
+                    position == changePasscodeRow || position == disablePasscodeRow ||
+                    position == panicCodeRow || position == megaPanicCodeRow;
         }
 
         @Override
@@ -1150,6 +1165,16 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
                         textCell.setText(LocaleController.getString(R.string.DisablePasscode), false);
                         textCell.setTag(Theme.key_text_RedBold);
                         textCell.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                    } else if (position == panicCodeRow) {
+                        boolean isSet = org.telegram.novagram.NovagramPasscode.isPanicSet();
+                        textCell.setTextAndValue(LocaleController.getString(R.string.NovagramPasscodePanic), isSet ? LocaleController.getString(R.string.NotificationsOn) : LocaleController.getString(R.string.NotificationsOff), true);
+                        textCell.setTag(Theme.key_windowBackgroundWhiteBlackText);
+                        textCell.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+                    } else if (position == megaPanicCodeRow) {
+                        boolean isSet = org.telegram.novagram.NovagramPasscode.isMegaPanicSet();
+                        textCell.setTextAndValue(LocaleController.getString(R.string.NovagramPasscodeMegaPanic), isSet ? LocaleController.getString(R.string.NotificationsOn) : LocaleController.getString(R.string.NotificationsOff), false);
+                        textCell.setTag(Theme.key_windowBackgroundWhiteBlackText);
+                        textCell.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
                     }
                     break;
                 }
@@ -1179,6 +1204,9 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
                     } else if (position == captureDetailRow) {
                         cell.setText(LocaleController.getString(R.string.ScreenCaptureInfo));
                         cell.getTextView().setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
+                    } else if (position == panicCodeDetailRow) {
+                        cell.setText(LocaleController.getString(R.string.NovagramPasscodePanicDesc) + "\n\n" + LocaleController.getString(R.string.NovagramPasscodeMegaPanicDesc));
+                        cell.getTextView().setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
                     }
                     break;
                 }
@@ -1189,9 +1217,9 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
         public int getItemViewType(int position) {
             if (position == fingerprintRow || position == captureRow) {
                 return VIEW_TYPE_CHECK;
-            } else if (position == changePasscodeRow || position == autoLockRow || position == disablePasscodeRow) {
+            } else if (position == changePasscodeRow || position == autoLockRow || position == disablePasscodeRow || position == panicCodeRow || position == megaPanicCodeRow) {
                 return VIEW_TYPE_SETTING;
-            } else if (position == autoLockDetailRow || position == captureDetailRow || position == hintRow) {
+            } else if (position == autoLockDetailRow || position == captureDetailRow || position == hintRow || position == panicCodeDetailRow) {
                 return VIEW_TYPE_INFO;
             } else if (position == captureHeaderRow) {
                 return VIEW_TYPE_HEADER;
@@ -1200,6 +1228,70 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
             }
             return VIEW_TYPE_CHECK;
         }
+    }
+
+    private void showDuressCodeDialog(int kind) {
+        if (getParentActivity() == null) return;
+        boolean isPanic = (kind == org.telegram.novagram.NovagramPasscode.KIND_PANIC);
+        boolean isSet = isPanic ? org.telegram.novagram.NovagramPasscode.isPanicSet() : org.telegram.novagram.NovagramPasscode.isMegaPanicSet();
+
+        if (isSet) {
+            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+            builder.setTitle(LocaleController.getString((int) (isPanic ? R.string.NovagramPasscodePanic : R.string.NovagramPasscodeMegaPanic)));
+            CharSequence[] items = new CharSequence[]{
+                    LocaleController.getString((int) (isPanic ? R.string.NovagramChangePanicCode : R.string.NovagramChangeMegaPanicCode)),
+                    LocaleController.getString((int) (isPanic ? R.string.NovagramDisablePanicCode : R.string.NovagramDisableMegaPanicCode))
+            };
+            builder.setItems(items, (dialog, which) -> {
+                if (which == 0) {
+                    promptNewDuressCode(kind);
+                } else if (which == 1) {
+                    if (isPanic) {
+                        org.telegram.novagram.NovagramPasscode.clearPanicCode();
+                    } else {
+                        org.telegram.novagram.NovagramPasscode.clearMegaPanicCode();
+                    }
+                    if (listAdapter != null) listAdapter.notifyDataSetChanged();
+                }
+            });
+            builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+            showDialog(builder.create());
+        } else {
+            promptNewDuressCode(kind);
+        }
+    }
+
+    private void promptNewDuressCode(int kind) {
+        if (getParentActivity() == null) return;
+        boolean isPanic = (kind == org.telegram.novagram.NovagramPasscode.KIND_PANIC);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(LocaleController.getString((int) (isPanic ? R.string.NovagramSetPanicCode : R.string.NovagramSetMegaPanicCode)));
+
+        final android.widget.EditText input = new android.widget.EditText(getParentActivity());
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint(LocaleController.getString(R.string.NovagramEnterNewCode));
+        input.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(16), AndroidUtilities.dp(24), AndroidUtilities.dp(16));
+        builder.setView(input);
+
+        builder.setPositiveButton(LocaleController.getString(R.string.Save), (dialog, which) -> {
+            String code = input.getText().toString();
+            if (TextUtils.isEmpty(code)) return;
+
+            boolean success;
+            if (isPanic) {
+                success = org.telegram.novagram.NovagramPasscode.setPanicCode(code);
+            } else {
+                success = org.telegram.novagram.NovagramPasscode.setMegaPanicCode(code);
+            }
+            if (!success) {
+                AlertsCreator.showSimpleAlert(PasscodeActivity.this, LocaleController.getString(R.string.NovagramCodeMatchesNormal));
+            } else {
+                if (listAdapter != null) listAdapter.notifyDataSetChanged();
+            }
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        showDialog(builder.create());
     }
 
     @Override

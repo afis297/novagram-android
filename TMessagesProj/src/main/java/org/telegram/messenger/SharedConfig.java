@@ -313,6 +313,12 @@ public class SharedConfig {
     public static int fontSize = 16;
     public static boolean fontSizeIsDefault;
     public static int bubbleRadius = 17;
+    /**
+     * Corner radius for interface surfaces (lists, buttons, inputs, sheets), mirroring bubbleRadius
+     * for message bubbles. Telegram hardcodes these radii in dp() calls, so this is the single knob
+     * Theme uses to keep the whole UI on one rounding. 0 means "stock Telegram".
+     */
+    public static int uiRadius = 14;
     public static int ivFontSize = 16;
     public static boolean proxyRotationEnabled;
     public static int proxyRotationTimeout;
@@ -383,6 +389,15 @@ public class SharedConfig {
         public boolean checking;
         public boolean available;
         public long availableCheckTime;
+
+        public long pingWifi;
+        public boolean availableWifi;
+        public long pingMobile;
+        public boolean availableMobile;
+
+        public String source = "user"; // "user" or "scanner"
+        public long lastSeen;
+        public boolean pinned;
 
         public ProxyInfo(String address, int port, String username, String password, String secret) {
             this.address = address;
@@ -603,6 +618,7 @@ public class SharedConfig {
             fontSize = preferences.getInt("fons_size", AndroidUtilities.isTablet() && !AndroidUtilities.isFold() ? 18 : 16);
             fontSizeIsDefault = !preferences.contains("fons_size");
             bubbleRadius = preferences.getInt("bubbleRadius", 17);
+            uiRadius = preferences.getInt("uiRadius", 14);
             ivFontSize = preferences.getInt("iv_font_size", fontSize);
             allowBigEmoji = preferences.getBoolean("allowBigEmoji", true);
             useSystemEmoji = preferences.getBoolean("useSystemEmoji", false);
@@ -1474,11 +1490,23 @@ public class SharedConfig {
             ProxyInfo info = currentProxy = new ProxyInfo(proxyAddress, proxyPort, proxyUsername, proxyPassword, proxySecret);
             proxyList.add(0, info);
         }
+        java.util.Set<String> pinnedProxies = preferences.getStringSet("pinned_proxies", null);
+        if (pinnedProxies != null) {
+            for (ProxyInfo p : proxyList) {
+                if (p == null) {
+                    continue;
+                }
+                p.pinned = pinnedProxies.contains(pinnedKey(p));
+            }
+        }
     }
 
     public static void saveProxyList() {
         List<ProxyInfo> infoToSerialize = new ArrayList<>(proxyList);
         Collections.sort(infoToSerialize, (o1, o2) -> {
+            if (o1.pinned != o2.pinned) {
+                return o1.pinned ? -1 : 1;
+            }
             long bias1 = SharedConfig.currentProxy == o1 ? -200000 : 0;
             if (!o1.available) {
                 bias1 += 100000;
@@ -1506,8 +1534,26 @@ public class SharedConfig {
             serializedData.writeInt64(info.availableCheckTime);
         }
         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
-        preferences.edit().putString("proxy_list", Base64.encodeToString(serializedData.toByteArray(), Base64.NO_WRAP)).apply();
+        java.util.Set<String> pinnedSet = new java.util.HashSet<>();
+        for (ProxyInfo info : proxyList) {
+            if (info != null && info.pinned) {
+                pinnedSet.add(pinnedKey(info));
+            }
+        }
+        preferences.edit().putString("proxy_list", Base64.encodeToString(serializedData.toByteArray(), Base64.NO_WRAP)).putStringSet("pinned_proxies", pinnedSet).apply();
         serializedData.cleanup();
+    }
+
+    /**
+     * Key used to persist a pinned proxy.
+     *
+     * Both the writer and the loader must use the same function: a mismatch
+     * (for example a null address written as "null:443") silently loses the
+     * pin, and the list then reorders differently on every reload.
+     */
+    private static String pinnedKey(ProxyInfo info) {
+        return (info.address == null ? "" : info.address.trim())
+            + ":" + info.port;
     }
 
     public static ProxyInfo addProxy(ProxyInfo proxyInfo) {

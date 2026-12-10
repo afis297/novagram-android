@@ -9673,6 +9673,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     } else {
                         maxHeight = maxWidth = (int) (Math.min(getParentWidth(), AndroidUtilities.displaySize.y) * 0.5f);
                     }
+                    if (org.telegram.novagram.NovagramConfig.stickerScale != 1.0f) {
+                        float s = org.telegram.novagram.NovagramConfig.stickerScale;
+                        maxHeight *= s;
+                        maxWidth = (int) (maxWidth * s);
+                    }
                     String filter;
                     if (messageObject.isAnimatedEmoji() || messageObject.isDice()) {
                         float zoom = MessagesController.getInstance(currentAccount).animatedEmojisZoom;
@@ -9808,6 +9813,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     if (messageObject.type == MessageObject.TYPE_ROUND_VIDEO) {
                         documentAttach = messageObject.getDocument();
                         documentAttachType = DOCUMENT_ATTACH_TYPE_ROUND;
+                    } else if (messageObject.type == MessageObject.TYPE_GIF || documentAttachType == DOCUMENT_ATTACH_TYPE_GIF) {
+                        float gScale = org.telegram.novagram.NovagramConfig.gifScale;
+                        if (AndroidUtilities.isTablet()) {
+                            photoWidth = (int) (AndroidUtilities.getMinTabletSide() * 0.7f * gScale);
+                        } else {
+                            photoWidth = (int) (Math.min(getParentWidth(), AndroidUtilities.displaySize.y) * 0.7f * gScale);
+                        }
+                        useFullWidth = false;
                     } else {
                         if (AndroidUtilities.isTablet()) {
                             photoWidth = (int) (AndroidUtilities.getMinTabletSide() * 0.7f);
@@ -9816,8 +9829,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                                 currentPhotoObject != null && (
                                     messageObject.type == MessageObject.TYPE_PHOTO ||
                                     messageObject.type == MessageObject.TYPE_EXTENDED_MEDIA_PREVIEW ||
-                                    messageObject.type == MessageObject.TYPE_VIDEO ||
-                                    messageObject.type == MessageObject.TYPE_GIF
+                                    messageObject.type == MessageObject.TYPE_VIDEO
                                 ) && currentPhotoObject.w >= currentPhotoObject.h
                             ) {
                                 photoWidth = Math.min(getParentWidth(), AndroidUtilities.displaySize.y) - dp(64 + (checkNeedDrawShareButton(messageObject) ? 10 : 0));
@@ -9832,11 +9844,15 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         if (messageObject.type != MessageObject.TYPE_ROUND_VIDEO && checkNeedDrawShareButton(messageObject)) {
                             photoWidth -= dp(20);
                         }
-                        if (photoWidth > AndroidUtilities.getPhotoSize()) {
-                            photoWidth = AndroidUtilities.getPhotoSize();
+                        int maxPhotoLimit = AndroidUtilities.getPhotoSize();
+                        if (messageObject.type == MessageObject.TYPE_GIF || documentAttachType == DOCUMENT_ATTACH_TYPE_GIF) {
+                            maxPhotoLimit = (int) (maxPhotoLimit * org.telegram.novagram.NovagramConfig.gifScale);
                         }
-                        if (photoHeight > AndroidUtilities.getPhotoSize()) {
-                            photoHeight = AndroidUtilities.getPhotoSize();
+                        if (photoWidth > maxPhotoLimit) {
+                            photoWidth = maxPhotoLimit;
+                        }
+                        if (photoHeight > maxPhotoLimit) {
+                            photoHeight = maxPhotoLimit;
                         }
                     } else if (currentMessageObject != null && !currentMessageObject.isOutOwner() && isSideMenuPossibleLeftMargin()) {
                         photoWidth -= dp(ChatActivity.SIDE_MENU_WIDTH);
@@ -11350,7 +11366,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             total_voters = media.results.total_voters;
             timerTransitionProgress = media.poll.close_date - ConnectionsManager.getInstance(currentAccount).getCurrentTime() < 60 ? 0.0f : 1.0f;
             pollClosed = media.poll.closed;
-            pollResultsPreview = messageObject.forceShowPollResults;
+            pollResultsPreview = messageObject.forceShowPollResults || org.telegram.novagram.NovagramConfig.showPollVotesAlways;
             pollHideResults = media.poll.hide_results_until_close;
             title = media.poll.question;
             if (pollClosed) {
@@ -18385,6 +18401,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         allowAssistant = value;
     }
 
+    private static CharSequence createStatusIcon(int drawableRes) {
+        SpannableString ss = new SpannableString(" ");
+        ColoredImageSpan span = new ColoredImageSpan(drawableRes, ColoredImageSpan.ALIGN_CENTER);
+        span.setSize(AndroidUtilities.dp(13.5f));
+        span.spaceScaleX = 1.25f;
+        span.translate(0, AndroidUtilities.dp(-0.5f));
+        ss.setSpan(span, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return ss;
+    }
+
     private void measureTime(MessageObject messageObject) {
         CharSequence signString;
         MessageObject primaryMessageObject = getPrimaryMessageObject();
@@ -18464,7 +18490,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         } else if (edited) {
             timeString = AppGlobalConfig.getInstance(currentAccount).messagePrimaryEditedDate.get() ?
                 LocaleController.formatPmEditedDate(currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date) :
-                (getString(R.string.EditedMessage) + " " + LocaleController.getInstance().getFormatterDay().format((long) (messageObject.messageOwner.date) * 1000));
+                LocaleController.getInstance().getFormatterDay().format((long) (messageObject.messageOwner.date) * 1000);
         } else if (currentMessageObject.isSaved && currentMessageObject.messageOwner.fwd_from != null && (currentMessageObject.messageOwner.fwd_from.date != 0 || currentMessageObject.messageOwner.fwd_from.saved_date != 0)) {
             int date = currentMessageObject.messageOwner.fwd_from.saved_date;
             if (date == 0) {
@@ -18487,6 +18513,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         } else {
             currentTimeString = timeString;
+        }
+        if (edited && !AppGlobalConfig.getInstance(currentAccount).messagePrimaryEditedDate.get()) {
+            currentTimeString = TextUtils.concat(createStatusIcon(R.drawable.msg_edited_status), currentTimeString);
+        }
+        if (currentMessageObject != null && currentMessageObject.isDeleted) {
+            currentTimeString = TextUtils.concat(createStatusIcon(R.drawable.msg_deleted_status), currentTimeString);
         }
         if (currentMessageObject.isStakedDice()) {
             currentTimeString = TextUtils.concat("💎", StarsIntroActivity.formatTON(currentMessageObject.getStakedDiceAmount()), "  ", currentTimeString);
@@ -18517,14 +18549,23 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 currentTimeString = TextUtils.concat(formatString(R.string.MessageScheduledRepeatSeconds, period), ", ", currentTimeString);
             }
         }
-        timeTextWidth = timeWidth = (int) Math.ceil(Theme.chat_timePaint.measureText(currentTimeString, 0, currentTimeString == null ? 0 : currentTimeString.length()));
+        if (currentTimeString instanceof Spanned) {
+            timeTextWidth = timeWidth = (int) Math.ceil(Layout.getDesiredWidth(currentTimeString, Theme.chat_timePaint));
+        } else {
+            timeTextWidth = timeWidth = (int) Math.ceil(Theme.chat_timePaint.measureText(currentTimeString, 0, currentTimeString == null ? 0 : currentTimeString.length()));
+        }
         if (currentMessageObject.scheduled && currentMessageObject.messageOwner.date == 0x7FFFFFFE || currentMessageObject.notime) {
             timeWidth -= dp(8);
         }
 
         final boolean isInWelcomeMessages = delegate != null && delegate.getChatMode() == ChatActivity.MODE_WELCOME_MESSAGES;
         if ((messageObject.messageOwner.flags & TLRPC.MESSAGE_FLAG_HAS_VIEWS) != 0 && !isInWelcomeMessages) {
-            currentViewsString = String.format("%s", LocaleController.formatShortNumber(Math.max(1, messageObject.messageOwner.views), null));
+            String viewsFormatted = LocaleController.formatShortNumber(Math.max(1, messageObject.messageOwner.views), null);
+            if (org.telegram.novagram.NovagramConfig.showForwardsCount && messageObject.messageOwner != null && messageObject.messageOwner.forwards > 0) {
+                currentViewsString = viewsFormatted + " (" + LocaleController.formatShortNumber(messageObject.messageOwner.forwards, null) + ")";
+            } else {
+                currentViewsString = viewsFormatted;
+            }
             viewsTextWidth = (int) Math.ceil(Theme.chat_timePaint.measureText(currentViewsString));
             float drawableWidth = Theme.chat_msgInViewsDrawable.getIntrinsicWidth() * (Theme.chat_timePaint.getTextSize() - dp(2)) / Theme.chat_msgInViewsDrawable.getIntrinsicHeight();
             timeWidth += viewsTextWidth + drawableWidth + dp(10);
@@ -19774,6 +19815,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     }
 
     private Object getAuthorStatus() {
+        if (org.telegram.novagram.NovagramConfig.hidePremiumStar) {
+            return null;
+        }
         if (currentUser != null) {
             Long emojiStatusId = UserObject.getEmojiStatusDocumentId(currentUser);
             if (emojiStatusId != null) {

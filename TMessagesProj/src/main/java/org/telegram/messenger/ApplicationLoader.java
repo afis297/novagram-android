@@ -37,7 +37,7 @@ import com.google.android.gms.common.GooglePlayServicesUtil;
 
 import org.json.JSONObject;
 import org.telegram.messenger.voip.VideoCapturerDevice;
-import org.telegram.owpengram.OwpengramServers;
+import org.telegram.novagram.NovagramServers;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -217,6 +217,10 @@ public class ApplicationLoader extends Application {
                         ConnectionsManager.getInstance(a).checkConnection();
                         FileLoader.getInstance(a).onNetworkChanged(isSlow);
                     }
+                    org.telegram.novagram.NovagramProxyHelper.checkAndSwitchProxyOnNetworkChange();
+                    if (isNetworkOnline()) {
+                        org.telegram.novagram.NovagramOfflinePreloader.getInstance().scheduleBackgroundSync(UserConfig.selectedAccount);
+                    }
                 }
             };
             IntentFilter filter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
@@ -245,6 +249,7 @@ public class ApplicationLoader extends Application {
         }
 
         SharedConfig.loadConfig();
+        org.telegram.novagram.NovagramConfig.loadConfig();
         SharedPrefsHelper.init(applicationContext);
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
             UserConfig.getInstance(a).loadConfig();
@@ -254,7 +259,7 @@ public class ApplicationLoader extends Application {
             } else {
                 ConnectionsManager.getInstance(a);
             }
-            OwpengramServers.applyStoredServerToAccount(a);
+            NovagramServers.applyStoredServerToAccount(a);
             TLRPC.User user = UserConfig.getInstance(a).getCurrentUser();
             if (user != null) {
                 MessagesController.getInstance(a).putUser(user, true);
@@ -361,7 +366,7 @@ public class ApplicationLoader extends Application {
         ProxyRotationController.init();
     }
 
-    private static final String BACKGROUND_MIGRATION_KEY = "owpengramBackgroundV1";
+    private static final String BACKGROUND_MIGRATION_KEY = "novagramBackgroundV1";
 
     public static boolean isPushServiceEnabled() {
         SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
@@ -479,12 +484,23 @@ public class ApplicationLoader extends Application {
                         networkCallback = new ConnectivityManager.NetworkCallback() {
                             @Override
                             public void onAvailable(@NonNull Network network) {
+                                currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
                                 lastKnownNetworkType = -1;
+                                lastNetworkCheck = 0;
                             }
 
                             @Override
                             public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
+                                currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
                                 lastKnownNetworkType = -1;
+                                lastNetworkCheck = 0;
+                            }
+
+                            @Override
+                            public void onLost(@NonNull Network network) {
+                                currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
+                                lastKnownNetworkType = -1;
+                                lastNetworkCheck = 0;
                             }
                         };
                         connectivityManager.registerDefaultNetworkCallback(networkCallback);
@@ -506,16 +522,35 @@ public class ApplicationLoader extends Application {
         return false;
     }
 
+    private static boolean isActiveNetworkWifiTransport() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                Network activeNetwork = connectivityManager != null ? connectivityManager.getActiveNetwork() : null;
+                NetworkCapabilities caps = activeNetwork != null && connectivityManager != null
+                        ? connectivityManager.getNetworkCapabilities(activeNetwork) : null;
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return true;
+                }
+                // VPN connections expose the underlying transport in NetworkCapabilities on
+                // supported Android releases. If Android reports VPN only, fail closed for the
+                // Wi-Fi-only policy instead of guessing that the bearer is Wi-Fi.
+                return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+        // Legacy fallback. Do not treat Ethernet as Wi-Fi: a wired connection is a distinct bearer.
+        return currentNetworkInfo != null && currentNetworkInfo.getType() == ConnectivityManager.TYPE_WIFI;
+    }
+
     public static boolean isConnectedOrConnectingToWiFi() {
         try {
             ensureCurrentNetworkGet(false);
-            if (currentNetworkInfo != null && (currentNetworkInfo.getType() == ConnectivityManager.TYPE_WIFI || currentNetworkInfo.getType() == ConnectivityManager.TYPE_ETHERNET)) {
+            if (isActiveNetworkWifiTransport() && currentNetworkInfo != null) {
                 NetworkInfo.State state = currentNetworkInfo.getState();
-                if (state == NetworkInfo.State.CONNECTED || state == NetworkInfo.State.CONNECTING || state == NetworkInfo.State.SUSPENDED) {
-                    return true;
-                }
+                return state == NetworkInfo.State.CONNECTED || state == NetworkInfo.State.CONNECTING || state == NetworkInfo.State.SUSPENDED;
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             FileLog.e(e);
         }
         return false;
@@ -524,10 +559,9 @@ public class ApplicationLoader extends Application {
     public static boolean isConnectedToWiFi() {
         try {
             ensureCurrentNetworkGet(false);
-            if (currentNetworkInfo != null && (currentNetworkInfo.getType() == ConnectivityManager.TYPE_WIFI || currentNetworkInfo.getType() == ConnectivityManager.TYPE_ETHERNET) && currentNetworkInfo.getState() == NetworkInfo.State.CONNECTED) {
-                return true;
-            }
-        } catch (Exception e) {
+            return isActiveNetworkWifiTransport() && currentNetworkInfo != null
+                    && currentNetworkInfo.getState() == NetworkInfo.State.CONNECTED;
+        } catch (Throwable e) {
             FileLog.e(e);
         }
         return false;
@@ -580,6 +614,17 @@ public class ApplicationLoader extends Application {
     }
 
     public static int getCurrentNetworkType() {
+        try {
+            ensureCurrentNetworkGet(false);
+            if (currentNetworkInfo != null && currentNetworkInfo.getType() == ConnectivityManager.TYPE_ETHERNET) {
+                // Ethernet is not Wi-Fi. Store metered Ethernet in the mobile bucket, and
+                // unmetered Ethernet in the Wi-Fi/unmetered bucket used by Telegram's 3-way stats.
+                return connectivityManager != null && connectivityManager.isActiveNetworkMetered()
+                        ? StatsController.TYPE_MOBILE : StatsController.TYPE_WIFI;
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
         if (isConnectedOrConnectingToWiFi()) {
             return StatsController.TYPE_WIFI;
         } else if (isRoaming()) {

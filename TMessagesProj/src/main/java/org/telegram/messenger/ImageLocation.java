@@ -1,6 +1,6 @@
 package org.telegram.messenger;
 
-import org.telegram.owpengram.OwpengramServers;
+import org.telegram.novagram.NovagramServers;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
@@ -170,7 +170,7 @@ public class ImageLocation {
             return null;
         }
         if (type == TYPE_VIDEO_BIG || type == TYPE_VIDEO_SMALL) {
-            if (MessagesController.getInstance(currentAccount).isPremiumUser(user) && user.photo.has_video) {
+            if (!org.telegram.novagram.NovagramConfig.disableVideoAvatars && MessagesController.getInstance(currentAccount).isPremiumUser(user) && user.photo.has_video) {
                 final TLRPC.UserFull userFull = MessagesController.getInstance(currentAccount).getUserFull(user.id);
                 TLRPC.Photo photo = null;
                 if (userFull != null) {
@@ -463,7 +463,7 @@ public class ImageLocation {
     }
 
     /**
-     * OwpengramServers: scope the avatar/photo cache key per backend server. Unlike documents
+     * NovagramServers: scope the avatar/photo cache key per backend server. Unlike documents
      * (dc_id + id) or secure files (dc_id + id), a plain TLRPC.FileLocation (what user/chat photos
      * use, TL_fileLocationToBeDeprecated) carries only volume_id + local_id -- no dc_id, no secret.
      * Two independent self-hosted servers that both hand out low sequential ids (e.g. each
@@ -484,7 +484,7 @@ public class ImageLocation {
             String key = location.volume_id + "_" + location.local_id;
             if (currentAccount >= 0) {
                 try {
-                    String scope = OwpengramServers.serverScopeKeyForAccount(currentAccount);
+                    String scope = NovagramServers.serverScopeKeyForAccount(currentAccount);
                     if (!scope.isEmpty()) {
                         key += "_s" + Integer.toHexString(scope.hashCode());
                     }

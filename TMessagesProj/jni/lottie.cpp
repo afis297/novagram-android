@@ -97,9 +97,15 @@ static bool readFile(const char *path, std::string &out) {
     if (file == nullptr) {
         return false;
     }
+    constexpr size_t kMaxDecompressedSize = 4 * 1024 * 1024; // 4 MB safety limit against decompression bombs
     char buffer[16 * 1024];
     int read;
     while ((read = gzread(file, buffer, sizeof(buffer))) > 0) {
+        if (out.size() + static_cast<size_t>(read) > kMaxDecompressedSize) {
+            gzclose(file);
+            out.clear();
+            return false;
+        }
         out.append(buffer, static_cast<size_t>(read));
     }
     const bool ok = read == 0;
@@ -110,6 +116,9 @@ static bool readFile(const char *path, std::string &out) {
 static TLottieInstance *createInstance(JNIEnv *env, const char *json, size_t jsonLength,
                                        jobjectArray layerNames, jintArray layerValues,
                                        jintArray colorReplacement, jint fitzModifier) {
+    if (json == nullptr || jsonLength == 0 || jsonLength > 4 * 1024 * 1024) {
+        return nullptr;
+    }
     const LayerColorReplacements layerReplacements =
             readLayerColors(env, layerNames, layerValues);
     const std::vector<TLottieColorReplacement> colorReplacements =

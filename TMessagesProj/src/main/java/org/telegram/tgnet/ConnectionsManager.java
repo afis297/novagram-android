@@ -821,6 +821,17 @@ public class ConnectionsManager extends BaseController {
         AndroidUtilities.runOnUIThread(() -> {
             getInstance(currentAccount).connectionState = state;
             AccountInstance.getInstance(currentAccount).getNotificationCenter().postNotificationName(NotificationCenter.didUpdateConnectionState);
+            if (state == ConnectionStateConnected) {
+                org.telegram.novagram.NovagramOfflinePreloader.getInstance().scheduleBackgroundSync(currentAccount);
+                org.telegram.novagram.NovagramTags.scheduleHourlySync();
+                // Report reads made while offline, then trim each snapshot to unread + read tail so
+                // the cache stops holding the whole per-chat limit of already-read messages.
+                AccountInstance.getInstance(currentAccount).getMessagesController().flushPendingOfflineReads();
+                org.telegram.novagram.NovagramOfflineCache.getInstance().trimReadTailsAsync(currentAccount);
+                // Snapshots written before the sender name was persisted carry no author and render
+                // as "DELETED". With the connection back the users are in memory, so fill them in.
+                org.telegram.novagram.NovagramOfflineCache.getInstance().backfillSenderNamesAsync(currentAccount);
+            }
         });
     }
 

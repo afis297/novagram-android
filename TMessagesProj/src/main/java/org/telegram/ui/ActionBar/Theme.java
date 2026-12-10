@@ -3938,6 +3938,16 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Dark Blue", currentNightTheme = themeInfo);
 
+        ThemeInfo amoledTheme = new ThemeInfo(themeInfo);
+        amoledTheme.name = "AMOLED Dark";
+        amoledTheme.assetName = "amoled.attheme";
+        amoledTheme.previewBackgroundColor = 0xff000000;
+        amoledTheme.previewInColor = 0xff111111;
+        amoledTheme.previewOutColor = 0xff172431;
+        amoledTheme.sortIndex = 5;
+        themes.add(amoledTheme);
+        themesDict.put("AMOLED Dark", amoledTheme);
+
         themeInfo = new ThemeInfo();
         themeInfo.name = "Arctic Blue";
         themeInfo.assetName = "arctic.attheme";
@@ -4009,6 +4019,56 @@ public class Theme {
         sortAccents(themeInfo);
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
+
+        // Built-in NovaGram themes: the app icon is black on amber (#F9C80E), so the branded
+        // accents below are that same amber. Everything else is the stock Day/Night palette.
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "NovaGram";
+        themeInfo.assetName = "novagram.attheme";
+        themeInfo.previewBackgroundColor = 0xffffffff;
+        themeInfo.previewInColor = 0xffffefc4;
+        themeInfo.previewOutColor = 0xfff9c80e;
+        themeInfo.sortIndex = 6;
+        themeInfo.setAccentColorOptions(
+                new int[]    { 0xFFF9C80E, 0xFFD3AA0B, 0xFFB8900A, 0xFF8C6E08, 0xFFE0B60C, 0xFFC7950A, 0xFFF2BB28, 0xFFAA8709, 0xFFE5C342, 0xFF9E7C08, 0xFFD9AE15, 0xFFBA9610, 0xFFEDBE1F, 0xFFCBA412 },
+                new int[]    { 0xFFC79B08, 0xFFAA8709, 0xFF8C6E08, 0xFF6E5606, 0xFFB8900A, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                new int[]    { 0xFFFFD84D, 0xFFE8BE1A, 0xFFC9A012, 0xFFA9830C, 0xFFF0CB33, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                new int[]    { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                new int[]    { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                null,
+                null,
+                new int[]    {          0,          1,          2,          3,          4,          5,          6,          7,          8,          9,         10,         11,         12,         13 },
+                new String[] {         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "" },
+                new int[]    {          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0 },
+                new int[]    {          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0 }
+                );
+        sortAccents(themeInfo);
+        themes.add(themeInfo);
+        themesDict.put("NovaGram", themeInfo);
+
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "NovaGram Dark";
+        themeInfo.assetName = "novagram_night.attheme";
+        themeInfo.previewBackgroundColor = 0xff1c1b18;
+        themeInfo.previewInColor = 0xff3a3730;
+        themeInfo.previewOutColor = 0xfff9c80e;
+        themeInfo.sortIndex = 7;
+        themeInfo.setAccentColorOptions(
+                new int[]    { 0xFFF9C80E, 0xFFD3AA0B, 0xFFE8BC22, 0xFFB8900A, 0xFFFFD34D, 0xFFC7950A, 0xFFF2BB28, 0xFFAA8709, 0xFFE5C342, 0xFF9E7C08, 0xFFD9AE15, 0xFFBA9610, 0xFFEDBE1F, 0xFFCBA412 },
+                new int[]    { 0xFFC79B08, 0xFFAA8709, 0xFF8C6E08, 0xFF6E5606, 0xFFB8900A, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                new int[]    { 0xFFFFD84D, 0xFFE8BE1A, 0xFFC9A012, 0xFFA9830C, 0xFFF0CB33, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                new int[]    { 0xFF1c1b18, 0xFF191811, 0xFF1e1c14, 0xFF171612, 0xFF201e18, 0xFF1a1915, 0xFF1c1a12, 0xFF18170f, 0xFF1d1b13, 0xFF161510, 0xFF1f1d17, 0xFF1a1914, 0xFF1c1b16, 0xFF181712 },
+                new int[]    { 0xFF26241c, 0xFF21201a, 0xFF2a2820, 0xFF1f1e18, 0xFF2c2920, 0xFF232119, 0xFF272519, 0xFF222017, 0xFF2b2820, 0xFF1e1d16, 0xFF2a271d, 0xFF232118, 0xFF282619, 0xFF201f17 },
+                new int[]    { 0xFF151410, 0xFF12110d, 0xFF181710, 0xFF100f0b, 0xFF1a1812, 0xFF14130e, 0xFF17160f, 0xFF131209, 0xFF191710, 0xFF111009, 0xFF181610, 0xFF14130c, 0xFF171610, 0xFF131208 },
+                new int[]    { 0xFF23211a, 0xFF1e1c16, 0xFF26241e, 0xFF1b1a14, 0xFF292620, 0xFF201e18, 0xFF242219, 0xFF1f1d14, 0xFF28251e, 0xFF1c1b13, 0xFF272519, 0xFF212017, 0xFF252314, 0xFF1e1d15 },
+                new int[]    {          0,          1,          2,          3,          4,          5,          6,          7,          8,          9,         10,         11,         12,         13 },
+                new String[] {         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "" },
+                new int[]    {          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0 },
+                new int[]    {          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0 }
+                );
+        sortAccents(themeInfo);
+        themes.add(themeInfo);
+        themesDict.put("NovaGram Dark", themeInfo);
 
         String themesString = themeConfig.getString("themes2", null);
 
@@ -4668,7 +4728,25 @@ public class Theme {
         return new BaseCell.RippleDrawableSafe(colorStateList, defaultDrawable, pressedDrawable);
     }
 
+    /**
+     * Scales a stock corner radius by the user's interface rounding (SharedConfig.uiRadius).
+     * Telegram hardcodes these radii across hundreds of call sites, so scaling here keeps the
+     * whole UI on one consistent rounding instead of patching every dp() literal.
+     * A uiRadius of UI_RADIUS_STOCK leaves the stock value untouched.
+     */
+    public static int uiRound(int stockRad) {
+        final int configured = SharedConfig.uiRadius;
+        if (configured <= 0 || configured == UI_RADIUS_STOCK) {
+            return stockRad;
+        }
+        return Math.round(stockRad * (AndroidUtilities.dp(configured) / (float) AndroidUtilities.dp(UI_RADIUS_STOCK)));
+    }
+
+    /** Stock interface rounding the scaling is anchored to (matches Theme's 14dp surfaces). */
+    public static final int UI_RADIUS_STOCK = 14;
+
     public static ShapeDrawable createRoundRectDrawable(int rad, int defaultColor) {
+        rad = uiRound(rad);
         ShapeDrawable defaultDrawable = new ShapeDrawable(new RoundRectShape(new float[]{rad, rad, rad, rad, rad, rad, rad, rad}, null, null));
         defaultDrawable.getPaint().setColor(defaultColor);
         return defaultDrawable;

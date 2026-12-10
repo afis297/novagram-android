@@ -70,10 +70,42 @@ import java.util.Set;
 public class VoIPHelper {
 
 	public static long lastCallTime = 0;
+	private static boolean skipNextCallConfirmation = false;
 
 	private static final int VOIP_SUPPORT_ID = 4244000;
 
 	public static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance) {
+		if (org.telegram.novagram.NovagramConfig.confirmCalls && !skipNextCallConfirmation && activity != null) {
+			if (activity.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+				return;
+			}
+			String name = org.telegram.messenger.UserObject.getUserName(user);
+			boolean isRu = LocaleController.getInstance().getCurrentLocaleInfo() != null && "ru".equalsIgnoreCase(LocaleController.getInstance().getCurrentLocaleInfo().shortName);
+			String msg = isRu
+				? "Позвонить " + name + "?"
+				: "Call " + name + "?";
+			org.telegram.ui.ActionBar.AlertDialog.Builder bldr = new org.telegram.ui.ActionBar.AlertDialog.Builder(activity)
+				.setTitle(LocaleController.getString(videoCall ? R.string.VideoCall : R.string.Call))
+				.setMessage(msg)
+				.setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> {
+					if (activity.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+						return;
+					}
+					skipNextCallConfirmation = true;
+					try {
+						startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance);
+					} finally {
+						skipNextCallConfirmation = false;
+					}
+				})
+				.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+			try {
+				bldr.show();
+			} catch (Exception e) {
+				FileLog.e(e);
+			}
+			return;
+		}
 		if (accountInstance == null ? MessagesController.getInstance(UserConfig.selectedAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
 			AccountFrozenAlert.show(accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount());
 			return;

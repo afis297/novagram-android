@@ -1,5 +1,5 @@
 /*
- * This is the source code of OwpenGram for Android v. 1.3.x.
+ * This is the source code of Novagram for Android v. 1.3.x.
  * It is licensed under GNU GPL v. 2 or later.
  * You should have received a copy of the license in this archive (see LICENSE).
  *
@@ -3611,6 +3611,15 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         }
     }
 
+    private static boolean hasOggHeader(File file) {
+        byte[] header = new byte[4];
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+            return fis.read(header) == 4 && header[0] == 'O' && header[1] == 'g' && header[2] == 'g' && header[3] == 'S';
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public boolean playMessage(final MessageObject messageObject) {
         return playMessage(messageObject, false);
     }
@@ -3855,6 +3864,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 videoPlayer.setStreamType(AudioManager.STREAM_MUSIC);
             }
         } else {
+            if (messageObject.isVoice() && exists && cacheFile != null && !hasOggHeader(cacheFile)) {
+                FileLog.w("Blocked non-OGG voice message: " + cacheFile.getName());
+                cleanupPlayer(true, true);
+                return false;
+            }
             if (pipRoundVideoView != null) {
                 pipRoundVideoView.close(true);
                 pipRoundVideoView = null;
@@ -4922,7 +4936,26 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             params.replyToStoryItem = recordReplyingStory;
                             params.sendMessageChatArguments = recordSendMessageChatArguments;
                             params.payStars = payStars;
-                            SendMessagesHelper.getInstance(recordingCurrentAccount).sendMessage(params);
+                            if (org.telegram.novagram.NovagramConfig.confirmSendMediaMessages) {
+                                org.telegram.ui.ActionBar.BaseFragment topFragment = org.telegram.ui.LaunchActivity.getLastFragment();
+                                if (topFragment != null && topFragment.getParentActivity() != null) {
+                                    org.telegram.ui.ActionBar.AlertDialog.Builder builder = new org.telegram.ui.ActionBar.AlertDialog.Builder(topFragment.getParentActivity());
+                                    builder.setTitle(LocaleController.getString(R.string.NovagramConfirmVoiceTitle));
+                                    builder.setPositiveButton(LocaleController.getString(R.string.Send), (dialog, which) -> {
+                                        SendMessagesHelper.getInstance(recordingCurrentAccount).sendMessage(params);
+                                    });
+                                    builder.setNegativeButton(LocaleController.getString(R.string.Cancel), (dialog, which) -> {
+                                        if (recordingAudioFileToSend != null) {
+                                            recordingAudioFileToSend.delete();
+                                        }
+                                    });
+                                    topFragment.showDialog(builder.create());
+                                } else {
+                                    SendMessagesHelper.getInstance(recordingCurrentAccount).sendMessage(params);
+                                }
+                            } else {
+                                SendMessagesHelper.getInstance(recordingCurrentAccount).sendMessage(params);
+                            }
                         }
                         NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.audioDidSent, recordingGuid, send == 2 ? audioToSend : null, send == 2 ? recordingAudioFileToSend.getAbsolutePath() : null);
                     } else {
@@ -5501,11 +5534,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     } else {
                         File destFile;
                         if (type == 0) {
-                            destFile = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "OwpenGram");
+                            destFile = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Novagram");
                             destFile.mkdirs();
                             destFile = new File(destFile, AndroidUtilities.generateFileName(0, FileLoader.getFileExtension(sourceFile)));
                         } else if (type == 1) {
-                            destFile = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "OwpenGram");
+                            destFile = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Novagram");
                             destFile.mkdirs();
                             destFile = new File(destFile, AndroidUtilities.generateFileName(1, FileLoader.getFileExtension(sourceFile)));
                         } else {
@@ -5515,7 +5548,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             } else {
                                 dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC);
                             }
-                            dir = new File(dir, "OwpenGram");
+                            dir = new File(dir, "Novagram");
                             dir.mkdirs();
                             destFile = new File(dir, name);
                             if (destFile.exists()) {
@@ -5813,7 +5846,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     filename = AndroidUtilities.generateFileName(0, extension);
                 }
                 uriToInsert = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
-                File dirDest = new File(Environment.DIRECTORY_PICTURES, "OwpenGram");
+                File dirDest = new File(Environment.DIRECTORY_PICTURES, "Novagram");
                 contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
                 contentValues.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
                 contentValues.put(MediaStore.Images.Media.MIME_TYPE, mimeType);
@@ -5821,7 +5854,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 if (filename == null) {
                     filename = AndroidUtilities.generateFileName(1, extension);
                 }
-                File dirDest = new File(Environment.DIRECTORY_MOVIES, "OwpenGram");
+                File dirDest = new File(Environment.DIRECTORY_MOVIES, "Novagram");
                 contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
                 uriToInsert = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
                 contentValues.put(MediaStore.Video.Media.DISPLAY_NAME, filename);
@@ -5829,7 +5862,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 if (filename == null) {
                     filename = sourceFile.getName();
                 }
-                File dirDest = new File(Environment.DIRECTORY_DOWNLOADS, "OwpenGram");
+                File dirDest = new File(Environment.DIRECTORY_DOWNLOADS, "Novagram");
                 contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
                 uriToInsert = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
                 contentValues.put(MediaStore.Downloads.DISPLAY_NAME, filename);
@@ -5837,7 +5870,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 if (filename == null) {
                     filename = sourceFile.getName();
                 }
-                File dirDest = new File(Environment.DIRECTORY_MUSIC, "OwpenGram");
+                File dirDest = new File(Environment.DIRECTORY_MUSIC, "Novagram");
                 contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
                 uriToInsert = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
                 contentValues.put(MediaStore.Audio.Media.DISPLAY_NAME, filename);

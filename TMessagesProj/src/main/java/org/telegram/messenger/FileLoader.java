@@ -11,7 +11,7 @@ package org.telegram.messenger;
 import android.text.TextUtils;
 import android.util.SparseArray;
 
-import org.telegram.owpengram.OwpengramServers;
+import org.telegram.novagram.NovagramServers;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -1294,7 +1294,7 @@ public class FileLoader extends BaseController {
             } else if (MessageObject.getMedia(message) instanceof TLRPC.TL_messageMediaPhoto) {
                 ArrayList<TLRPC.PhotoSize> sizes = MessageObject.getMedia(message).photo.sizes;
                 if (sizes.size() > 0) {
-                    TLRPC.PhotoSize sizeFull = getClosestPhotoSizeWithSize(sizes, AndroidUtilities.getPhotoSize(true), false, null, true);
+                    TLRPC.PhotoSize sizeFull = getClosestPhotoSizeWithSize(sizes, AndroidUtilities.getPhotoSize(), false, null, true);
                     if (sizeFull != null) {
                         return getPathToAttach(sizeFull, null, forceCache || MessageObject.getMedia(message).ttl_seconds != 0, useFileDatabaseQueue);
                     }
@@ -1365,7 +1365,10 @@ public class FileLoader extends BaseController {
                 dcId = document.dc_id;
                 dir = getDirectory(type);
             } else if (attach instanceof TLRPC.Photo) {
-                TLRPC.PhotoSize photoSize = getClosestPhotoSizeWithSize(((TLRPC.Photo) attach).sizes, AndroidUtilities.getPhotoSize(true));
+                // Use the same size the chat downloads and displays (getPhotoSize()); the high-quality
+                // 2560 variant is a different location, so using it here made already cached photos
+                // look "not downloaded" offline.
+                TLRPC.PhotoSize photoSize = getClosestPhotoSizeWithSize(((TLRPC.Photo) attach).sizes, AndroidUtilities.getPhotoSize());
                 return getPathToAttach(photoSize, ext, false, useFileDatabaseQueue);
             } else if (attach instanceof TLRPC.PhotoSize) {
                 TLRPC.PhotoSize photoSize = (TLRPC.PhotoSize) attach;
@@ -1640,7 +1643,7 @@ public class FileLoader extends BaseController {
     }
 
     /**
-     * OwpengramServers: server-scoped name for a plain avatar/photo TLRPC.FileLocation download
+     * NovagramServers: server-scoped name for a plain avatar/photo TLRPC.FileLocation download
      * (volume_id/local_id only, no dc_id -- see ImageLocation.getKey for why two independent
      * self-hosted servers can hand out colliding ids). MUST produce exactly the same string as
      * ImageLocation.getKey's location branch + extension: this fileName is what the actual
@@ -1653,7 +1656,7 @@ public class FileLoader extends BaseController {
         String name = getAttachFileName(location, ext);
         if (currentAccount >= 0 && !TextUtils.isEmpty(name)) {
             try {
-                String scope = OwpengramServers.serverScopeKeyForAccount(currentAccount);
+                String scope = NovagramServers.serverScopeKeyForAccount(currentAccount);
                 if (!scope.isEmpty()) {
                     int dot = name.lastIndexOf('.');
                     String base = dot >= 0 ? name.substring(0, dot) : name;

@@ -948,7 +948,23 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
                 onPasscodeError();
                 return;
             }
-            if (!SharedConfig.checkPasscode(password)) {
+            int enteredCodeKind = org.telegram.novagram.NovagramPasscode.checkEnteredCode(password);
+            if (enteredCodeKind == org.telegram.novagram.NovagramPasscode.KIND_PANIC) {
+                SharedConfig.badPasscodeTries = 0;
+                passwordEditText.clearFocus();
+                AndroidUtilities.hideKeyboard(passwordEditText);
+                org.telegram.novagram.NovagramPasscode.executePanic(getContext());
+                if (delegate != null) {
+                    delegate.didAcceptedPassword(this);
+                }
+                return;
+            } else if (enteredCodeKind == org.telegram.novagram.NovagramPasscode.KIND_MEGA_PANIC) {
+                SharedConfig.badPasscodeTries = 0;
+                passwordEditText.clearFocus();
+                AndroidUtilities.hideKeyboard(passwordEditText);
+                org.telegram.novagram.NovagramPasscode.executeMegaPanic(getContext());
+                return;
+            } else if (enteredCodeKind == org.telegram.novagram.NovagramPasscode.KIND_NONE) {
                 SharedConfig.increaseBadPasscodeTries();
                 if (SharedConfig.passcodeRetryInMs > 0) {
                     checkRetryTextView();

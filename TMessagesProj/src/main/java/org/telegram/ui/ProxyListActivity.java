@@ -23,6 +23,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -30,6 +31,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.Keep;
@@ -40,7 +44,9 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.DownloadController;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -48,6 +54,9 @@ import org.telegram.messenger.ProxyRotationController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -76,6 +85,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
     private final static boolean IS_PROXY_ROTATION_AVAILABLE = true;
     private static final int MENU_DELETE = 0;
     private static final int MENU_SHARE = 1;
+    private static final int MENU_PIN = 2;
 
     private ListAdapter listAdapter;
     private RecyclerListView listView;
@@ -96,6 +106,8 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
     private int proxyEndRow;
     @Keep
     private int proxyAddRow;
+    private int scannerRow;
+    private int recheckRow;
     private int proxyShadowRow;
     @Keep
     private int callsRow;
@@ -109,6 +121,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
     private NumberTextView selectedCountTextView;
     private ActionBarMenuItem shareMenuItem;
     private ActionBarMenuItem deleteMenuItem;
+    private ActionBarMenuItem pinMenuItem;
 
     private List<SharedConfig.ProxyInfo> selectedItems = new ArrayList<>();
     private List<SharedConfig.ProxyInfo> proxyList = new ArrayList<>();
@@ -177,6 +190,14 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         public void setProxy(SharedConfig.ProxyInfo proxyInfo) {
             textView.setText(proxyInfo.address + ":" + proxyInfo.port);
             currentInfo = proxyInfo;
+            if (proxyInfo.pinned) {
+                Drawable pinDrawable = getResources().getDrawable(R.drawable.msg_pin_mini).mutate();
+                pinDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3), PorterDuff.Mode.MULTIPLY));
+                textView.setCompoundDrawablesWithIntrinsicBounds(null, null, pinDrawable, null);
+                textView.setCompoundDrawablePadding(AndroidUtilities.dp(4));
+            } else {
+                textView.setCompoundDrawablesWithIntrinsicBounds(null, null, null, null);
+            }
         }
 
         public void updateStatus() {
@@ -201,14 +222,32 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                     valueTextView.setText(getString(R.string.Checking));
                     colorKey = Theme.key_windowBackgroundWhiteGrayText2;
                 } else if (currentInfo.available) {
-                    if (currentInfo.ping != 0) {
-                        valueTextView.setText(getString(R.string.Available) + ", " + LocaleController.formatString("Ping", R.string.Ping, currentInfo.ping));
+                    if (org.telegram.novagram.NovagramConfig.separateNetworkProxies) {
+                        boolean wifi = org.telegram.novagram.NovagramProxyHelper.isWifi();
+                        long mainPing = wifi ? currentInfo.pingWifi : currentInfo.pingMobile;
+                        long secPing = wifi ? currentInfo.pingMobile : currentInfo.pingWifi;
+                        if (mainPing <= 0) mainPing = currentInfo.ping;
+
+                        StringBuilder sb = new StringBuilder();
+                        sb.append(getString(R.string.Available)).append(", ");
+                        sb.append(wifi ? "Wi-Fi: " : "Mob: ").append(mainPing).append(" ms");
+                        if (secPing > 0) {
+                            sb.append(" (").append(wifi ? "Mob: " : "Wi-Fi: ").append(secPing).append(" ms)");
+                        }
+                        if ("scanner".equals(currentInfo.source)) {
+                            sb.append(" • Scan");
+                        }
+                        valueTextView.setText(sb.toString());
+                    } else if (currentInfo.ping != 0) {
+                        String scanSuffix = "scanner".equals(currentInfo.source) ? " • Scan" : "";
+                        valueTextView.setText(getString(R.string.Available) + ", " + LocaleController.formatString("Ping", R.string.Ping, currentInfo.ping) + scanSuffix);
                     } else {
                         valueTextView.setText(getString(R.string.Available));
                     }
                     colorKey = Theme.key_windowBackgroundWhiteGreenText;
                 } else {
-                    valueTextView.setText(getString(R.string.Unavailable));
+                    String scanSuffix = "scanner".equals(currentInfo.source) ? " • Scan" : "";
+                    valueTextView.setText(getString(R.string.Unavailable) + scanSuffix);
                     colorKey = Theme.key_text_RedRegular;
                 }
             }
@@ -368,14 +407,16 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
             actionBar.setOccupyStatusBar(false);
         }
         actionBar.setAllowOverlayTitle(false);
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
-            @Override
-            public void onItemClick(int id) {
-                if (id == -1) {
-                    finishFragment();
-                }
-            }
-        });
+
+        ActionBarMenu menu = actionBar.createMenu();
+        ActionBarMenuItem headerItem = menu.addItem(10, R.drawable.ic_ab_other);
+        headerItem.addSubItem(11, R.drawable.msg_download, LocaleController.getString(R.string.NovagramImportProxies));
+        headerItem.addSubItem(17, R.drawable.msg_retry, LocaleController.getString(R.string.NovagramRecheckAll));
+        headerItem.addSubItem(12, R.drawable.msg_retry, LocaleController.getString(R.string.NovagramPingSort));
+        headerItem.addSubItem(13, R.drawable.msg_delete, LocaleController.getString(R.string.NovagramDeleteDeadProxies));
+        headerItem.addSubItem(14, R.drawable.msg_search, LocaleController.getString(R.string.NovagramScannerTitle));
+        headerItem.addSubItem(15, R.drawable.msg_delete, LocaleController.getString(R.string.DeleteAllProxies));
+        headerItem.addSubItem(16, R.drawable.msg_clear, LocaleController.getString(R.string.NovagramDeleteDuplicates));
 
         listAdapter = new ListAdapter(context);
 
@@ -496,33 +537,13 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 ConnectionsManager.setProxySettings(useProxySettings, SharedConfig.currentProxy.address, SharedConfig.currentProxy.port, SharedConfig.currentProxy.username, SharedConfig.currentProxy.password, SharedConfig.currentProxy.secret);
             } else if (position == proxyAddRow) {
                 presentFragment(new ProxySettingsActivity());
+            } else if (position == scannerRow) {
+                showScannerDialog();
+            } else if (position == recheckRow) {
+                checkProxyList(true);
+                BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.NovagramRecheckAll)).show();
             } else if (position == deleteAllRow) {
-                AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                builder.setMessage(getString(R.string.DeleteAllProxiesConfirm));
-                builder.setNegativeButton(getString(R.string.Cancel), null);
-                builder.setTitle(getString(R.string.DeleteProxyTitle));
-                builder.setPositiveButton(getString(R.string.Delete), (dialog, which) -> {
-                    for (SharedConfig.ProxyInfo info : proxyList) {
-                        SharedConfig.deleteProxy(info);
-                    }
-                    useProxyForCalls = false;
-                    useProxySettings = false;
-                    NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
-                    NotificationCenter.getGlobalInstance().addObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
-                    updateRows(true);
-                    if (listAdapter != null) {
-                        listAdapter.notifyItemChanged(useProxyRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
-                        listAdapter.notifyItemChanged(callsRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
-                        listAdapter.clearSelected();
-                    }
-                });
-                AlertDialog dialog = builder.create();
-                showDialog(dialog);
-                TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
-                if (button != null) {
-                    button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
-                }
+                showDeleteAllDialog();
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
@@ -541,6 +562,8 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         actionMode.addView(selectedCountTextView, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1.0f, 72, 0, 0, 0));
         selectedCountTextView.setOnTouchListener((v, event) -> true);
 
+        pinMenuItem = actionMode.addItemWithWidth(MENU_PIN, R.drawable.msg_pin, AndroidUtilities.dp(54));
+        pinMenuItem.setContentDescription(getString(R.string.DialogPin));
         shareMenuItem = actionMode.addItemWithWidth(MENU_SHARE, R.drawable.msg_share, AndroidUtilities.dp(54));
         shareMenuItem.setContentDescription(getString(R.string.StickersShare));
         deleteMenuItem = actionMode.addItemWithWidth(MENU_DELETE, R.drawable.msg_delete, AndroidUtilities.dp(54));
@@ -556,6 +579,85 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                         } else {
                             listAdapter.clearSelected();
                         }
+                        break;
+                    case 11:
+                        try {
+                            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (clipboard != null && clipboard.hasPrimaryClip() && clipboard.getPrimaryClip().getItemCount() > 0) {
+                                CharSequence clipText = clipboard.getPrimaryClip().getItemAt(0).getText();
+                                if (clipText != null) {
+                                    int added = org.telegram.novagram.NovagramProxyHelper.importProxies(clipText.toString());
+                                    updateRows(true);
+                                    checkProxyList();
+                                    BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.ic_download, "Импортировано: " + added + " прокси").show();
+                                }
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+                        break;
+                    case 12:
+                        org.telegram.novagram.NovagramProxyHelper.sortProxiesByPing();
+                        updateRows(true);
+                        BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.NovagramPingSort)).show();
+                        break;
+                    case 13:
+                        Context ctx = getParentActivity() != null ? getParentActivity() : getContext();
+                        if (ctx == null) return;
+                        AlertDialog.Builder deleteDeadBuilder = new AlertDialog.Builder(ctx);
+                        deleteDeadBuilder.setTitle(LocaleController.getString(R.string.NovagramDeleteDeadProxies));
+                        CharSequence[] deadItems = new CharSequence[]{
+                                LocaleController.getString(R.string.NovagramDeleteDeadWifi),
+                                LocaleController.getString(R.string.NovagramDeleteDeadMobile),
+                                LocaleController.getString(R.string.NovagramDeleteDeadBoth),
+                                LocaleController.getString(R.string.NovagramDeleteDeadProxies)
+                        };
+                        deleteDeadBuilder.setItems(deadItems, (dialog, which) -> {
+                            int mode = org.telegram.novagram.NovagramProxyHelper.DELETE_MODE_ANY;
+                            if (which == 0) {
+                                mode = org.telegram.novagram.NovagramProxyHelper.DELETE_MODE_CURRENT_NET;
+                            } else if (which == 1) {
+                                mode = org.telegram.novagram.NovagramProxyHelper.DELETE_MODE_CURRENT_NET;
+                            } else if (which == 2) {
+                                mode = org.telegram.novagram.NovagramProxyHelper.DELETE_MODE_BOTH_NET;
+                            }
+                            int deleted = org.telegram.novagram.NovagramProxyHelper.deleteUnavailableProxies(mode);
+                            updateRows(true);
+                            BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.ic_delete, "Удалено: " + deleted).show();
+                        });
+                        deleteDeadBuilder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+                        showDialog(deleteDeadBuilder.create());
+                        break;
+                    case 14:
+                        showScannerDialog();
+                        break;
+                    case 15:
+                        showDeleteAllDialog();
+                        break;
+                    case 16:
+                        int removedDups = org.telegram.novagram.NovagramProxyHelper.deduplicateProxies();
+                        updateRows(true);
+                        BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.ic_delete, LocaleController.getString(R.string.NovagramDeleteDuplicates) + ": " + removedDups).show();
+                        break;
+                    case 17:
+                        checkProxyList(true);
+                        BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.NovagramRecheckAll)).show();
+                        break;
+                    case MENU_PIN:
+                        boolean hasUnpinned = false;
+                        for (SharedConfig.ProxyInfo info : selectedItems) {
+                            if (!info.pinned) {
+                                hasUnpinned = true;
+                                break;
+                            }
+                        }
+                        for (SharedConfig.ProxyInfo info : selectedItems) {
+                            info.pinned = hasUnpinned;
+                        }
+                        SharedConfig.saveProxyList();
+                        listAdapter.clearSelected();
+                        updateRows(true);
+                        BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.drawable.msg_pin, hasUnpinned ? LocaleController.getString(R.string.DialogPin) : LocaleController.getString(R.string.DialogUnpin)).show();
                         break;
                     case MENU_DELETE:
                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
@@ -625,6 +727,31 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         return super.onBackPressed(invoked);
     }
 
+    private static int indexOfProxy(
+            java.util.Map<SharedConfig.ProxyInfo, Integer> index,
+            SharedConfig.ProxyInfo info) {
+        final Integer found = index.get(info);
+        return found != null ? found : Integer.MAX_VALUE;
+    }
+
+    /**
+     * Stable RecyclerView id for a proxy row.
+     *
+     * It must depend on the proxy itself (not on its position), because
+     * pinning reorders the list. Values are kept strictly positive and in a
+     * range that cannot collide with the negative ids used for the static
+     * rows, so RecyclerView never sees two rows sharing an id.
+     */
+    private static long stableIdFor(SharedConfig.ProxyInfo info) {
+        if (info == null) {
+            return 0;
+        }
+        final String key = (info.address == null ? "" : info.address)
+            + ":" + info.port
+            + ":" + (info.username == null ? "" : info.username);
+        return 0x10000000L + (key.hashCode() & 0x0FFFFFFFL);
+    }
+
     private void updateRows(boolean notify) {
         rowCount = 0;
         useProxyRow = rowCount++;
@@ -667,7 +794,20 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
             }
 
             boolean isChecking = checking;
+            // Precompute ordering keys instead of calling indexOf() inside the
+            // comparator: indexOf() runs against SharedConfig.proxyList, which
+            // can differ from proxyList (dedup / current proxy injected), so it
+            // may return -1 and make the comparison non-transitive. TimSort then
+            // throws "Comparison method violates its general contract!".
+            final java.util.Map<SharedConfig.ProxyInfo, Integer> stableIndex =
+                new java.util.IdentityHashMap<>();
+            for (int a = 0; a < SharedConfig.proxyList.size(); a++) {
+                stableIndex.put(SharedConfig.proxyList.get(a), a);
+            }
             Collections.sort(proxyList, (o1, o2) -> {
+                if (o1.pinned != o2.pinned) {
+                    return o1.pinned ? -1 : 1;
+                }
                 long bias1 = SharedConfig.currentProxy == o1 ? -200000 : 0;
                 if (!o1.available) {
                     bias1 += 100000;
@@ -676,8 +816,21 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 if (!o2.available) {
                     bias2 += 100000;
                 }
-                return Long.compare(isChecking && o1 != SharedConfig.currentProxy ? SharedConfig.proxyList.indexOf(o1) * 10000L : o1.ping + bias1,
-                        isChecking && o2 != SharedConfig.currentProxy ? SharedConfig.proxyList.indexOf(o2) * 10000L : o2.ping + bias2);
+                final long key1 = (isChecking && o1 != SharedConfig.currentProxy)
+                    ? indexOfProxy(stableIndex, o1) * 10000L
+                    : o1.ping + bias1;
+                final long key2 = (isChecking && o2 != SharedConfig.currentProxy)
+                    ? indexOfProxy(stableIndex, o2) * 10000L
+                    : o2.ping + bias2;
+                // Never report "equal" for distinct objects: with stable ids a
+                // tie makes the order depend on the input, which breaks sorting
+                // invariants across reorders (pin/unpin).
+                if (key1 == key2) {
+                    return Integer.compare(
+                        indexOfProxy(stableIndex, o1),
+                        indexOfProxy(stableIndex, o2));
+                }
+                return Long.compare(key1, key2);
             });
         }
 
@@ -690,6 +843,12 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
             proxyEndRow = -1;
         }
         proxyAddRow = rowCount++;
+        scannerRow = rowCount++;
+        if (!proxyList.isEmpty()) {
+            recheckRow = rowCount++;
+        } else {
+            recheckRow = -1;
+        }
         proxyShadowRow = rowCount++;
         if (SharedConfig.currentProxy == null || SharedConfig.currentProxy.secret.isEmpty()) {
             boolean change = callsRow == -1;
@@ -708,7 +867,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 listAdapter.notifyItemRangeRemoved(proxyShadowRow + 1, 2);
             }
         }
-        if (proxyList.size() >= 10) {
+        if (!proxyList.isEmpty()) {
             deleteAllRow = rowCount++;
         } else {
             deleteAllRow = -1;
@@ -720,25 +879,307 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
     }
 
     private void checkProxyList() {
+        checkProxyList(false);
+    }
+
+    private void checkProxyList(boolean force) {
         for (int a = 0, count = proxyList.size(); a < count; a++) {
             final SharedConfig.ProxyInfo proxyInfo = proxyList.get(a);
-            if (proxyInfo.checking || SystemClock.elapsedRealtime() - proxyInfo.availableCheckTime < 2 * 60 * 1000) {
+            if (!force && (proxyInfo.checking || SystemClock.elapsedRealtime() - proxyInfo.availableCheckTime < 2 * 60 * 1000)) {
                 continue;
             }
             proxyInfo.checking = true;
+            if (force) {
+                proxyInfo.availableCheckTime = 0;
+            }
             proxyInfo.proxyCheckPingId = ConnectionsManager.getInstance(currentAccount).checkProxy(proxyInfo.address, proxyInfo.port, proxyInfo.username, proxyInfo.password, proxyInfo.secret, time -> AndroidUtilities.runOnUIThread(() -> {
                 proxyInfo.availableCheckTime = SystemClock.elapsedRealtime();
                 proxyInfo.checking = false;
                 if (time == -1) {
                     proxyInfo.available = false;
                     proxyInfo.ping = 0;
+                    if (org.telegram.novagram.NovagramProxyHelper.isWifi()) {
+                        proxyInfo.availableWifi = false;
+                        proxyInfo.pingWifi = 0;
+                    } else {
+                        proxyInfo.availableMobile = false;
+                        proxyInfo.pingMobile = 0;
+                    }
                 } else {
                     proxyInfo.ping = time;
                     proxyInfo.available = true;
+                    proxyInfo.lastSeen = System.currentTimeMillis();
+                    if (org.telegram.novagram.NovagramProxyHelper.isWifi()) {
+                        proxyInfo.availableWifi = true;
+                        proxyInfo.pingWifi = time;
+                    } else {
+                        proxyInfo.availableMobile = true;
+                        proxyInfo.pingMobile = time;
+                    }
                 }
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxyCheckDone, proxyInfo);
             }));
         }
+        if (force && listAdapter != null) {
+            listAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private void showDeleteAllDialog() {
+        if (proxyList.isEmpty()) {
+            return;
+        }
+        Context ctx = getParentActivity() != null ? getParentActivity() : getContext();
+        if (ctx == null) return;
+        AlertDialog.Builder builder = new AlertDialog.Builder(ctx);
+        builder.setMessage(getString(R.string.DeleteAllProxiesConfirm));
+        builder.setNegativeButton(getString(R.string.Cancel), null);
+        builder.setTitle(getString(R.string.DeleteProxyTitle));
+        builder.setPositiveButton(getString(R.string.Delete), (dialog, which) -> {
+            for (SharedConfig.ProxyInfo info : new ArrayList<>(proxyList)) {
+                SharedConfig.deleteProxy(info);
+            }
+            useProxyForCalls = false;
+            useProxySettings = false;
+            NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
+            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+            NotificationCenter.getGlobalInstance().addObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
+            updateRows(true);
+            if (listAdapter != null) {
+                listAdapter.notifyItemChanged(useProxyRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
+                listAdapter.notifyItemChanged(callsRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
+                listAdapter.clearSelected();
+            }
+            BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.ic_delete, getString(R.string.DeleteAllProxies)).show();
+        });
+        AlertDialog dialog = builder.create();
+        showDialog(dialog);
+        TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (button != null) {
+            button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+        }
+    }
+
+    private void showScannerDialog() {
+        Context ctx = getParentActivity() != null ? getParentActivity() : getContext();
+        if (ctx == null) return;
+        org.telegram.novagram.NovagramScanner scanner = org.telegram.novagram.NovagramScanner.getInstance();
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(8), AndroidUtilities.dp(20), AndroidUtilities.dp(12));
+
+        TextView title = new TextView(ctx);
+        title.setText(LocaleController.getString(R.string.NovagramScannerTitle));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+        title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        title.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        root.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(42)));
+
+        TextView status = new TextView(ctx);
+        status.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        status.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        root.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(28)));
+
+        LinearLayout counters = new LinearLayout(ctx);
+        counters.setOrientation(LinearLayout.HORIZONTAL);
+        TextView total = scannerStatTile(ctx, "Всего", Theme.getColor(Theme.key_windowBackgroundWhiteBlueText));
+        TextView user = scannerStatTile(ctx, "Мои", Theme.getColor(Theme.key_dialogTextBlack));
+        TextView found = scannerStatTile(ctx, "Сканер", Theme.getColor(Theme.key_color_green));
+        TextView stale = scannerStatTile(ctx, "Устарели", Theme.getColor(Theme.key_text_RedBold));
+        counters.addView(total, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(62), 1));
+        counters.addView(user, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(62), 1));
+        counters.addView(found, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(62), 1));
+        counters.addView(stale, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(62), 1));
+        root.addView(counters);
+
+        ProgressBar spinner = new ProgressBar(ctx);
+        spinner.setIndeterminate(true);
+        LinearLayout.LayoutParams spinnerLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(28), AndroidUtilities.dp(28));
+        spinnerLp.gravity = Gravity.CENTER_HORIZONTAL;
+        spinnerLp.topMargin = AndroidUtilities.dp(12);
+        root.addView(spinner, spinnerLp);
+
+        TextView logHeader = new TextView(ctx);
+        logHeader.setText("Журнал");
+        logHeader.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        logHeader.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        logHeader.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        logHeader.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(4));
+        root.addView(logHeader);
+
+        TextView log = new TextView(ctx);
+        log.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        log.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.addView(log, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(118)));
+
+        TextView footer = new TextView(ctx);
+        footer.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        footer.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        footer.setPadding(0, AndroidUtilities.dp(8), 0, 0);
+        root.addView(footer);
+        final String[] logLines = {"Готов к проверке MTProto-прокси"};
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(ctx);
+        builder.setView(root);
+        builder.setPositiveButton(scanner.isScanning() ? "Остановить" : "Сканировать", (dialog, which) -> {
+            ((AlertDialog) dialog).setDismissDialogByButtons(false);
+            if (scanner.isScanning()) {
+                scanner.stopScan();
+                logLines[0] = "Сканирование остановлено\n" + logLines[0];
+            } else {
+                logLines[0] = "Получаю списки MTProto-прокси...";
+                scanner.startScan(new org.telegram.novagram.NovagramScanner.ScanCallback() {
+                    @Override
+                    public void onProgress(String line) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            String[] old = logLines[0].split("\n");
+                            StringBuilder next = new StringBuilder(line);
+                            for (int i = 0; i < Math.min(old.length, 6); i++) next.append("\n").append(old[i]);
+                            logLines[0] = next.toString();
+                            log.setText(logLines[0]);
+                            footer.setText("Активные проверки: " + scanner.getStats().activeChecks);
+                            updateRows(true);
+                        });
+                    }
+
+                    @Override
+                    public void onFinished(int aliveFound, int totalTested) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            spinner.setVisibility(View.GONE);
+                            footer.setText("Проверено " + totalTested + ", рабочих " + aliveFound);
+                            updateRows(true);
+                            checkProxyList();
+                            BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.contact_check, "Сканирование завершено. Найдено рабочих прокси: " + aliveFound).show();
+                        });
+                    }
+                });
+            }
+        });
+        builder.setNeutralButton("Источники", (dialog, which) -> showSourcesDialog());
+        builder.setNegativeButton("Очистить устаревшие", (dialog, which) -> {
+            int pruned = org.telegram.novagram.NovagramScanner.pruneOldScannerProxies();
+            updateRows(true);
+            BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.drawable.msg_delete, "Удалено устаревших прокси: " + pruned).show();
+        });
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> refreshScannerDialog(dialog, scanner, total, user, found, stale, status, spinner, footer, log, logLines));
+        showDialog(dialog);
+    }
+
+    private TextView scannerStatTile(Context context, String label, int color) {
+        TextView tile = new TextView(context);
+        tile.setText(label + "\n0");
+        tile.setTextColor(color);
+        tile.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(8), Theme.getColor(Theme.key_windowBackgroundGray)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, AndroidUtilities.dp(62), 1);
+        lp.setMargins(AndroidUtilities.dp(2), 0, AndroidUtilities.dp(2), 0);
+        tile.setLayoutParams(lp);
+        return tile;
+    }
+
+    private void refreshScannerDialog(AlertDialog dialog, org.telegram.novagram.NovagramScanner scanner, TextView total, TextView user, TextView found, TextView stale, TextView status, ProgressBar spinner, TextView footer, TextView log, String[] logLines) {
+        if (dialog.isDismissed()) return;
+        org.telegram.novagram.NovagramScanner.ScanStats stats = scanner.getStats();
+        total.setText("Всего\n" + stats.totalProxies);
+        user.setText("Мои\n" + stats.userProxies);
+        found.setText("Сканер\n" + stats.scannerProxies);
+        stale.setText("Устарели\n" + stats.deadScannerProxies);
+        status.setText(stats.isScanning ? "Идёт проверка MTProto-узлов" : "Готов к проверке");
+        spinner.setVisibility(stats.isScanning ? View.VISIBLE : View.GONE);
+        footer.setText("Активные проверки: " + stats.activeChecks);
+        log.setText(logLines[0]);
+        TextView scanButton = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (scanButton != null) {
+            scanButton.setText(stats.isScanning ? "Остановить" : "Сканировать");
+        }
+        if (stats.isScanning) {
+            AndroidUtilities.runOnUIThread(() -> refreshScannerDialog(dialog, scanner, total, user, found, stale, status, spinner, footer, log, logLines), 750);
+        }
+    }
+
+    private void showSourcesDialog() {
+        Context ctx = getParentActivity() != null ? getParentActivity() : getContext();
+        if (ctx == null) return;
+        org.telegram.novagram.NovagramScanner scanner = org.telegram.novagram.NovagramScanner.getInstance();
+        java.util.List<String> sources = scanner.getSources();
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(ctx);
+        builder.setTitle(LocaleController.getString(R.string.NovagramScannerSources));
+
+        if (sources.isEmpty()) {
+            builder.setMessage("Источников пока нет. Добавьте URL списка прокси.");
+        } else {
+            CharSequence[] items = new CharSequence[sources.size()];
+            for (int i = 0; i < sources.size(); i++) {
+                items[i] = (i + 1) + ". " + sources.get(i);
+            }
+            builder.setItems(items, (dialog, which) -> {
+                if (which >= 0 && which < sources.size()) {
+                    String selectedUrl = sources.get(which);
+                    AlertDialog.Builder confirmBuilder = new AlertDialog.Builder(ctx);
+                    confirmBuilder.setTitle("Удалить источник?");
+                    confirmBuilder.setMessage(selectedUrl);
+                    confirmBuilder.setPositiveButton(LocaleController.getString(R.string.Delete), (d, w) -> {
+                        scanner.removeSource(selectedUrl);
+                        BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.ic_delete, "Источник удалён").show();
+                        showSourcesDialog();
+                    });
+                    confirmBuilder.setNegativeButton(LocaleController.getString(R.string.Cancel), (d, w) -> showSourcesDialog());
+                    showDialog(confirmBuilder.create());
+                }
+            });
+        }
+
+        builder.setPositiveButton(LocaleController.getString(R.string.NovagramScannerAddSource), (dialog, which) -> {
+            showAddSourceDialog();
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Back), (dialog, which) -> {
+            showScannerDialog();
+        });
+        showDialog(builder.create());
+    }
+
+    private void showAddSourceDialog() {
+        Context ctx = getParentActivity() != null ? getParentActivity() : getContext();
+        if (ctx == null) return;
+        org.telegram.novagram.NovagramScanner scanner = org.telegram.novagram.NovagramScanner.getInstance();
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(ctx);
+        builder.setTitle(LocaleController.getString(R.string.NovagramScannerAddSource));
+        builder.setMessage(LocaleController.getString(R.string.NovagramScannerAddSourceHint));
+
+        final EditTextBoldCursor editText = new EditTextBoldCursor(ctx);
+        editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        editText.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        editText.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint));
+        editText.setHint("https://...");
+        editText.setSingleLine(true);
+        editText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        editText.setBackground(Theme.createEditTextDrawable(ctx, true));
+        editText.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8));
+
+        FrameLayout frameLayout = new FrameLayout(ctx);
+        frameLayout.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(8), AndroidUtilities.dp(24), AndroidUtilities.dp(8));
+        frameLayout.addView(editText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        builder.setView(frameLayout);
+
+        builder.setPositiveButton(LocaleController.getString(R.string.Add), (dialog, which) -> {
+            String url = editText.getText().toString().trim();
+            if (!TextUtils.isEmpty(url)) {
+                if (scanner.addSource(url)) {
+                    BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.contact_check, "Источник добавлен").show();
+                } else {
+                    BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.ic_delete, "Источник уже существует").show();
+                }
+            }
+            showSourcesDialog();
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), (dialog, which) -> showSourcesDialog());
+        showDialog(builder.create());
     }
 
     @Override
@@ -890,7 +1331,11 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                     TextSettingsCell textCell = (TextSettingsCell) holder.itemView;
                     textCell.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
                     if (position == proxyAddRow) {
-                        textCell.setText(getString(R.string.AddProxy), deleteAllRow != -1);
+                        textCell.setText(getString(R.string.AddProxy), true);
+                    } else if (position == scannerRow) {
+                        textCell.setText(LocaleController.getString(R.string.NovagramScannerTitle), recheckRow != -1);
+                    } else if (position == recheckRow) {
+                        textCell.setText(LocaleController.getString(R.string.NovagramRecheckAll), false);
                     } else if (position == deleteAllRow) {
                         textCell.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
                         textCell.setText(getString(R.string.DeleteAllProxies), false);
@@ -996,7 +1441,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int position = holder.getAdapterPosition();
-            return position == useProxyRow || position == rotationRow || position == callsRow || position == proxyAddRow || position == deleteAllRow || position >= proxyStartRow && position < proxyEndRow;
+            return position == useProxyRow || position == rotationRow || position == callsRow || position == proxyAddRow || position == scannerRow || position == recheckRow || position == deleteAllRow || position >= proxyStartRow && position < proxyEndRow;
         }
 
         @Override
@@ -1044,6 +1489,10 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 return -2;
             } else if (position == proxyAddRow) {
                 return -3;
+            } else if (position == scannerRow) {
+                return -15;
+            } else if (position == recheckRow) {
+                return -16;
             } else if (position == useProxyRow) {
                 return -4;
             } else if (position == callsRow) {
@@ -1059,7 +1508,10 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
             } else if (position == rotationTimeoutInfoRow) {
                 return -11;
             } else if (position >= proxyStartRow && position < proxyEndRow) {
-                return proxyList.get(position - proxyStartRow).hashCode();
+                // Stable id must identify the *proxy*, not its position:
+                // pinning reorders the list, and a per-position id makes
+                // RecyclerView see "the same id moved" and crash.
+                return stableIdFor(proxyList.get(position - proxyStartRow));
             } else {
                 return -7;
             }
@@ -1069,7 +1521,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         public int getItemViewType(int position) {
             if (position == useProxyShadowRow || position == proxyShadowRow) {
                 return VIEW_TYPE_SHADOW;
-            } else if (position == proxyAddRow || position == deleteAllRow) {
+            } else if (position == proxyAddRow || position == scannerRow || position == recheckRow || position == deleteAllRow) {
                 return VIEW_TYPE_TEXT_SETTING;
             } else if (position == useProxyRow || position == rotationRow || position == callsRow) {
                 return VIEW_TYPE_TEXT_CHECK;

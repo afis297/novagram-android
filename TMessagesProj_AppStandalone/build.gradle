@@ -92,12 +92,28 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), '../TMessagesProj/proguard-rules.pro'
             ndk.debugSymbolLevel = 'FULL'
         }
+        release {
+            matchingFallbacks = ['release']
+            debuggable false
+            jniDebuggable false
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            multiDexEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), '../TMessagesProj/proguard-rules.pro'
+            ndk.debugSymbolLevel = 'FULL'
+        }
     }
 
+    sourceSets.main {
+        manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
+    }
     sourceSets.debug {
         manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
     }
     sourceSets.standalone {
+        manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
+    }
+    sourceSets.release {
         manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
     }
 
@@ -106,7 +122,11 @@ android {
     productFlavors {
         afat {
             ndk {
-                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
+                if (project.hasProperty("novagramAbi")) {
+                    abiFilters project.property("novagramAbi").toString()
+                } else {
+                    abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
+                }
             }
             ext {
                 abiVersionCode = 9
@@ -166,7 +186,7 @@ android {
 // через keep-alive (self-hosted), білд не потребує Firebase-проєкту /
 // google-services.json. Лишаючи цей плагін увімкненим, processAfat*GoogleServices
 // падає з "No matching client found" -- google-services.json тут не має
-// запису для applicationId "com.owpengram.messenger.web" (лише
-// org.telegram.*/com.owpengram.messenger.beta), і додавати такий запис
+// запису для applicationId "com.novagram.messenger.web" (лише
+// org.telegram.*/com.novagram.messenger.beta), і додавати такий запис
 // вручну без доступу до Firebase-консолі неможливо/непотрібно.
 // apply plugin: 'com.google.gms.google-services'

@@ -107,8 +107,6 @@ public final class FfmpegLibrary {
   @Nullable
   /* package */ static String getCodecName(String mimeType) {
     switch (mimeType) {
-      case MimeTypes.AUDIO_AAC:
-        return "aac";
       case MimeTypes.AUDIO_MPEG:
       case MimeTypes.AUDIO_MPEG_L1:
       case MimeTypes.AUDIO_MPEG_L2:
@@ -133,8 +131,6 @@ public final class FfmpegLibrary {
         return "amrwb";
       case MimeTypes.AUDIO_FLAC:
         return "flac";
-      case MimeTypes.AUDIO_ALAC:
-        return "alac";
       case MimeTypes.AUDIO_MLAW:
         return "pcm_mulaw";
       case MimeTypes.AUDIO_ALAW:

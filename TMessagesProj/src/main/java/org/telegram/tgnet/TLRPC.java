@@ -57478,6 +57478,7 @@ public class TLRPC {
         public int local_id = 0; //custom
         public long dialog_id; //custom
         public int ttl; //custom
+        public boolean isDeleted; //custom
         public int destroyTime; //custom
         public long destroyTimeMillis; //custom
         public int layer; //custom

@@ -1,9 +1,9 @@
-package org.telegram.owpengram;
+package org.telegram.novagram;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
-public class OwpengramServer {
+public class NovagramServer {
     public String id;
     public String name;
     public String host;
@@ -36,8 +36,8 @@ public class OwpengramServer {
         return obj;
     }
 
-    public static OwpengramServer fromJson(JSONObject obj) throws JSONException {
-        OwpengramServer s = new OwpengramServer();
+    public static NovagramServer fromJson(JSONObject obj) throws JSONException {
+        NovagramServer s = new NovagramServer();
         s.id = obj.getString("id");
         s.name = obj.getString("name");
         s.host = obj.getString("host");

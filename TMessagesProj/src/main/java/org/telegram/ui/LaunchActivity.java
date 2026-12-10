@@ -126,8 +126,8 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
-import org.telegram.owpengram.OwpengramServer;
-import org.telegram.owpengram.OwpengramServers;
+import org.telegram.novagram.NovagramServer;
+import org.telegram.novagram.NovagramServers;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.OpenAttachedMenuBotReceiver;
 import org.telegram.messenger.PushListenerController;
@@ -1255,19 +1255,19 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
      * false when handling was deferred to a dialog.
      */
     private boolean routeTelegramLinkToTelegramAccount(Intent intent, int[] intentAccount, Browser.Progress progress) {
-        OwpengramServer server = OwpengramServers.getServerForAccount(intentAccount[0]);
+        NovagramServer server = NovagramServers.getServerForAccount(intentAccount[0]);
         if (server == null || server.isTelegram) {
             return true; // already on a Telegram account (or legacy/unknown — allow)
         }
         if (progress != null) {
             progress.end();
         }
-        final int tgAccount = OwpengramServers.firstTelegramAccount();
+        final int tgAccount = NovagramServers.firstTelegramAccount();
         if (tgAccount < 0) {
             showNeedTelegramAccountDialog();
             return false;
         }
-        final OwpengramServer tgServer = OwpengramServers.getServerForAccount(tgAccount);
+        final NovagramServer tgServer = NovagramServers.getServerForAccount(tgAccount);
         final String name = (tgServer != null) ? tgServer.name : "Telegram";
         final Intent reintent = new Intent(intent);
         reintent.putExtra("currentAccount", tgAccount);
@@ -1287,27 +1287,27 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     /**
-     * Routes a self-hosted OwpenGram invite/username link to the account that owns its
+     * Routes a self-hosted Novagram invite/username link to the account that owns its
      * host. If that account is already active, proceed; otherwise offer to switch to it
      * and re-handle the link. Mirrors routeTelegramLinkToTelegramAccount.
      */
-    private boolean routeOwpengramLinkToOwpengramAccount(int owpengramAccount, Intent intent, int[] intentAccount, Browser.Progress progress) {
-        if (owpengramAccount < 0 || owpengramAccount == intentAccount[0]) {
+    private boolean routeNovagramLinkToNovagramAccount(int novagramAccount, Intent intent, int[] intentAccount, Browser.Progress progress) {
+        if (novagramAccount < 0 || novagramAccount == intentAccount[0]) {
             return true; // already on the owning account
         }
         if (progress != null) {
             progress.end();
         }
-        final OwpengramServer server = OwpengramServers.getServerForAccount(owpengramAccount);
-        final String name = (server != null && server.name != null) ? server.name : "OwpenGram";
+        final NovagramServer server = NovagramServers.getServerForAccount(novagramAccount);
+        final String name = (server != null && server.name != null) ? server.name : "Novagram";
         final Intent reintent = new Intent(intent);
-        reintent.putExtra("currentAccount", owpengramAccount);
+        reintent.putExtra("currentAccount", novagramAccount);
         try {
             AlertDialog.Builder b = new AlertDialog.Builder(this);
             b.setTitle(LocaleController.getString(R.string.AppName));
             b.setMessage("This link belongs to your " + name + " account. Switch to it to open the link?");
             b.setPositiveButton(LocaleController.getString(R.string.OK), (d, w) -> {
-                switchToAccount(owpengramAccount, true);
+                switchToAccount(novagramAccount, true);
                 AndroidUtilities.runOnUIThread(() -> handleIntent(reintent, false, false, false, null, true, true), 200);
             });
             b.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
@@ -1318,7 +1318,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     /** Shown when an owpg:// link targets a server the user has no account on. */
-    private void showOwpengramOtherServerDialog(String host) {
+    private void showNovagramOtherServerDialog(String host) {
         try {
             AlertDialog.Builder b = new AlertDialog.Builder(this);
             b.setTitle(LocaleController.getString(R.string.AppName));
@@ -1338,7 +1338,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
      * name/description/key/DC embedded in the link itself would be a MITM
      * vector, not a convenience worth the risk.
      */
-    private void handleOwpengramAddServerLink(Uri data) {
+    private void handleNovagramAddServerLink(Uri data) {
         String host = data.getQueryParameter("host");
         String portParam = data.getQueryParameter("port");
 
@@ -1354,7 +1354,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         // fetchPublicKeyForAddress() discovery a hand-typed address
         // triggers, via the empty rsaPublicKey below), never from the link.
         if (TextUtils.isEmpty(host) || TextUtils.isEmpty(portParam)) {
-            showOwpengramAddServerLinkErrorDialog();
+            showNovagramAddServerLinkErrorDialog();
             return;
         }
         int port;
@@ -1362,15 +1362,15 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             port = Integer.parseInt(portParam.trim());
             if (port < 1 || port > 65535) throw new NumberFormatException();
         } catch (NumberFormatException e) {
-            showOwpengramAddServerLinkErrorDialog();
+            showNovagramAddServerLinkErrorDialog();
             return;
         }
 
         // Prefill only -- id stays unset so AddServerFragment.save() treats
         // this as a brand-new server (addCustomServer mints the id) rather
         // than an edit of an existing one (updateCustomServer, keyed by id).
-        OwpengramServer server = new OwpengramServer();
-        // OwpengramServer.name has no field initializer (defaults to null in
+        NovagramServer server = new NovagramServer();
+        // NovagramServer.name has no field initializer (defaults to null in
         // Java, unlike description/rsaPublicKey which do) -- set it
         // explicitly so AddServerFragment's nameField.setText(editingServer.name)
         // gets an empty string, not null.
@@ -1386,7 +1386,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     /** Shown when an owpg://addserver link is missing required fields or has an invalid port/key. */
-    private void showOwpengramAddServerLinkErrorDialog() {
+    private void showNovagramAddServerLinkErrorDialog() {
         try {
             AlertDialog.Builder b = new AlertDialog.Builder(this);
             b.setTitle(LocaleController.getString(R.string.AppName));
@@ -2136,7 +2136,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 case "owpg": {
                                     // owpg://addserver?host=...&port=...
                                     // An operator's "add my server" onboarding link -- host+port
-                                    // only, see handleOwpengramAddServerLink's doc comment for why.
+                                    // only, see handleNovagramAddServerLink's doc comment for why.
                                     // Uri.getHost() separates the authority from the path/query regardless of
                                     // whether a browser normalized the path-less URL by inserting a
                                     // "/" before the "?" (owpg://addserver/?... vs owpg://addserver?...),
@@ -2145,21 +2145,21 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                         if (progress != null) {
                                             progress.end();
                                         }
-                                        handleOwpengramAddServerLink(data);
+                                        handleNovagramAddServerLink(data);
                                         intent.setAction(null);
                                         return false;
                                     }
-                                    // OwpenGram self-hosted scheme: owpg://<host>/<rest>. The host
+                                    // Novagram self-hosted scheme: owpg://<host>/<rest>. The host
                                     // identifies which server (me_url_prefix) the link belongs to.
                                     // Reinterpret as https://<host>/<rest> and fall through to the
                                     // http/https handler, which routes it to the owning account.
                                     String owpgHost = data.getHost() != null ? data.getHost().toLowerCase() : "";
-                                    if (OwpengramServers.findOwpengramAccountForHost(owpgHost) < 0) {
+                                    if (NovagramServers.findNovagramAccountForHost(owpgHost) < 0) {
                                         // Not logged in to any account on this server.
                                         if (progress != null) {
                                             progress.end();
                                         }
-                                        showOwpengramOtherServerDialog(owpgHost);
+                                        showNovagramOtherServerDialog(owpgHost);
                                         intent.setAction(null);
                                         return false;
                                     }
@@ -2173,14 +2173,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     String host = data.getHost().toLowerCase();
                                     Matcher prefixMatcher = PREFIX_T_ME_PATTERN.matcher(host);
                                     boolean isPrefix = prefixMatcher.find();
-                                    // OwpenGram self-hosted invite/username link: the host matches an
-                                    // account's me_url_prefix and that server advertises owpengram=true.
-                                    int owpengramAccount = OwpengramServers.findOwpengramAccountForHost(host);
-                                    boolean isOwpengram = owpengramAccount >= 0;
-                                    if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog") || isPrefix || isOwpengram) {
-                                        if (isOwpengram) {
-                                            // Route on the OwpenGram account that owns this host (switch if needed).
-                                            if (!routeOwpengramLinkToOwpengramAccount(owpengramAccount, intent, intentAccount, progress)) {
+                                    // Novagram self-hosted invite/username link: the host matches an
+                                    // account's me_url_prefix and that server advertises novagram=true.
+                                    int novagramAccount = NovagramServers.findNovagramAccountForHost(host);
+                                    boolean isNovagram = novagramAccount >= 0;
+                                    if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog") || isPrefix || isNovagram) {
+                                        if (isNovagram) {
+                                            // Route on the Novagram account that owns this host (switch if needed).
+                                            if (!routeNovagramLinkToNovagramAccount(novagramAccount, intent, intentAccount, progress)) {
                                                 return false;
                                             }
                                             // Rewrite host -> t.me so the shared t.me path parser handles /+hash, /username, etc.

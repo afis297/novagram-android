@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class FilePathDatabase {
 
@@ -269,6 +270,30 @@ public class FilePathDatabase {
     }
 
     public void putPath(long id, int dc, int type, int flags, String path) {
+        putPathInternal(id, dc, type, flags, path, false);
+    }
+
+    /**
+     * Like {@link #putPath} but does not remove other registrations of the same file. Used to point
+     * one cached file at both possible dc keys (photo location dc is 0 for JSON rows, while a SQLite
+     * row may carry a real dc), so rendering finds it either way.
+     */
+    public void putPathKeep(long id, int dc, int type, int flags, String path) {
+        putPathInternal(id, dc, type, flags, path, true);
+    }
+
+    /** Blocks until all queued path writes have been applied. Used so a just-registered cached
+     *  photo is visible to the media-existence check that runs a few lines later. */
+    public void flushWrites() {
+        CountDownLatch latch = new CountDownLatch(1);
+        postRunnable(latch::countDown);
+        try {
+            latch.await(3, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    private void putPathInternal(long id, int dc, int type, int flags, String path, boolean keepExisting) {
         postRunnable(() -> {
             if (BuildVars.DEBUG_VERSION) {
                 FileLog.d("put file path id=" + id + " dc=" + dc + " type=" + type + " path=" + path);
@@ -281,9 +306,11 @@ public class FilePathDatabase {
             SQLitePreparedStatement deleteState = null;
             try {
                 if (path != null) {
-                    deleteState = database.executeFast("DELETE FROM paths WHERE path = ?");
-                    deleteState.bindString(1, path);
-                    deleteState.step();
+                    if (!keepExisting) {
+                        deleteState = database.executeFast("DELETE FROM paths WHERE path = ?");
+                        deleteState.bindString(1, path);
+                        deleteState.step();
+                    }
 
                     state = database.executeFast("REPLACE INTO paths VALUES(?, ?, ?, ?, ?)");
                     state.requery();
