@@ -8173,8 +8173,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 int limitType = (int) args[0];
                 MessagesController messagesController = MessagesController.getInstance(currentAccount);
                 boolean flatFileSizeLimit = limitType == LimitReachedBottomSheet.TYPE_LARGE_FILE
-                        && messagesController.uploadMaxFileParts > 0
-                        && messagesController.uploadMaxFileParts == messagesController.uploadMaxFilePartsPremium;
+                        && messagesController.config.uploadMaxFileParts.get() > 0
+                        && messagesController.config.uploadMaxFileParts.get() == messagesController.config.uploadMaxFilePartsPremium.get();
                 if (fragment.getParentActivity() != null) {
                     if (flatFileSizeLimit) {
                         // A self-hosted server can configure the SAME per-file
@@ -8186,7 +8186,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         // plain dialog with the same already-accurate wording
                         // instead of the graphic tier comparison.
                         String sizeText = AndroidUtilities.formatFileSize(
-                                messagesController.uploadMaxFilePartsPremium * 512L * 1024L, true, true);
+                                messagesController.config.uploadMaxFilePartsPremium.get() * 512L * 1024L, true, true);
                         AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity());
                         builder.setTitle(LocaleController.getString(R.string.FileTooLarge));
                         builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("LimitReachedFileSizePremium", R.string.LimitReachedFileSizePremium, sizeText)));

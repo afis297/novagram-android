@@ -2467,8 +2467,8 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
             limitParams.descriptionStrLocked = LocaleController.formatString("LimitReachedCommunitiesLocked", R.string.LimitReachedCommunitiesLocked, limitParams.defaultLimit);
         } else if (type == TYPE_LARGE_FILE) {
             MessagesController fileSizeController = MessagesController.getInstance(currentAccount);
-            int defaultParts = fileSizeController.uploadMaxFileParts > 0 ? fileSizeController.uploadMaxFileParts : 4000;
-            int premiumParts = fileSizeController.uploadMaxFilePartsPremium > 0 ? fileSizeController.uploadMaxFilePartsPremium : 8000;
+            int defaultParts = fileSizeController.config.uploadMaxFileParts.get() > 0 ? fileSizeController.config.uploadMaxFileParts.get() : 4000;
+            int premiumParts = fileSizeController.config.uploadMaxFilePartsPremium.get() > 0 ? fileSizeController.config.uploadMaxFilePartsPremium.get() : 8000;
             long defaultBytes = defaultParts * 512L * 1024L;
             long premiumBytes = premiumParts * 512L * 1024L;
             String defaultSizeStr = AndroidUtilities.formatFileSize(defaultBytes, true, true);

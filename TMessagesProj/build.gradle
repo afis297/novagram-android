@@ -162,6 +162,12 @@ android {
 
         multiDexEnabled true
 
+        if (project.hasProperty("novagramAbi")) {
+            ndk {
+                abiFilters project.property("novagramAbi").toString()
+            }
+        }
+
         externalNativeBuild {
             cmake {
                 version '3.22.1'

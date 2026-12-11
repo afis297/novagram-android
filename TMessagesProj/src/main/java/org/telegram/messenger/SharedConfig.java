@@ -383,6 +383,7 @@ public class SharedConfig {
     public static class ProxyInfo {
         public @NonNull ProxySettings settings;
         public long ping;
+        public int proxyCheckPingId;
         public boolean checking;
         public boolean available;
         public long availableCheckTime;
