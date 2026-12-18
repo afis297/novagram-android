@@ -120,6 +120,10 @@ public class BlurredBackgroundColorProviderThemed implements BlurredBackgroundCo
     @Override
     public int getBackgroundColor() {
         checkThemeGeneration();
+        if (org.telegram.novagram.NovagramConfig.flatDesign) {
+            return ColorUtils.setAlphaComponent(
+                Theme.getColor(backgroundColorId, resourcesProvider), 255);
+        }
         return backgroundColor;
     }
 

@@ -764,6 +764,11 @@ public class ContentPreviewViewer {
                     icons.add(R.drawable.msg_delete);
                     actions.add(4);
                 }
+                if (currentDocument != null) {
+                    items.add("Отправить в чат...");
+                    icons.add(R.drawable.msg_share);
+                    actions.add(12);
+                }
 
                 if (currentStickerSet != null && currentDocument != null) {
                     final MediaDataController mediaDataController = MediaDataController.getInstance(currentAccount);
@@ -824,6 +829,13 @@ public class ContentPreviewViewer {
                             delegate.editSticker(currentDocument);
                         } else if (actions.get(which) == 8) {
                             delegate.deleteSticker(currentDocument);
+                        } else if (actions.get(which) == 12) {
+                            TLRPC.Document doc = currentDocument;
+                            org.telegram.novagram.NovagramStickerExport.showChatPicker(parentActivity, dialogId -> {
+                                if (doc != null) {
+                                    org.telegram.novagram.NovagramStickerExport.confirmSendSticker(parentActivity, currentAccount, doc, dialogId, null);
+                                }
+                            });
                         }
                         dismissPopupWindow();
                     }
@@ -1064,6 +1076,11 @@ public class ContentPreviewViewer {
                 } else {
                     canDelete = false;
                 }
+                if (currentDocument != null) {
+                    items.add("Отправить в чат...");
+                    icons.add(R.drawable.msg_share);
+                    actions.add(12);
+                }
                 if (items.isEmpty()) {
                     return;
                 }
@@ -1099,6 +1116,13 @@ public class ContentPreviewViewer {
                         AlertsCreator.createScheduleDatePickerDialog(parentActivity, stickerPreviewViewerDelegate.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> stickerPreviewViewerDelegate.sendGif(document != null ? document : result, parent, notify, scheduleDate, scheduleRepeatPeriod), resourcesProvider);
                     } else if (actions.get(which) == 11) {
                         delegate.addCaptionToGif(currentDocument != null ? currentDocument : inlineResult, parentObject, true, 0, 0);
+                    } else if (actions.get(which) == 12) {
+                        TLRPC.Document doc = currentDocument;
+                        org.telegram.novagram.NovagramStickerExport.showChatPicker(parentActivity, dialogId -> {
+                            if (doc != null) {
+                                org.telegram.novagram.NovagramStickerExport.confirmSendGif(parentActivity, currentAccount, doc, dialogId, null);
+                            }
+                        });
                     }
                     dismissPopupWindow();
                 };
@@ -1108,7 +1132,7 @@ public class ContentPreviewViewer {
                     item.setTag(i);
                     item.setOnClickListener(onItemClickListener);
 
-                    if (canDelete && i == items.size() - 1) {
+                    if (actions.get(i) == 1) {
                         item.setColorKeys(Theme.key_text_RedBold, Theme.key_text_RedRegular);
                     }
                 }

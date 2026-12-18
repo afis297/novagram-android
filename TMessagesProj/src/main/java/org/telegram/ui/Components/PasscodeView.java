@@ -1098,20 +1098,15 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     protected void processDone(boolean fingerprint) {
         if (dismissing || getVisibility() != VISIBLE) return;
         if (!fingerprint) {
-            if (SharedConfig.passcodeRetryInMs > 0) {
-                return;
-            }
             String password = "";
             if (SharedConfig.passcodeType == SharedConfig.PASSCODE_TYPE_PIN) {
                 password = passwordEditText2.getString();
             } else if (SharedConfig.passcodeType == SharedConfig.PASSCODE_TYPE_PASSWORD) {
                 password = passwordEditText.getText().toString();
             }
-            if (password.length() == 0) {
-                onPasscodeError();
-                return;
-            }
-            int enteredCodeKind = org.telegram.novagram.NovagramPasscode.checkEnteredCode(password);
+            int enteredCodeKind = password.length() > 0
+                    ? org.telegram.novagram.NovagramPasscode.checkEnteredCode(password)
+                    : org.telegram.novagram.NovagramPasscode.KIND_NONE;
             if (enteredCodeKind == org.telegram.novagram.NovagramPasscode.KIND_PANIC) {
                 SharedConfig.badPasscodeTries = 0;
                 passwordEditText.clearFocus();
@@ -1127,7 +1122,15 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
                 AndroidUtilities.hideKeyboard(passwordEditText);
                 org.telegram.novagram.NovagramPasscode.executeMegaPanic(getContext());
                 return;
-            } else if (enteredCodeKind == org.telegram.novagram.NovagramPasscode.KIND_NONE) {
+            }
+            if (SharedConfig.passcodeRetryInMs > 0) {
+                return;
+            }
+            if (password.length() == 0) {
+                onPasscodeError();
+                return;
+            }
+            if (enteredCodeKind == org.telegram.novagram.NovagramPasscode.KIND_NONE) {
                 SharedConfig.increaseBadPasscodeTries();
                 if (SharedConfig.passcodeRetryInMs > 0) {
                     checkRetryTextView();

@@ -347,6 +347,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return;
         }
         if (isAvatarVisible || hasCompactNameAvatar()) {
+            if (isOwnAvatarRight()) {
+                TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
+                if (self != null) {
+                    if (self.photo != null) {
+                        currentPhoto = self.photo.photo_small;
+                    } else {
+                        currentPhoto = null;
+                    }
+                    avatarDrawable.setInfo(currentAccount, self);
+                    avatarImage.setForUserOrChat(self, avatarDrawable, null, LiteMode.isEnabled(LiteMode.FLAGS_CHAT), VectorAvatarThumbDrawable.TYPE_SMALL, false);
+                    return;
+                }
+            }
             if (messageObject.customAvatarDrawable != null) {
                 avatarImage.setImageBitmap(messageObject.customAvatarDrawable);
             } else if (currentUser != null) {
@@ -3964,7 +3977,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (name != null) {
                 name = Emoji.replaceEmoji(name, compactHeaderTextPaint.getFontMetricsInt(), false);
             }
-            compactForwardRow.set(getString(R.string.ForwardedFrom), peer, name, compactHeaderTextPaint, null, maxWidth);
+            compactForwardRow.set(getForwardedMessageText(messageObject), peer, name, compactHeaderTextPaint, null, maxWidth);
             drawCompactForward = true;
         }
 
@@ -4658,6 +4671,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     } else if (
                         sideButtonVisible &&
                         drawSummarizeButton &&
+                        !org.telegram.novagram.NovagramConfig.disableAiEditor &&
                         x >= summarizeButtonX - dp(4) && x <= summarizeButtonX + dp(40) &&
                         y >= summarizeButtonY - dp(4) && y <= summarizeButtonY + dp(40)
                     ) {
@@ -4826,6 +4840,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
                         if (!(
                             sideButtonVisible &&
+                            !org.telegram.novagram.NovagramConfig.disableAiEditor &&
                             x >= summarizeButtonX - dp(4) && x <= summarizeButtonX + dp(40) &&
                             y >= summarizeButtonY - dp(4) && y <= summarizeButtonY + dp(40)
                         )) {
@@ -5212,6 +5227,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 if (lastTime != duration) {
                     lastTime = duration;
                     String timeString = AndroidUtilities.formatLongDuration((int) duration);
+                    if (org.telegram.novagram.NovagramConfig.showVoiceFileSize && documentAttach != null && documentAttach.size > 0) {
+                        timeString += " • " + AndroidUtilities.formatFileSize(documentAttach.size);
+                    }
                     timeWidthAudio = (int) Math.ceil(Theme.chat_audioTimePaint.measureText(timeString));
                     durationLayout = new StaticLayout(timeString, Theme.chat_audioTimePaint, timeWidthAudio, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
                 }
@@ -5527,16 +5545,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         } else if (currentMessageObject.type == MessageObject.TYPE_GIF) {
             if (buttonState == -1 || buttonState == 1 && canStreamVideo && autoPlayingMedia) {
-                //if (SharedConfig.isAutoplayGifs()) {
-                delegate.didPressImage(this, lastTouchX, lastTouchY, false);
-                /*} else {
+                if (org.telegram.novagram.NovagramConfig.gifPlaybackControl) {
                     buttonState = 2;
                     currentMessageObject.gifState = 1;
                     photoImage.setAllowStartAnimation(false);
                     photoImage.stopAnimation();
                     radialProgress.setIcon(getIconForCurrentState(), false, true);
                     invalidate();
-                }*/
+                } else {
+                    delegate.didPressImage(this, lastTouchX, lastTouchY, false);
+                }
             } else if (buttonState == 2 || buttonState == 0) {
                 didPressButton(true, false);
             }
@@ -6751,14 +6769,20 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (messageIdChanged || messageObject.reactionsChanged || wasPlayingRound != isPlayingRound) {
                 messageObject.reactionsChanged = false;
                 boolean isTag = messageObject.messageOwner != null && messageObject.messageOwner.reactions != null && messageObject.messageOwner.reactions.reactions_as_tags;
-                if (messageObject.shouldDrawReactions() && !messageObject.isExpiredStory() && (currentPosition == null || ((currentPosition.flags & MessageObject.POSITION_FLAG_BOTTOM) != 0))) {
+                if (!org.telegram.novagram.NovagramConfig.hideReactions && messageObject.shouldDrawReactions() && !messageObject.isExpiredStory() && (currentPosition == null || ((currentPosition.flags & MessageObject.POSITION_FLAG_BOTTOM) != 0))) {
                     boolean isSmall = !messageObject.shouldDrawReactionsInLayout();
                     if (currentPosition != null) {
                         MessageObject primaryMessage = groupedMessages.findPrimaryMessageObject();
                         if (!isTag && primaryMessage.messageOwner != null) {
                             isTag = primaryMessage.messageOwner.reactions != null && primaryMessage.messageOwner.reactions.reactions_as_tags;
                         }
-                        reactionsLayoutInBubble.setMessage(groupedMessages.findPrimaryMessageObject(), !messageObject.shouldDrawReactionsInLayout(), isTag, resourcesProvider);
+                        if (isTag && org.telegram.novagram.NovagramConfig.hideSavedTags) {
+                            reactionsLayoutInBubble.setMessage(null, false, false, resourcesProvider);
+                        } else {
+                            reactionsLayoutInBubble.setMessage(groupedMessages.findPrimaryMessageObject(), !messageObject.shouldDrawReactionsInLayout(), isTag, resourcesProvider);
+                        }
+                    } else if (isTag && org.telegram.novagram.NovagramConfig.hideSavedTags) {
+                        reactionsLayoutInBubble.setMessage(null, false, false, resourcesProvider);
                     } else {
                         reactionsLayoutInBubble.setMessage(messageObject, isSmall, isTag, resourcesProvider);
                     }
@@ -9108,7 +9132,20 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     availableTimeWidth = photoWidth - dp(14);
                     backgroundWidth = photoWidth + dp(12);
 
-                    photoImage.setRoundRadius(0);
+                    final int stickerShape = org.telegram.novagram.NovagramConfig.stickerShape;
+                    if (stickerShape == 1) {
+                        photoImage.setRoundRadius(dp(org.telegram.novagram.NovagramConfig.stickerRadius));
+                    } else if (stickerShape == 2) {
+                        final int bubble = dp(SharedConfig.bubbleRadius);
+                        final int small = bubble / 3;
+                        if (messageObject.isOutOwner()) {
+                            photoImage.setRoundRadius(bubble, bubble, small, bubble);
+                        } else {
+                            photoImage.setRoundRadius(bubble, bubble, bubble, small);
+                        }
+                    } else {
+                        photoImage.setRoundRadius(0);
+                    }
                     canChangeRadius = false;
                     if (!messageObject.isOutOwner() && MessageObject.isPremiumSticker(messageObject.getDocument())) {
                         flipImage = true;
@@ -9323,6 +9360,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
                     if (w == 0 || h == 0) {
                         w = h = dp(150);
+                    }
+                    if (org.telegram.novagram.NovagramConfig.showSmallGif && messageObject.type == MessageObject.TYPE_GIF) {
+                        w = h = dp(120);
                     }
                     if (messageObject.type == MessageObject.TYPE_VIDEO) {
                         if (w < infoWidth + dp(16 + 24)) {
@@ -10351,6 +10391,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     // no bubble to fit into: every media item, album items included, is fully rounded
                     tl = tr = br = bl = dp(COMPACT_MEDIA_RADIUS);
                 }
+                if (org.telegram.novagram.NovagramConfig.mediaRounding == 1
+                        && documentAttachType != DOCUMENT_ATTACH_TYPE_STORY) {
+                    tl = tr = br = bl = dp(org.telegram.novagram.NovagramConfig.mediaRadius);
+                }
                 photoImage.setRoundRadius(tl, tr, br, bl);
             }
             updateAnimatedEmojis();
@@ -11365,6 +11409,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             int minSize = dp(40 + 14 + 20 + 90 + 10) + timeWidth;
             if (!hasLinkPreview) {
                 String timeString = AndroidUtilities.formatLongDuration((int) duration);
+                if (org.telegram.novagram.NovagramConfig.showVoiceFileSize && documentAttach != null && documentAttach.size > 0) {
+                    timeString += " • " + AndroidUtilities.formatFileSize(documentAttach.size);
+                }
                 int w = (int) Math.ceil(Theme.chat_audioTimePaint.measureText(timeString));
                 backgroundWidth = Math.min(maxWidth, minSize + w);
             }
@@ -12419,7 +12466,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
 
             if (isAvatarVisible) {
-                avatarImage.setImageCoords(dp(currentMessageObject.isRepostPreview ? 15 : 6), avatarImage.getImageY(), dp(currentMessageObject.isRepostPreview ? 36 : 42), dp(currentMessageObject.isRepostPreview ? 36 : 42));
+                int avatarX = dp(currentMessageObject.isRepostPreview ? 15 : 6);
+                if (isOwnAvatarRight()) {
+                    avatarX = layoutWidth - dp(48);
+                }
+                avatarImage.setImageCoords(avatarX, avatarImage.getImageY(), dp(currentMessageObject.isRepostPreview ? 36 : 42), dp(currentMessageObject.isRepostPreview ? 36 : 42));
             }
 
             if (currentMessageObject.type == MessageObject.TYPE_EXTENDED_MEDIA_PREVIEW && currentUnlockString != null) {
@@ -15671,7 +15722,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 }
                 return LocaleController.formatPmEditedDate(editDate);
             }
-            return getString(R.string.EditedMessage) + " " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
+            final String editedLabel = (org.telegram.novagram.NovagramConfig.editedMark != null
+                    && !org.telegram.novagram.NovagramConfig.editedMark.isEmpty())
+                    ? org.telegram.novagram.NovagramConfig.editedMark
+                    : getString(R.string.EditedMessage);
+            return editedLabel + " " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
         } else if (current.isSaved && current.messageOwner.fwd_from != null && (current.messageOwner.fwd_from.date != 0 || current.messageOwner.fwd_from.saved_date != 0)
                 // A widget keeps its time alone in Saved Messages: the pill over its corner stays short.
                 && !(MessageObject.getMedia(current.messageOwner) instanceof TLRPC.TL_messageMediaWidget)) {
@@ -15751,6 +15806,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         }
         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
+        if (org.telegram.novagram.NovagramConfig.showMessageId && messageObject.messageOwner != null && !timeString.isEmpty()) {
+            timeString = timeString + " | " + messageObject.getId();
+        }
         if (currentMessageObject.messageOwner.video_processing_pending) {
             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
         }
@@ -15765,11 +15823,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         } else {
             currentTimeString = timeString;
         }
-        if (edited && !AppGlobalConfig.getInstance(currentAccount).messagePrimaryEditedDate.get()) {
+        if (edited && !AppGlobalConfig.getInstance(currentAccount).messagePrimaryEditedDate.get()
+                && (org.telegram.novagram.NovagramConfig.editedMark == null || org.telegram.novagram.NovagramConfig.editedMark.isEmpty())) {
             currentTimeString = TextUtils.concat(createStatusIcon(R.drawable.msg_edited_status), currentTimeString);
         }
         if (currentMessageObject != null && currentMessageObject.isDeleted) {
-            currentTimeString = TextUtils.concat(createStatusIcon(R.drawable.msg_deleted_status), currentTimeString);
+            if (org.telegram.novagram.NovagramConfig.deletedMark != null && !org.telegram.novagram.NovagramConfig.deletedMark.isEmpty()) {
+                currentTimeString = TextUtils.concat(org.telegram.novagram.NovagramConfig.deletedMark + " ", currentTimeString);
+            } else {
+                currentTimeString = TextUtils.concat(createStatusIcon(R.drawable.msg_deleted_status), currentTimeString);
+            }
         }
         if (currentMessageObject.isStakedDice()) {
             currentTimeString = TextUtils.concat("💎", StarsIntroActivity.formatTON(currentMessageObject.getStakedDiceAmount()), "  ", currentTimeString);
@@ -15938,7 +16001,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     }
 
     protected boolean checkNeedDrawShareButton(MessageObject messageObject) {
-        if (isReportChat) return false;
+        if (isReportChat || org.telegram.novagram.NovagramConfig.hideShareButton) return false;
         if (currentMessageObject.deleted && !currentMessageObject.deletedByThanos) return false;
         if (currentMessageObject.isSponsored()) return false;
         if (currentMessageObject.isEphemeral()) return false;
@@ -17282,7 +17345,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             return forwardedString;
         } else {
-            return getString(R.string.ForwardedFrom);
+            String fwd = getString(R.string.ForwardedFrom);
+            if (org.telegram.novagram.NovagramConfig.showForwardDate && messageObject != null
+                    && messageObject.messageOwner != null && messageObject.messageOwner.fwd_from != null
+                    && messageObject.messageOwner.fwd_from.date != 0) {
+                fwd += " (" + LocaleController.formatDateTime(messageObject.messageOwner.fwd_from.date, true) + ")";
+            }
+            return fwd;
         }
     }
 
@@ -17961,7 +18030,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             } else {
                 currentBackgroundShadowDrawable = currentBackgroundDrawable.getShadowDrawable();
             }
-            backgroundDrawableLeft = layoutWidth - backgroundWidth - (!mediaBackground ? 0 : dp(9));
+            backgroundDrawableLeft = layoutWidth - backgroundWidth - (!mediaBackground ? 0 : dp(9)) - (isOwnAvatarRight() && isAvatarVisible ? dp(48) : 0);
             backgroundDrawableRight = backgroundWidth - (mediaBackground ? 0 : dp(3));
             if (currentMessagesGroup != null && !currentMessagesGroup.isDocuments) {
                 if (!currentPosition.edge) {
@@ -19253,6 +19322,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private SummaryIcon summarizeIcon;
     private int summarizeIconLastColor;
     public void drawSummarizeButton(Canvas canvas) {
+        if (org.telegram.novagram.NovagramConfig.disableAiEditor) {
+            return;
+        }
         summarizeButtonX = sideStartX;
         summarizeButtonY = getPaddingTop() + dp(8);
         summarizeButtonY = Math.max(Math.min(-childPosition2 + dp(4), sideStartY - dp(42)), summarizeButtonY);
@@ -19311,7 +19383,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (isRoundVideo) {
                 return layoutWidth - backgroundWidth - (int) ((1f - getVideoTranscriptionProgress()) * dp(9));
             }
-            return layoutWidth - backgroundWidth - (!mediaBackground ? 0 : dp(9));
+            return layoutWidth - backgroundWidth - (!mediaBackground ? 0 : dp(9)) - (isOwnAvatarRight() && isAvatarVisible ? dp(48) : 0);
         } else {
             int r;
             if (isRoundVideo) {
@@ -20321,7 +20393,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 // draw reply background
                 leftRad = bottomRad; // line redesign
                 replyLine.setLoading(loading);
-                replyLine.drawBackground(canvas, replySelectorRect, leftRad, rightRad, bottomRad, alpha, isReplyQuote, currentMessageObject.shouldDrawWithoutBackground());
+                if (!org.telegram.novagram.NovagramConfig.simpleQuotes) {
+                    replyLine.drawBackground(canvas, replySelectorRect, leftRad, rightRad, bottomRad, alpha, isReplyQuote, currentMessageObject.shouldDrawWithoutBackground());
+                }
 
                 if (replySelector == null) {
                     replySelector = Theme.createRadSelectorDrawable(replySelectorColor = rippleColor, 0, 0);
@@ -21711,6 +21785,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return;
         }
         if (currentMessageObject != null && currentMessageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
+            return;
+        }
+        if (org.telegram.novagram.NovagramConfig.hideStickerTime
+                && currentMessageObject != null
+                && currentMessageObject.isAnyKindOfSticker()
+                && shouldDrawTimeOnMedia()) {
             return;
         }
         for (int i = 0; i < 2; i++) {
@@ -24474,11 +24554,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     private static final int NAME_AVATAR_COMPACT_SIZE = 16;
 
+    private boolean isOwnAvatarRight() {
+        return currentMessageObject != null && currentMessageObject.isOutOwner()
+                && org.telegram.novagram.NovagramConfig.showOwnAvatarInGroups
+                && currentMessageObject.getDialogId() < 0
+                && currentMessageObject.isFromChat();
+    }
+
     private boolean needDrawAvatarIgnoringCompact() {
         return (
             isChat && !isSavedPreviewChat && (!isThreadPost || isForum) && (
                 currentMessageObject != null && !currentMessageObject.isOutOwner() && currentMessageObject.needDrawAvatar()
             ) ||
+            currentMessageObject != null && isOwnAvatarRight() ||
             currentMessageObject != null && currentMessageObject.getDialogId() == UserObject.VERIFY ||
             currentMessageObject != null && currentMessageObject.forceAvatar ||
             currentMessageObject != null && currentMessageObject.messageOwner.guestchat_via_from != null

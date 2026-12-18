@@ -383,6 +383,7 @@ public class UserConfig extends BaseController {
             }
             if (currentUser != null) {
                 checkPremiumSelf(null, currentUser);
+                org.telegram.novagram.NovagramConfig.applyLocalEmojiStatus(currentUser);
                 clientUserId = currentUser.id;
             }
             configLoaded = true;

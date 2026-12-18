@@ -112,6 +112,10 @@ public class BaseFragmentSimpleGlass {
             menuFactory = factory;
             frostedFactory = factory;
         }
+        factory.setFlattenInFlatMode(true);
+        factoryColor.setFlattenInFlatMode(true);
+        frostedFactory.setFlattenInFlatMode(true);
+        menuFactory.setFlattenInFlatMode(true);
     }
 
 

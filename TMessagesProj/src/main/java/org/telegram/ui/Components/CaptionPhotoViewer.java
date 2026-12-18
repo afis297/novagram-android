@@ -135,6 +135,7 @@ public class CaptionPhotoViewer extends CaptionContainerView {
         aiButton.setScaleX(0.6f);
         aiButton.setScaleY(0.6f);
         aiButton.setOnClickListener(v -> {
+            if (org.telegram.novagram.NovagramConfig.disableAiEditor) return;
             MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
             new AIEditorAlert(getContext(), new DarkThemeResourceProvider())
                 .setText(editText.getText())
@@ -529,7 +530,7 @@ public class CaptionPhotoViewer extends CaptionContainerView {
 
     private boolean shownAiButton;
     private void showAiButton(boolean show_) {
-        final boolean show = show_;
+        final boolean show = show_ && !org.telegram.novagram.NovagramConfig.disableAiEditor;
 
         if (shownAiButton == show) return;
         if (show) {

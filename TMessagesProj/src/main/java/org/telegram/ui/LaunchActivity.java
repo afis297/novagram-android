@@ -400,6 +400,64 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         return rootAnimatedInsetsListener;
     }
 
+    /**
+     * Waits for the Android 12+ AnimatedVectorDrawable splash icon to finish its
+     * spring entrance, then smoothly scales and fades into the app UI.
+     */
+    private void installLaunchSplashAnimation() {
+        if (Build.VERSION.SDK_INT < 31) {
+            return;
+        }
+        try {
+            getSplashScreen().setOnExitAnimationListener(splashScreenView -> {
+                if (splashScreenView == null) {
+                    return;
+                }
+                if ((org.telegram.novagram.NovagramConfig.disableLaunchAnimation || org.telegram.novagram.NovagramConfig.disableAnimations)) {
+                    try {
+                        splashScreenView.remove();
+                    } catch (Throwable ignore) {}
+                    return;
+                }
+                long remaining = 0L;
+                try {
+                    long targetMs = org.telegram.novagram.NovagramConfig.launchAnimationDuration;
+                    if (splashScreenView.getIconAnimationStart() != null) {
+                        long elapsed = java.time.Duration.between(
+                                splashScreenView.getIconAnimationStart(),
+                                java.time.Instant.now()
+                        ).toMillis();
+                        remaining = Math.max(0L, targetMs - elapsed);
+                    }
+                } catch (Throwable ignore) {}
+
+                final CubicBezierInterpolator easeOut = CubicBezierInterpolator.EASE_OUT_QUINT;
+                final View iconView = splashScreenView.getIconView();
+                if (iconView != null) {
+                    iconView.animate()
+                            .scaleX(1.15f)
+                            .scaleY(1.15f)
+                            .alpha(0f)
+                            .setStartDelay(remaining)
+                            .setDuration(240)
+                            .setInterpolator(easeOut)
+                            .start();
+                }
+                splashScreenView.animate()
+                        .alpha(0f)
+                        .setStartDelay(remaining)
+                        .setDuration(240)
+                        .setInterpolator(easeOut)
+                        .withEndAction(() -> {
+                            try {
+                                splashScreenView.remove();
+                            } catch (Throwable ignore) {}
+                        })
+                        .start();
+            });
+        } catch (Throwable ignore) {}
+    }
+
     private FrameMetricsOverlayView frameMetricsOverlayView;
     // private RefreshRateController refreshRateController;
 
@@ -472,6 +530,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         frameLayout.setClipToPadding(false);
         frameLayout.setClipChildren(false);
         setContentView(frameLayout);
+        if (savedInstanceState == null) {
+            installLaunchSplashAnimation();
+        }
         rootAnimatedInsetsListener = new WindowAnimatedInsetsProvider(frameLayout);
         PipCoordinator.getInstance().onActivityCreate(this, createActivityVisibilityController(false));
 
@@ -3136,6 +3197,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 } else if (contactToken != null && !TextUtils.isEmpty(noPaidMessagesToken)) {
                                     openNoPaidMessagesContactLink(intentAccount[0], contactToken, noPaidMessagesToken, progress);
                                 } else {
+                                    if (org.telegram.novagram.NovagramConfig.stripBotLinkParams) {
+                                        botUser = null;
+                                        referrer = null;
+                                    }
                                     runLinkRequest(intentAccount[0], username, group, sticker, emoji, botUser, botChat, botChannel, botChatAdminParams, message, contactToken, folderSlug, text, hasUrl, messageId, channelId, threadId, commentId, game, auth, lang, unsupportedUrl, code, login, wallPaper, inputInvoiceSlug, uniqueGiftSlug, theme, voicechat, videochat, livestream, 0, videoTimestamp, setAsAttachBot, attachMenuBotToOpen, attachMenuBotChoose, botAppMaybe, startApp, progress, forceNotInternalForApps, storyId, liveStory, storyAlbumId, giftCollectionId, auctionSlug, stargiftPreviewSlug, isBoost, chatLinkSlug, botCompact, botFullscreen, openedTelegram, openProfile, forceRequest, referrer, taskId, openDirect, optionId);
                                 }
                             } else {
@@ -6493,12 +6558,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         }
                         localeDialog = null;
                     } else if (dialog == proxyErrorDialog) {
-                        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-                        SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
-                        editor.putBoolean("proxy_enabled", false);
-                        editor.commit();
-                        ConnectionsManager.setProxySettings(false, null);
-                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+                        if (org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(SharedConfig.currentProxy)) {
+                            // Local tg-ws-proxy can fail transiently; do not silently disable it and
+                            // leave NovaGram's toggle on while Telegram falls back to blocked direct IPs.
+                            org.telegram.novagram.NovagramTgWsProxy.applyProxyToTelegram(true);
+                        } else {
+                            SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
+                            editor.putBoolean("proxy_enabled", false);
+                            editor.commit();
+                            ConnectionsManager.setProxySettings(false, null);
+                            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+                        }
                         proxyErrorDialog = null;
                     }
                 }
@@ -7472,6 +7542,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         super.onResume();
         WidgetMedia.onAppPaused(false);
         isResumed = true;
+        if (org.telegram.novagram.NovagramConfig.disableProxyWhenVpn) {
+            org.telegram.novagram.NovagramVpn.applyNow();
+        }
         PipCoordinator.getInstance().onActivityResume(this);
         if (onResumeStaticCallback != null) {
             onResumeStaticCallback.run();
@@ -7774,6 +7847,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     builder.setPositiveButton(LocaleController.getString(R.string.OK), null);
                 }
             } else if (reason == 3) {
+                if (org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(SharedConfig.currentProxy)) {
+                    // Keep the local bridge active and retry instead of showing a dialog whose
+                    // dismissal used to disable the proxy silently.
+                    org.telegram.novagram.NovagramTgWsProxy.applyProxyToTelegram(true);
+                    return;
+                }
                 builder.setTitle(LocaleController.getString(R.string.Proxy));
                 builder.setMessage(LocaleController.getString(R.string.UseProxyTelegramError));
                 builder.setPositiveButton(LocaleController.getString(R.string.OK), null);

@@ -2518,7 +2518,34 @@ public class AndroidUtilities {
         return result;
     }
 
+    public static void clearTypefaceCache() {
+        synchronized (typefaceCache) {
+            typefaceCache.clear();
+            mediumTypeface = null;
+        }
+    }
+
     public static Typeface getTypeface(String assetPath) {
+        if (org.telegram.novagram.NovagramConfig.useSystemFont && assetPath != null) {
+            if (assetPath.contains("rmono")) {
+                return Typeface.MONOSPACE;
+            }
+            if (assetPath.contains("mw_bold")) {
+                return Typeface.create(Typeface.SERIF, Typeface.BOLD);
+            }
+            boolean italic = assetPath.contains("italic");
+            int weight = 400;
+            if (assetPath.contains("rextrabold")) {
+                weight = 800;
+            } else if (assetPath.contains("medium") || assetPath.contains("rbold") || assetPath.contains("bold")) {
+                weight = 600;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return Typeface.create(null, weight, italic);
+            }
+            int style = (weight >= 600 ? Typeface.BOLD : Typeface.NORMAL) | (italic ? Typeface.ITALIC : 0);
+            return Typeface.create(Typeface.DEFAULT, style);
+        }
         synchronized (typefaceCache) {
             if (!typefaceCache.containsKey(assetPath)) {
                 try {
@@ -5950,6 +5977,35 @@ public class AndroidUtilities {
             FileLog.e(e);
         }
         return null;
+    }
+
+    public static boolean copyImageToClipboard(File file, Bitmap bitmap) {
+        try {
+            Context ctx = ApplicationLoader.applicationContext;
+            if (ctx == null) return false;
+            Uri uri = null;
+            if (file != null && file.exists()) {
+                try {
+                    uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", file);
+                } catch (IllegalArgumentException ignored) {
+                    File dst = new File(AndroidUtilities.getCacheDir(), file.getName());
+                    if (copyFile(file, dst)) {
+                        uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", dst);
+                    }
+                }
+            }
+            if (uri == null && bitmap != null) {
+                uri = getBitmapShareUri(bitmap, "clipboard_photo.png", Bitmap.CompressFormat.PNG);
+            }
+            if (uri == null) return false;
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return false;
+            cm.setPrimaryClip(android.content.ClipData.newUri(ctx.getContentResolver(), "image", uri));
+            return true;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return false;
+        }
     }
 
     public static boolean isNumeric(String str) {

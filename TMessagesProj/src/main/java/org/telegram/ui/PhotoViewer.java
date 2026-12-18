@@ -2152,6 +2152,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private final static int gallery_menu_chromecast = 24;
     private final static int gallery_menu_create_sticker = 25;
     private final static int gallery_menu_live_captions = 126;
+    private final static int gallery_menu_copy_photo = 127;
 
     // Live captions of the video being watched (VideoPlayerCaptions): their item in the player's menu, as in calls
     private org.telegram.ui.Components.VideoPlayerCaptions playerCaptions;
@@ -5238,6 +5239,22 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         ads.stop();
                         ads = null;
                     }
+                } else if (id == gallery_menu_copy_photo) {
+                    File file = null;
+                    if (currentMessageObject != null && currentMessageObject.messageOwner != null) {
+                        if (!TextUtils.isEmpty(currentMessageObject.messageOwner.attachPath)) {
+                            File f = new File(currentMessageObject.messageOwner.attachPath);
+                            if (f.exists()) file = f;
+                        }
+                        if (file == null) {
+                            File f = FileLoader.getInstance(currentAccount).getPathToMessage(currentMessageObject.messageOwner, true);
+                            if (f != null && f.exists()) file = f;
+                        }
+                    }
+                    Bitmap bmp = centerImage != null ? centerImage.getBitmap() : null;
+                    if (AndroidUtilities.copyImageToClipboard(file, bmp)) {
+                        BulletinFactory.of(containerView, resourcesProvider).createCopyBulletin("Фото скопировано").show();
+                    }
                 } else if (id == gallery_menu_create_sticker) {
                     if (parentFragment == null || placeProvider == null) return;
                     if (currentMessageObject == null || currentMessageObject.messageOwner == null) return;
@@ -6033,6 +6050,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         menuItem.addSubItem(gallery_menu_savegif, R.drawable.msg_gif, getString(R.string.SaveToGIFs)).setColors(0xfffafafa, 0xfffafafa);
         menuItem.addSubItem(gallery_menu_showinchat, R.drawable.msg_message, getString(R.string.ShowInChat)).setColors(0xfffafafa, 0xfffafafa);
         menuItem.addSubItem(gallery_menu_create_sticker, R.drawable.msg_sticker, getString(R.string.CreateSticker)).setColors(0xfffafafa, 0xfffafafa);
+        menuItem.addSubItem(gallery_menu_copy_photo, R.drawable.msg_copy, "Копировать фото").setColors(0xfffafafa, 0xfffafafa);
         menuItem.addSubItem(gallery_menu_reply, R.drawable.menu_reply, getString(R.string.Reply)).setColors(0xfffafafa, 0xfffafafa);
         menuItem.addSubItem(gallery_menu_report, R.drawable.msg_report, getString(R.string.ReportProfilePhoto)).setColors(0xfffafafa, 0xfffafafa);
         menuItem.addSubItem(gallery_menu_share, R.drawable.msg_shareout, getString(R.string.ShareFile)).setColors(0xfffafafa, 0xfffafafa);
@@ -14121,6 +14139,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         menuItem.hideSubItem(gallery_menu_showall);
         menuItem.hideSubItem(gallery_menu_showinchat);
         menuItem.hideSubItem(gallery_menu_create_sticker);
+        menuItem.hideSubItem(gallery_menu_copy_photo);
         menuItem.hideSubItem(gallery_menu_reply);
         menuItem.hideSubItem(gallery_menu_report);
         menuItem.hideSubItem(gallery_menu_share);
@@ -15855,6 +15874,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 videoItem.setVisibility(View.GONE);
                 speedGap.setVisibility(View.GONE);
                 menuItem.setSubItemShown(gallery_menu_create_sticker, !noforwards && currentMessageObject != null && currentMessageObject.isPhoto() && !currentMessageObject.isLivePhoto());
+                menuItem.setSubItemShown(gallery_menu_copy_photo, !noforwards && currentMessageObject != null && currentMessageObject.isPhoto() && !currentMessageObject.isLivePhoto());
                 menuItem.checkHideMenuItem();
             }
             updateQualityItems();
@@ -17562,6 +17582,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
 
         final PlaceProviderObject object = provider.getPlaceForPhoto(messageObject, fileLocation, index, true, false);
+        if (org.telegram.novagram.NovagramConfig.photoViewerAutoRotate && parentActivity != null) {
+            if (prevOrientation == -10) {
+                prevOrientation = parentActivity.getRequestedOrientation();
+            }
+            parentActivity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR);
+        }
         WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
         if (attachedToWindow) {
             try {
@@ -18293,8 +18319,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 //        if (captionEditText.hideActionMode() && !fromEditMode) {
 //            return;
 //        }
-        if (parentActivity != null && fullscreenedByButton != 0) {
+        if (parentActivity != null && (fullscreenedByButton != 0 || (org.telegram.novagram.NovagramConfig.photoViewerAutoRotate && prevOrientation != -10))) {
             parentActivity.setRequestedOrientation(prevOrientation);
+            prevOrientation = -10;
             fullscreenedByButton = 0;
             wasRotated = false;
         }

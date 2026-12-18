@@ -47,15 +47,22 @@ public class NovagramOfflineCache {
     private static final String KEY_ONLY_WIFI = "only_wifi";
     private static final String KEY_LOAD_PHOTOS = "load_photos";
     private static final String KEY_SYNC_PREFIX = "sync_";
+    private static final String KEY_SYNCED_TOP_PREFIX = "synced_top_";
     private static final String KEY_LIMIT_MESSAGES_PER_CHAT = "limit_messages_per_chat";
     private static final String KEY_LIMIT_CHAT_CACHE_MB = "limit_chat_cache_mb";
     private static final String KEY_LIMIT_TOTAL_CACHE_MB = "limit_total_cache_mb";
     private static final String KEY_PENDING_READ_PREFIX = "pending_read_";
     private static final String KEY_PENDING_UNREAD_PREFIX = "pending_unread_";
     private static final String KEY_KEEP_READ_MESSAGES = "keep_read_messages";
+    private static final String KEY_BACKGROUND_SYNC_INTERVAL = "background_sync_interval_minutes";
+    private static final String KEY_MANUAL_PARALLEL_CHATS = "manual_parallel_chats";
+    private static final String KEY_VIDEO_MAX_SIZE_MB = "video_max_size_mb";
+    private static final String KEY_DIAGNOSTIC_LOGS = "diagnostic_logs";
     private static final long SIZE_CHECK_INTERVAL_MS = 5 * 60 * 1000L;
     /** Photo paths from one download burst are coalesced into a single snapshot write. */
     private static final long PHOTO_PATH_FLUSH_DELAY_MS = 1000L;
+    /** Rapid saveMessages() calls for the same chat are merged before rewriting the full JSON. */
+    private static final long SNAPSHOT_FLUSH_DELAY_MS = 1200L;
     /** Cache-size notifications are coalesced: every snapshot write used to post one. */
     private static final long SIZE_NOTIFY_MIN_INTERVAL_MS = 30_000L;
     /** Hard cap for a single chat JSON snapshot; guards against OOM on a corrupted/huge file. */
@@ -65,6 +72,14 @@ public class NovagramOfflineCache {
     public static final int DEFAULT_MESSAGES_PER_CHAT = 500;
     public static final int DEFAULT_CHAT_CACHE_MB = 24;
     public static final int DEFAULT_TOTAL_CACHE_MB = 2048;
+    public static final int DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES = 15;
+    public static final int BACKGROUND_SYNC_INTERVAL_UPPER_BOUND_MINUTES = 1440;
+    public static final int DEFAULT_MANUAL_PARALLEL_CHATS = 3;
+    public static final int MANUAL_PARALLEL_CHATS_LOWER_BOUND = 1;
+    public static final int MANUAL_PARALLEL_CHATS_UPPER_BOUND = 8;
+    public static final int DEFAULT_VIDEO_MAX_SIZE_MB = 25;
+    public static final int VIDEO_MAX_SIZE_MB_LOWER_BOUND = 1;
+    public static final int VIDEO_MAX_SIZE_MB_UPPER_BOUND = 512;
 
     public static final int MAX_MESSAGES_PER_CHAT_LOWER_BOUND = 50;
     public static final int MAX_MESSAGES_PER_CHAT_UPPER_BOUND = 20000;
@@ -105,8 +120,14 @@ public class NovagramOfflineCache {
         public int docH;
         public boolean isSticker;
         public boolean isGif;
+        public boolean isVoice;
+        public boolean isRoundVideo;
+        public boolean isVideo;
+        public int docDuration;
         public String stickerEmoji;
         public int topicId;
+        /** Deleted message kept by the archive; never trimmed by read-tail/limit cleanup. */
+        public boolean deleted;
 
         public JSONObject toJson() {
             try {
@@ -141,8 +162,13 @@ public class NovagramOfflineCache {
                 if (docH > 0) obj.put("docH", docH);
                 if (isSticker) obj.put("isSticker", true);
                 if (isGif) obj.put("isGif", true);
+                if (isVoice) obj.put("isVoice", true);
+                if (isRoundVideo) obj.put("isRoundVideo", true);
+                if (isVideo) obj.put("isVideo", true);
+                if (docDuration > 0) obj.put("docDuration", docDuration);
                 if (stickerEmoji != null && !stickerEmoji.isEmpty()) obj.put("stickerEmoji", stickerEmoji);
                 if (topicId != 0) obj.put("topicId", topicId);
+                if (deleted) obj.put("deleted", true);
                 return obj;
             } catch (Exception e) {
                 return null;
@@ -194,10 +220,66 @@ public class NovagramOfflineCache {
             msg.docH = obj.optInt("docH", 0);
             msg.isSticker = obj.optBoolean("isSticker", false);
             msg.isGif = obj.optBoolean("isGif", false);
+            msg.isVoice = obj.optBoolean("isVoice", false);
+            msg.isRoundVideo = obj.optBoolean("isRoundVideo", false);
+            msg.isVideo = obj.optBoolean("isVideo", false);
+            msg.docDuration = obj.optInt("docDuration", 0);
             msg.stickerEmoji = obj.optString("stickerEmoji");
             msg.topicId = obj.optInt("topicId", 0);
+            msg.deleted = obj.optBoolean("deleted", false);
             return msg;
         }
+    }
+
+    /**
+     * Classifies a document and copies everything needed to rebuild it after a restart.
+     * Covers stickers/GIFs, pictures sent as documents, voice messages and round video notes.
+     */
+    public static boolean fillDocumentMeta(CachedMessage cm, TLRPC.Document doc) {
+        if (cm == null || doc == null) {
+            return false;
+        }
+        boolean isSticker = MessageObject.isStickerDocument(doc) || MessageObject.isAnimatedStickerDocument(doc, true);
+        boolean isGif = MessageObject.isGifDocument(doc);
+        boolean isVoice = MessageObject.isVoiceDocument(doc);
+        boolean isRound = MessageObject.isRoundVideoDocument(doc);
+        boolean isVideo = !isRound && !isGif && !isSticker && MessageObject.isVideoDocument(doc);
+        boolean isImage = doc.mime_type != null && doc.mime_type.startsWith("image/") && !isSticker && !isGif;
+        if (!isSticker && !isGif && !isVoice && !isRound && !isVideo && !isImage) {
+            return false;
+        }
+        cm.isSticker = isSticker;
+        cm.isGif = isGif;
+        cm.isVoice = isVoice;
+        cm.isRoundVideo = isRound;
+        cm.isVideo = isVideo;
+        cm.docId = doc.id;
+        cm.docAccessHash = doc.access_hash;
+        cm.docDc = doc.dc_id;
+        cm.docSize = doc.size;
+        cm.docMime = doc.mime_type;
+        cm.docFileName = FileLoader.getAttachFileName(doc);
+        if (doc.file_reference != null) {
+            cm.docReference = doc.file_reference;
+        }
+        for (int ai = 0; ai < doc.attributes.size(); ai++) {
+            TLRPC.DocumentAttribute attr = doc.attributes.get(ai);
+            if (attr instanceof TLRPC.TL_documentAttributeImageSize || attr instanceof TLRPC.TL_documentAttributeVideo) {
+                if (attr.w > 0 && attr.h > 0) {
+                    cm.docW = attr.w;
+                    cm.docH = attr.h;
+                }
+            }
+            if (attr instanceof TLRPC.TL_documentAttributeVideo || attr instanceof TLRPC.TL_documentAttributeAudio) {
+                if (attr.duration > 0) {
+                    cm.docDuration = (int) Math.round(attr.duration);
+                }
+            }
+            if (attr instanceof TLRPC.TL_documentAttributeSticker && attr.alt != null) {
+                cm.stickerEmoji = attr.alt;
+            }
+        }
+        return true;
     }
 
     private static NovagramOfflineCache instance;
@@ -214,7 +296,11 @@ public class NovagramOfflineCache {
      * monitor-backed set made those calls queue behind the cache's heavy file operations.
      */
     private final Set<Long> excludedChats = ConcurrentHashMap.newKeySet();
-    private final ExecutorService cacheExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService cacheExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "NovagramOfflineCache");
+        t.setDaemon(true);
+        return t;
+    });
     private volatile boolean onlyWifi = false;
     private volatile boolean loadPhotos = true;
     private volatile int limitMessagesPerChat = DEFAULT_MESSAGES_PER_CHAT;
@@ -222,12 +308,20 @@ public class NovagramOfflineCache {
     private volatile int limitTotalCacheMb = DEFAULT_TOTAL_CACHE_MB;
     /** Already-read messages kept behind the unread block; 0 disables trimming completely. */
     private volatile int keepReadMessages = DEFAULT_KEEP_READ_MESSAGES;
+    private volatile int backgroundSyncIntervalMinutes = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES;
+    private volatile int manualParallelChats = DEFAULT_MANUAL_PARALLEL_CHATS;
+    private volatile int videoMaxSizeMb = DEFAULT_VIDEO_MAX_SIZE_MB;
+    private volatile boolean diagnosticLogs = false;
 
     /**
      * Statistics scans read every chat snapshot and are only needed by an open settings screen.
      * They get their own executor so a scan never queues in front of live message caching.
      */
-    private final ExecutorService statsExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService statsExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "NovagramOfflineStats");
+        t.setDaemon(true);
+        return t;
+    });
 
     private NovagramOfflineCache() {
         loadSettings();
@@ -236,6 +330,24 @@ public class NovagramOfflineCache {
         scheduleCacheSizeUpdate();
         // Older builds persisted decrypted secret-chat messages; drop those files once on startup.
         purgeEncryptedChatSnapshotsAsync();
+    }
+
+    private boolean snapshotContainsE2eePlaintext(File file) {
+        try {
+            String jsonStr = readFileUtf8(file);
+            if (jsonStr == null || jsonStr.isEmpty()) {
+                return false;
+            }
+            JSONArray arr = new JSONArray(jsonStr);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj != null && obj.optString("text", "").startsWith("🔒 ")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     /**
@@ -272,8 +384,8 @@ public class NovagramOfflineCache {
                         } catch (NumberFormatException e) {
                             continue;
                         }
-                        if (DialogObject.isEncryptedDialog(dialogId)) {
-                            FileLog.e("Offline cache: removing secret chat snapshot " + name);
+                        if (DialogObject.isEncryptedDialog(dialogId) || snapshotContainsE2eePlaintext(file)) {
+                            FileLog.e("Offline cache: removing secret/E2EE chat snapshot " + name);
                             safeDelete(file);
                         }
                     }
@@ -320,6 +432,19 @@ public class NovagramOfflineCache {
                 prefs.getInt(KEY_KEEP_READ_MESSAGES, keepReadMessages),
                 0,
                 KEEP_READ_MESSAGES_UPPER_BOUND);
+        backgroundSyncIntervalMinutes = clampInt(
+                prefs.getInt(KEY_BACKGROUND_SYNC_INTERVAL, DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES),
+                0,
+                BACKGROUND_SYNC_INTERVAL_UPPER_BOUND_MINUTES);
+        manualParallelChats = clampInt(
+                prefs.getInt(KEY_MANUAL_PARALLEL_CHATS, DEFAULT_MANUAL_PARALLEL_CHATS),
+                MANUAL_PARALLEL_CHATS_LOWER_BOUND,
+                MANUAL_PARALLEL_CHATS_UPPER_BOUND);
+        videoMaxSizeMb = clampInt(
+                prefs.getInt(KEY_VIDEO_MAX_SIZE_MB, DEFAULT_VIDEO_MAX_SIZE_MB),
+                VIDEO_MAX_SIZE_MB_LOWER_BOUND,
+                VIDEO_MAX_SIZE_MB_UPPER_BOUND);
+        diagnosticLogs = prefs.getBoolean(KEY_DIAGNOSTIC_LOGS, BuildVars.DEBUG_VERSION);
         Set<String> exSet = prefs.getStringSet(KEY_EXCLUDED_CHATS, null);
         excludedChats.clear();
         if (exSet != null) {
@@ -344,11 +469,21 @@ public class NovagramOfflineCache {
                 .putInt(KEY_LIMIT_CHAT_CACHE_MB, limitChatCacheMb)
                 .putInt(KEY_LIMIT_TOTAL_CACHE_MB, limitTotalCacheMb)
                 .putInt(KEY_KEEP_READ_MESSAGES, keepReadMessages)
+                .putInt(KEY_BACKGROUND_SYNC_INTERVAL, backgroundSyncIntervalMinutes)
+                .putInt(KEY_MANUAL_PARALLEL_CHATS, manualParallelChats)
+                .putInt(KEY_VIDEO_MAX_SIZE_MB, videoMaxSizeMb)
+                .putBoolean(KEY_DIAGNOSTIC_LOGS, diagnosticLogs)
                 .apply();
     }
 
     private static int clampInt(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    private void diagLog(String message) {
+        if (diagnosticLogs) {
+            FileLog.d("NovagramOfflineDiag: " + message);
+        }
     }
 
     public int getLimitMessagesPerChat() {
@@ -516,15 +651,30 @@ public class NovagramOfflineCache {
                 }
             }
             Collections.sort(list, (a, b) -> Integer.compare(b.messageId, a.messageId));
-            long approxPerMessage = list.isEmpty() ? 0 : file.length() / Math.max(1, list.size());
-            if (approxPerMessage <= 0) {
+            long perMessage = file.length() / Math.max(1, list.size());
+            if (perMessage <= 0) {
                 return false;
             }
-            int keep = (int) Math.max(1, Math.min(list.size(), limitBytes / approxPerMessage));
+            int keep = (int) Math.max(1, Math.min(list.size(), limitBytes / perMessage));
             if (keep >= list.size()) {
                 return true;
             }
-            writeChatMessages(account, dialogId, new ArrayList<>(list.subList(0, keep)));
+            // Preserve kept-deleted messages exactly like trimReadTail/writeChatMessages do;
+            // dropping them here silently broke the deleted-message archive after a limit change.
+            ArrayList<CachedMessage> selected = new ArrayList<>();
+            int regularKept = 0;
+            for (CachedMessage cm : list) {
+                if (cm.deleted) {
+                    selected.add(cm);
+                } else if (regularKept < keep) {
+                    selected.add(cm);
+                    regularKept++;
+                }
+            }
+            if (selected.size() >= list.size()) {
+                return true;
+            }
+            writeChatMessages(account, dialogId, selected);
             return true;
         } catch (Throwable e) {
             FileLog.e(e);
@@ -561,6 +711,19 @@ public class NovagramOfflineCache {
 
     public int getLastSyncedMessageId(int account, long dialogId) {
         return getPrefs().getInt(KEY_SYNC_PREFIX + account + "_" + dialogId, 0);
+    }
+
+    public int getSyncedTopMessageId(int account, long dialogId) {
+        return getPrefs().getInt(KEY_SYNCED_TOP_PREFIX + account + "_" + dialogId, 0);
+    }
+
+    public void setSyncedTopMessageId(int account, long dialogId, int topMessageId) {
+        if (topMessageId <= 0) return;
+        String key = KEY_SYNCED_TOP_PREFIX + account + "_" + dialogId;
+        int current = getPrefs().getInt(key, 0);
+        if (topMessageId >= current) {
+            getPrefs().edit().putInt(key, topMessageId).apply();
+        }
     }
 
     public void setLastSyncedMessageId(int account, long dialogId, int msgId) {
@@ -630,10 +793,9 @@ public class NovagramOfflineCache {
                 if (message == null || message.messageOwner == null || message.getId() <= 0) continue;
                 long dialogId = message.getDialogId();
                 if (dialogId == 0 || !isChatOptedIn(dialogId)
-                        || DialogObject.isEncryptedDialog(dialogId)) {
-                    // Secret chats are end-to-end encrypted on purpose; writing their decrypted text
-                    // into a plaintext JSON file would defeat that. The preloader already skips them,
-                    // this guard covers the live onNewMessages() path.
+                        || DialogObject.isEncryptedDialog(dialogId)
+                        || org.telegram.novagram.NovagramE2EE.isEncrypted(message.messageOwner.message)) {
+                    // Secret and NovaGram E2EE chats must never be cached on disk in plaintext.
                     continue;
                 }
 
@@ -652,13 +814,19 @@ public class NovagramOfflineCache {
                 }
                 cm.senderName = resolveSenderName(message);
 
-                if (message.messageOwner.media != null && !message.isVideo()) {
+                if (message.messageOwner.media != null) {
                     try {
                         TLRPC.Photo photo = null;
                         if (message.messageOwner.media.photo != null) {
                             photo = message.messageOwner.media.photo;
                         } else if (message.messageOwner.media.webpage != null && message.messageOwner.media.webpage.photo != null) {
                             photo = message.messageOwner.media.webpage.photo;
+                        }
+                        TLRPC.Document doc = null;
+                        if (message.messageOwner.media.document != null) {
+                            doc = message.messageOwner.media.document;
+                        } else if (message.messageOwner.media.webpage != null && message.messageOwner.media.webpage.document != null) {
+                            doc = message.messageOwner.media.webpage.document;
                         }
                         if (photo != null) {
                             cm.photoId = photo.id;
@@ -689,49 +857,22 @@ public class NovagramOfflineCache {
                                             message.currentAccount, dialogId, message.getId(),
                                             FileLoader.getAttachFileName(photoSize),
                                             imageLocation.getKey(message, null, false),
-                                            false, cm.photoW, cm.photoH);
+                                            false, cm.photoW, cm.photoH, photoSize, null);
                                 }
                                 FileLoader.getInstance(message.currentAccount).loadFile(imageLocation, message, null, FileLoader.PRIORITY_LOW, 1);
                             }
-                        } else if (message.messageOwner.media.document != null) {
-                            TLRPC.Document doc = message.messageOwner.media.document;
-                            boolean isSticker = MessageObject.isStickerDocument(doc) || MessageObject.isAnimatedStickerDocument(doc, true);
-                            boolean isGif = MessageObject.isGifDocument(doc);
-                            if (isSticker || isGif) {
-                                cm.isSticker = isSticker;
-                                cm.isGif = isGif;
-                                cm.docId = doc.id;
-                                cm.docAccessHash = doc.access_hash;
-                                cm.docDc = doc.dc_id;
-                                cm.docSize = doc.size;
-                                cm.docMime = doc.mime_type;
-                                cm.docFileName = FileLoader.getAttachFileName(doc);
-                                if (doc.file_reference != null) {
-                                    cm.docReference = doc.file_reference;
-                                }
-                                for (int ai = 0; ai < doc.attributes.size(); ai++) {
-                                    TLRPC.DocumentAttribute attr = doc.attributes.get(ai);
-                                    if (attr instanceof TLRPC.TL_documentAttributeImageSize || attr instanceof TLRPC.TL_documentAttributeVideo) {
-                                        if (attr.w > 0 && attr.h > 0) {
-                                            cm.docW = attr.w;
-                                            cm.docH = attr.h;
-                                        }
-                                    } else if (attr instanceof TLRPC.TL_documentAttributeSticker && attr.alt != null) {
-                                        cm.stickerEmoji = attr.alt;
-                                    }
-                                }
-                                File docFile = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
-                                if ((docFile == null || !docFile.exists())) {
-                                    docFile = FileLoader.getInstance(message.currentAccount).getPathToAttach(doc, true);
-                                }
-                                if (docFile != null && docFile.exists() && docFile.length() > 0) {
-                                    cm.docPath = docFile.getAbsolutePath();
-                                } else if (shouldLoadPhotos) {
-                                    NovagramOfflinePreloader.getInstance().trackMediaDownload(
-                                            message.currentAccount, dialogId, message.getId(),
-                                            FileLoader.getAttachFileName(doc), null, true, cm.docW, cm.docH);
-                                    FileLoader.getInstance(message.currentAccount).loadFile(doc, message, FileLoader.PRIORITY_LOW, 1);
-                                }
+                        } else if (doc != null && fillDocumentMeta(cm, doc)) {
+                            File docFile = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
+                            if ((docFile == null || !docFile.exists())) {
+                                docFile = FileLoader.getInstance(message.currentAccount).getPathToAttach(doc, true);
+                            }
+                            if (docFile != null && docFile.exists() && docFile.length() > 0) {
+                                cm.docPath = docFile.getAbsolutePath();
+                            } else if (shouldLoadPhotos && (!cm.isVideo || shouldCacheVideo(doc.size))) {
+                                NovagramOfflinePreloader.getInstance().trackMediaDownload(
+                                        message.currentAccount, dialogId, message.getId(),
+                                        FileLoader.getAttachFileName(doc), null, true, cm.docW, cm.docH, null, doc);
+                                FileLoader.getInstance(message.currentAccount).loadFile(doc, message, FileLoader.PRIORITY_LOW, 1);
                             }
                         }
                     } catch (Throwable ignored) {}
@@ -825,9 +966,123 @@ public class NovagramOfflineCache {
         }
     }
 
-    public synchronized void saveMessages(int account, long dialogId, List<CachedMessage> newMessages) {
-        if (newMessages == null || newMessages.isEmpty()) return;
-        List<CachedMessage> list = getCachedMessages(account, dialogId);
+    /**
+     * chatKey ("account_dialogId") -> message batches waiting to be merged into a snapshot.
+     * Background preload saves a 100-message batch every few hundred ms; rewriting the whole chat
+     * JSON (up to 10000 messages) for each batch was O(N^2) disk/CPU work. Batches now accumulate
+     * here and are flushed by one coalesced write after a short delay (or immediately on read /
+     * explicit flush at the end of a preload task).
+     */
+    private final Map<String, List<CachedMessage>> pendingSaveMessages = new ConcurrentHashMap<>();
+    private final AtomicBoolean snapshotFlushScheduled = new AtomicBoolean(false);
+    private final ScheduledExecutorService snapshotFlushScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "novagram-snapshot-flush");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+
+    public void saveMessages(int account, long dialogId, List<CachedMessage> newMessages) {
+        if (newMessages == null || newMessages.isEmpty()) {
+            return;
+        }
+        // A preload/delete race must not recreate a snapshot after the user disabled offline
+        // access or for a secret chat.
+        if (dialogId == 0 || !isChatOptedIn(dialogId) || DialogObject.isEncryptedDialog(dialogId)) {
+            return;
+        }
+        final String chatKey = account + "_" + dialogId;
+        final List<CachedMessage> copy = new ArrayList<>(newMessages);
+        pendingSaveMessages.compute(chatKey, (k, existing) -> {
+            if (existing == null) {
+                return copy;
+            }
+            existing.addAll(copy);
+            return existing;
+        });
+        scheduleSnapshotFlush();
+    }
+
+    private void scheduleSnapshotFlush() {
+        if (!snapshotFlushScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        snapshotFlushScheduler.schedule(() -> {
+            snapshotFlushScheduled.set(false);
+            cacheExecutor.execute(this::flushPendingSnapshotWrites);
+        }, SNAPSHOT_FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /** Writes every queued message batch with one snapshot rewrite per chat. */
+    private void flushPendingSnapshotWrites() {
+        if (pendingSaveMessages.isEmpty()) {
+            return;
+        }
+        long start = System.currentTimeMillis();
+        List<String> chatKeys = new ArrayList<>(pendingSaveMessages.keySet());
+        int flushed = 0;
+        for (String chatKey : chatKeys) {
+            try {
+                if (flushPendingSaveForChat(chatKey)) {
+                    flushed++;
+                }
+            } catch (Throwable e) {
+                // One bad snapshot must not keep every other chat's pending batch from flushing.
+                FileLog.e(e);
+            }
+        }
+        if (flushed > 0 && diagnosticLogs) {
+            diagLog("flushPendingSnapshotWrites chats=" + flushed + " time=" + (System.currentTimeMillis() - start) + "ms");
+        }
+    }
+
+    private boolean flushPendingSaveForChat(String chatKey) {
+        int separator = chatKey != null ? chatKey.indexOf('_') : -1;
+        if (separator <= 0) {
+            return false;
+        }
+        int account;
+        long dialogId;
+        try {
+            account = Integer.parseInt(chatKey.substring(0, separator));
+            dialogId = Long.parseLong(chatKey.substring(separator + 1));
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        synchronized (this) {
+            // Check under the monitor against deleteChatCache/setChatOptedIn: a chat opted out while
+            // this batch was pending must never have its snapshot resurrected.
+            if (!isChatOptedIn(dialogId) || DialogObject.isEncryptedDialog(dialogId)) {
+                pendingSaveMessages.remove(chatKey);
+                return false;
+            }
+            List<CachedMessage> pending = pendingSaveMessages.remove(chatKey);
+            if (pending == null || pending.isEmpty()) {
+                return false;
+            }
+            applyMessagesLocked(account, dialogId, pending);
+            return true;
+        }
+    }
+
+    /** Flushes pending snapshot writes for one chat; used when a preload task finishes. */
+    public void flushPendingWrites(int account, long dialogId) {
+        flushPendingSaveForChat(account + "_" + dialogId);
+    }
+
+    /** Flushes all pending snapshot writes off the caller's thread. */
+    public void flushPendingWritesAsync() {
+        cacheExecutor.execute(this::flushPendingSnapshotWrites);
+    }
+
+    /** Explicit synchronous flush of every pending snapshot write. */
+    public void flushPendingWrites() {
+        flushPendingSnapshotWrites();
+    }
+
+    /** Merges new messages into the snapshot; caller must hold this cache's monitor. */
+    private void applyMessagesLocked(int account, long dialogId, List<CachedMessage> newMessages) {
+        List<CachedMessage> list = getCachedMessagesInternal(account, dialogId);
         Map<Integer, Integer> existingIndices = new HashMap<>();
         for (int i = 0; i < list.size(); i++) {
             existingIndices.put(list.get(i).messageId, i);
@@ -835,6 +1090,16 @@ public class NovagramOfflineCache {
         for (CachedMessage cm : newMessages) {
             Integer idx = existingIndices.get(cm.messageId);
             if (idx != null) {
+                CachedMessage old = list.get(idx);
+                if (old != null && old.deleted && !cm.deleted) {
+                    cm.deleted = true;
+                    if ((cm.docPath == null || cm.docPath.isEmpty()) && old.docPath != null) {
+                        cm.docPath = old.docPath;
+                    }
+                    if ((cm.photoPath == null || cm.photoPath.isEmpty()) && old.photoPath != null) {
+                        cm.photoPath = old.photoPath;
+                    }
+                }
                 list.set(idx, cm);
             } else {
                 list.add(cm);
@@ -850,12 +1115,66 @@ public class NovagramOfflineCache {
      * every scrolled page was the main offline-loading cost; one chat (the one being read) is
      * enough, and it is replaced as soon as another chat is opened or the file is rewritten.
      */
+    /**
+     * Marks a cached message as deleted so read-tail trimming and the per-chat cap never drop it.
+     * Called by the kept-deleted archive when Telegram reports a deletion.
+     */
+    public void markMessageDeleted(int account, long dialogId, int messageId) {
+        if (messageId <= 0) {
+            return;
+        }
+        cacheExecutor.execute(() -> {
+            synchronized (NovagramOfflineCache.this) {
+                try {
+                    List<CachedMessage> list = getCachedMessages(account, dialogId);
+                    if (list.isEmpty()) {
+                        return;
+                    }
+                    boolean changed = false;
+                    for (int i = 0; i < list.size(); i++) {
+                        CachedMessage cm = list.get(i);
+                        if (cm != null && cm.messageId == messageId && !cm.deleted) {
+                            cm.deleted = true;
+                            changed = true;
+                        }
+                    }
+                    if (changed) {
+                        writeChatMessages(account, dialogId, list);
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+        });
+    }
+
     private String snapshotCacheKey;
     private List<CachedMessage> snapshotCacheList;
 
     private void invalidateSnapshotCache() {
         snapshotCacheKey = null;
         snapshotCacheList = null;
+    }
+
+    /**
+     * Registers one cached document under every directory type FileLoader may ask for.
+     *
+     * <p>{@link FileLoader#getPathToAttach} picks {@code MEDIA_DIR_VIDEO} for video documents and
+     * {@code MEDIA_DIR_DOCUMENT} otherwise, but {@code MessageObject.isVideoDocument()} returns
+     * false for animated GIFs. The snapshot used to register a GIF only as a video, so a lookup for
+     * the same document asked for the document directory, missed the entry and left the already
+     * downloaded file as a blur/download placeholder. Registering all three keys (video, document
+     * and cache) is cheap and makes the lookup independent of how the media is classified.
+     */
+    private static void appendCachedDocumentPaths(List<FilePathDatabase.PathRecord> out, long docId, int dc, String path) {
+        if (out == null || docId == 0 || path == null || path.isEmpty()) {
+            return;
+        }
+        int flags = FilePathDatabase.FLAG_LOCALLY_CREATED;
+        out.add(new FilePathDatabase.PathRecord(docId, dc, FileLoader.MEDIA_DIR_VIDEO, flags, path));
+        out.add(new FilePathDatabase.PathRecord(docId, dc, FileLoader.MEDIA_DIR_AUDIO, flags, path));
+        out.add(new FilePathDatabase.PathRecord(docId, dc, FileLoader.MEDIA_DIR_DOCUMENT, flags, path));
+        out.add(new FilePathDatabase.PathRecord(docId, dc, FileLoader.MEDIA_DIR_CACHE, flags, path));
     }
 
     /**
@@ -869,9 +1188,11 @@ public class NovagramOfflineCache {
         if (list == null || list.isEmpty()) {
             return;
         }
+        long start = System.currentTimeMillis();
         try {
             FilePathDatabase db = FileLoader.getInstance(account).getFileDatabase();
-            boolean any = false;
+            List<FilePathDatabase.PathRecord> records = new ArrayList<>();
+            int flags = FilePathDatabase.FLAG_LOCALLY_CREATED;
             for (int i = 0; i < list.size(); i++) {
                 CachedMessage cm = list.get(i);
                 if (cm.photoPath != null && !cm.photoPath.isEmpty() && cm.photoVolume != 0 && cm.photoLocal != 0) {
@@ -880,23 +1201,25 @@ public class NovagramOfflineCache {
                         // photoSize.location.dc_id, which is 0 for normal photos and may be non-zero
                         // for SQLite rows. Register both variants so either lookup finds the file.
                         int localDc = cm.photoLocal << 16;
-                        db.putPathKeep(cm.photoVolume, localDc, FileLoader.MEDIA_DIR_IMAGE, FilePathDatabase.FLAG_LOCALLY_CREATED, cm.photoPath);
+                        records.add(new FilePathDatabase.PathRecord(cm.photoVolume, localDc, FileLoader.MEDIA_DIR_IMAGE, flags, cm.photoPath));
                         if (cm.photoDc != 0) {
-                            db.putPathKeep(cm.photoVolume, cm.photoDc + (cm.photoLocal << 16), FileLoader.MEDIA_DIR_IMAGE, FilePathDatabase.FLAG_LOCALLY_CREATED, cm.photoPath);
+                            records.add(new FilePathDatabase.PathRecord(cm.photoVolume, cm.photoDc + (cm.photoLocal << 16), FileLoader.MEDIA_DIR_IMAGE, flags, cm.photoPath));
                         }
-                        any = true;
                     }
                 }
                 if (cm.docPath != null && !cm.docPath.isEmpty() && cm.docId != 0) {
                     if (new File(cm.docPath).exists()) {
-                        int type = (cm.docMime != null && cm.docMime.startsWith("video/")) ? FileLoader.MEDIA_DIR_VIDEO : FileLoader.MEDIA_DIR_DOCUMENT;
-                        db.putPathKeep(cm.docId, cm.docDc, type, FilePathDatabase.FLAG_LOCALLY_CREATED, cm.docPath);
-                        any = true;
+                        appendCachedDocumentPaths(records, cm.docId, cm.docDc, cm.docPath);
                     }
                 }
             }
-            if (any) {
+            if (!records.isEmpty()) {
+                db.putPathsKeep(records);
                 db.flushWrites();
+            }
+            if (diagnosticLogs) {
+                diagLog("registerCachedMediaPaths messages=" + list.size() + " records=" + records.size()
+                        + " time=" + (System.currentTimeMillis() - start) + "ms");
             }
         } catch (Throwable e) {
             FileLog.e(e);
@@ -908,17 +1231,41 @@ public class NovagramOfflineCache {
     /** One-shot registration for a chat, called when an opted-in chat is opened while offline. */
     public void ensureMediaPathsRegistered(int account, long dialogId) {
         String key = account + "_" + dialogId;
+        if (mediaRegisteredChats.size() > 500) {
+            mediaRegisteredChats.clear();
+        }
         if (!mediaRegisteredChats.add(key)) {
             return;
         }
+        long start = System.currentTimeMillis();
         try {
-            registerCachedMediaPaths(account, getCachedMessages(account, dialogId));
+            List<CachedMessage> messages = getCachedMessages(account, dialogId);
+            registerCachedMediaPaths(account, messages);
+            if (diagnosticLogs) {
+                diagLog("ensureMediaPathsRegistered dialog=" + dialogId + " messages=" + messages.size()
+                        + " time=" + (System.currentTimeMillis() - start) + "ms");
+            }
         } catch (Throwable e) {
+            mediaRegisteredChats.remove(key);
             FileLog.e(e);
         }
     }
 
+    /** Flushes a queued coalesced save for this chat before reading its snapshot. Caller holds monitor. */
+    private void flushPendingForChatLocked(int account, long dialogId) {
+        List<CachedMessage> pending = pendingSaveMessages.remove(account + "_" + dialogId);
+        if (pending != null && !pending.isEmpty()
+                && isChatOptedIn(dialogId) && !DialogObject.isEncryptedDialog(dialogId)) {
+            applyMessagesLocked(account, dialogId, pending);
+        }
+    }
+
     public synchronized List<CachedMessage> getCachedMessages(int account, long dialogId) {
+        flushPendingForChatLocked(account, dialogId);
+        return getCachedMessagesInternal(account, dialogId);
+    }
+
+    private synchronized List<CachedMessage> getCachedMessagesInternal(int account, long dialogId) {
         File file = getChatFile(account, dialogId);
         if (!file.exists()) {
             File legacy = getLegacyChatFile(dialogId);
@@ -953,13 +1300,12 @@ public class NovagramOfflineCache {
                     continue;
                 }
                 CachedMessage msg = CachedMessage.fromJson(obj);
-                if (msg != null) {
+                if (msg != null && (msg.text == null || !msg.text.startsWith("🔒 "))) {
                     list.add(msg);
                 }
             }
             snapshotCacheKey = cacheKey;
             snapshotCacheList = list;
-            registerCachedMediaPaths(account, list);
         } catch (Throwable e) {
             // A truncated/corrupted chat file must not break message loading: drop it so the next
             // save rewrites a clean snapshot.
@@ -1053,8 +1399,14 @@ public class NovagramOfflineCache {
                 continue;
             }
             Set<String> written = applyPhotoPaths(account, dialogId, updates);
+            for (String writtenKey : written) {
+                photoPathAttempts.remove(writtenKey);
+            }
             if (written.size() == updates.size()) {
                 continue;
+            }
+            if (photoPathAttempts.size() > 2000) {
+                photoPathAttempts.clear();
             }
             // The snapshot did not contain these messages yet (the preloader writes its batch after
             // queueing the downloads). Keep them for a later pass instead of losing the path.
@@ -1135,7 +1487,6 @@ public class NovagramOfflineCache {
         }
         if (changed) {
             writeChatMessages(account, dialogId, list);
-            registerCachedMediaPaths(account, list);
         }
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("NovagramOffline: applyMediaPaths dialog=" + dialogId + " updates=" + updates.size() + " written=" + written.size());
@@ -1160,26 +1511,25 @@ public class NovagramOfflineCache {
             return false;
         }
         Collections.sort(list, (a, b) -> Integer.compare(b.messageId, a.messageId));
-        int keep = 0;
+        ArrayList<CachedMessage> kept = new ArrayList<>();
         int readKept = 0;
         for (int i = 0; i < list.size(); i++) {
             CachedMessage cm = list.get(i);
-            if (cm.messageId > readInboxMaxId) {
-                // Unread: always kept.
-                keep = i + 1;
+            if (cm.deleted || cm.messageId > readInboxMaxId) {
+                // Deleted messages kept by the archive and unread messages are always kept.
+                kept.add(cm);
                 continue;
             }
             if (readKept >= readTailMessages) {
-                // Everything from here down is read and beyond the tail: cut.
-                break;
+                continue;
             }
             readKept++;
-            keep = i + 1;
+            kept.add(cm);
         }
-        if (keep >= list.size()) {
+        if (kept.size() >= list.size()) {
             return false;
         }
-        writeChatMessages(account, dialogId, new ArrayList<>(list.subList(0, keep)));
+        writeChatMessages(account, dialogId, kept);
         return true;
     }
 
@@ -1314,6 +1664,15 @@ public class NovagramOfflineCache {
                     if (readMax <= getLastTrimmedReadMax(account, dialogId)) {
                         continue;
                     }
+                    // Do not remember a trim for a chat that has no snapshot yet: the preload that
+                    // creates it later may finish with an older read marker and would then be
+                    // skipped forever by this cache.
+                    File chatFile = getChatFile(account, dialogId);
+                    File legacyFile = getLegacyChatFile(dialogId);
+                    if ((!chatFile.exists() || chatFile.length() <= 2)
+                            && (!legacyFile.exists() || legacyFile.length() <= 2)) {
+                        continue;
+                    }
                     // Remember even when nothing was cut: the snapshot already satisfies the tail,
                     // so re-parsing it on the next pass would be pure waste.
                     trimReadTail(account, dialogId, readMax, keepReadMessages);
@@ -1352,6 +1711,51 @@ public class NovagramOfflineCache {
         lastTrimmedReadMax.clear();
         saveSettings();
         trimReadTailsAsync(UserConfig.selectedAccount);
+    }
+
+    public int getBackgroundSyncIntervalMinutes() {
+        return backgroundSyncIntervalMinutes;
+    }
+
+    public void setBackgroundSyncIntervalMinutes(int value) {
+        backgroundSyncIntervalMinutes = clampInt(value, 0, BACKGROUND_SYNC_INTERVAL_UPPER_BOUND_MINUTES);
+        saveSettings();
+    }
+
+    public int getManualParallelChats() {
+        return manualParallelChats;
+    }
+
+    public void setManualParallelChats(int value) {
+        manualParallelChats = clampInt(value, MANUAL_PARALLEL_CHATS_LOWER_BOUND, MANUAL_PARALLEL_CHATS_UPPER_BOUND);
+        saveSettings();
+    }
+
+    public int getVideoMaxSizeMb() {
+        return videoMaxSizeMb;
+    }
+
+    public void setVideoMaxSizeMb(int value) {
+        videoMaxSizeMb = clampInt(value, VIDEO_MAX_SIZE_MB_LOWER_BOUND, VIDEO_MAX_SIZE_MB_UPPER_BOUND);
+        saveSettings();
+    }
+
+    /** True when a video of the given size fits the configurable offline-cache video cap. */
+    public boolean shouldCacheVideo(long sizeBytes) {
+        // Unknown size (0) must not bypass the size cap and pull an arbitrarily large video.
+        if (sizeBytes <= 0) {
+            return false;
+        }
+        return sizeBytes <= videoMaxSizeMb * 1024L * 1024L;
+    }
+
+    public boolean isDiagnosticLogging() {
+        return diagnosticLogs;
+    }
+
+    public void setDiagnosticLogging(boolean enabled) {
+        diagnosticLogs = enabled;
+        saveSettings();
     }
 
     /** A read that happened offline and still has to be reported to the server. */
@@ -1541,11 +1945,11 @@ public class NovagramOfflineCache {
     /** chatKey -> "<length>:<lastModified>:<count>"; invalidated implicitly by the stamp. */
     private final Map<String, String> cachedMessageCounts = new ConcurrentHashMap<>();
 
-    public synchronized TLRPC.messages_Messages getCachedMessagesAsTL(long dialogId) {
+    public TLRPC.messages_Messages getCachedMessagesAsTL(long dialogId) {
         return getCachedMessagesAsTL(UserConfig.selectedAccount, dialogId, 0, 0, 0);
     }
 
-    public synchronized TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId) {
+    public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId) {
         return getCachedMessagesAsTL(account, dialogId, 0, 0, 0);
     }
 
@@ -1557,7 +1961,7 @@ public class NovagramOfflineCache {
      * (or the first-unread boundary), so cutting would drop exactly the unread messages the user
      * opened the chat for.
      */
-    public synchronized TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count) {
+    public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count) {
         return getCachedMessagesAsTL(account, dialogId, maxId, count, 0);
     }
 
@@ -1606,7 +2010,7 @@ public class NovagramOfflineCache {
         out.add(user);
     }
 
-    public synchronized TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType) {
+    public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType) {
         return getCachedMessagesAsTL(account, dialogId, maxId, count, loadType, 0);
     }
 
@@ -1614,11 +2018,11 @@ public class NovagramOfflineCache {
      * LOAD_FROM_UNREAD opens around the first unread message, not around the newest cached message.
      * readMax is the dialog inbox read marker; the first unread id is readMax + 1.
      */
-    public synchronized boolean hasNewerMessages(int account, long dialogId, int afterMsgId) {
+    public boolean hasNewerMessages(int account, long dialogId, int afterMsgId) {
         return hasNewerMessages(account, dialogId, afterMsgId, 0);
     }
 
-    public synchronized boolean hasNewerMessages(int account, long dialogId, int afterMsgId, long threadMessageId) {
+    public boolean hasNewerMessages(int account, long dialogId, int afterMsgId, long threadMessageId) {
         List<CachedMessage> list = getCachedMessages(account, dialogId);
         int tid = (int) threadMessageId;
         for (int i = 0; i < list.size(); i++) {
@@ -1633,15 +2037,15 @@ public class NovagramOfflineCache {
         return false;
     }
 
-    public synchronized TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType, int readMax) {
+    public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType, int readMax) {
         return getCachedMessagesAsTL(account, dialogId, maxId, count, loadType, readMax, 0);
     }
 
-    public synchronized TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType, int readMax, long threadMessageId) {
+    public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType, int readMax, long threadMessageId) {
         return getCachedMessagesAsTL(account, dialogId, maxId, count, loadType, readMax, threadMessageId, 0);
     }
 
-    public synchronized TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType, int readMax, long threadMessageId, int offsetDate) {
+    public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType, int readMax, long threadMessageId, int offsetDate) {
         SyntheticMessages res = new SyntheticMessages();
         List<CachedMessage> list = getCachedMessages(account, dialogId);
         if (threadMessageId > 0) {
@@ -1750,6 +2154,7 @@ public class NovagramOfflineCache {
             }
         }
 
+        List<FilePathDatabase.PathRecord> pathRecords = new ArrayList<>();
         for (CachedMessage cm : list) {
             if (cm.messageId <= 0) continue;
             if (loadType == 0) {
@@ -1829,7 +2234,7 @@ public class NovagramOfflineCache {
             }
 
             if ((cm.photoPath != null && !cm.photoPath.isEmpty()) || cm.photoLocal != 0 || cm.photoId != 0) {
-                TLRPC.TL_messageMediaPhoto media = buildOfflinePhoto(account, cm);
+                TLRPC.TL_messageMediaPhoto media = buildOfflinePhoto(cm, pathRecords);
                 if (media != null) {
                     msg.media = media;
                     msg.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
@@ -1837,8 +2242,9 @@ public class NovagramOfflineCache {
                         msg.attachPath = cm.photoPath;
                     }
                 }
-            } else if (cm.isSticker || cm.isGif || (cm.docPath != null && !cm.docPath.isEmpty()) || cm.docId != 0) {
-                TLRPC.TL_messageMediaDocument media = buildOfflineDocument(account, cm);
+            } else if (cm.isSticker || cm.isGif || cm.isVoice || cm.isRoundVideo || cm.isVideo
+                    || (cm.docPath != null && !cm.docPath.isEmpty()) || cm.docId != 0) {
+                TLRPC.TL_messageMediaDocument media = buildOfflineDocument(cm, pathRecords);
                 if (media != null) {
                     msg.media = media;
                     msg.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
@@ -1848,6 +2254,15 @@ public class NovagramOfflineCache {
                 }
             }
             res.messages.add(msg);
+        }
+        if (!pathRecords.isEmpty()) {
+            // One DB transaction for the whole page instead of one queue task/transaction per photo
+            // or document (each page used to post 4 rows per document message separately).
+            try {
+                FileLoader.getInstance(account).getFileDatabase().putPathsKeep(pathRecords);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
         }
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("NovagramOffline: getCachedMessagesAsTL dialog=" + dialogId + " loadType=" + loadType + " maxId=" + maxId + " readMax=" + readMax + " returned=" + res.messages.size());
@@ -1864,7 +2279,7 @@ public class NovagramOfflineCache {
      * set attachPath (MessageObject.attachPathExists path) and register the file in FilePathDatabase
      * so getPathToAttach()/getPathToMessage() resolve it without hitting the network.
      */
-    private TLRPC.TL_messageMediaPhoto buildOfflinePhoto(int account, CachedMessage cm) {
+    private TLRPC.TL_messageMediaPhoto buildOfflinePhoto(CachedMessage cm, List<FilePathDatabase.PathRecord> pathRecords) {
         File f = new File(cm.photoPath != null ? cm.photoPath : "");
         // Missing bytes are not a reason to drop the media: a location with the ids saved at
         // download time (photoVolume/photoLocal/photoDc/photoReference) is enough for FileLoader to
@@ -1917,7 +2332,7 @@ public class NovagramOfflineCache {
         TLRPC.TL_fileLocationToBeDeprecated location = new TLRPC.TL_fileLocationToBeDeprecated();
         location.volume_id = volumeId;
         location.local_id = localId;
-        location.dc_id = 0;
+        location.dc_id = dcId;
         location.file_reference = new byte[0];
 
         TLRPC.TL_photoSize size = new TLRPC.TL_photoSize();
@@ -1939,23 +2354,19 @@ public class NovagramOfflineCache {
 
         // Let FileLoader resolve this location straight to the cached file. Paths registered with
         // FLAG_LOCALLY_CREATED are never deleted by the size-mismatch cleanup in FileLoadOperation.
-        if (hasFile) {
-            try {
-                // Must match FileLoader.getPathToAttach(TLRPC.PhotoSize...): MEDIA_DIR_CACHE when the
-                // location looks locally created, MEDIA_DIR_IMAGE otherwise. Same for the id/dc pair.
-                boolean cacheDir = location.volume_id == Integer.MIN_VALUE && location.local_id < 0;
-                int dirType = cacheDir ? FileLoader.MEDIA_DIR_CACHE : FileLoader.MEDIA_DIR_IMAGE;
-                int pathDcId = location.dc_id + (location.local_id << 16);
-                FileLoader.getInstance(account).getFileDatabase()
-                        .putPathKeep(location.volume_id, pathDcId, dirType, FilePathDatabase.FLAG_LOCALLY_CREATED, f.getAbsolutePath());
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
+        if (hasFile && pathRecords != null) {
+            // Must match FileLoader.getPathToAttach(TLRPC.PhotoSize...): MEDIA_DIR_CACHE when the
+            // location looks locally created, MEDIA_DIR_IMAGE otherwise. Same for the id/dc pair.
+            boolean cacheDir = location.volume_id == Integer.MIN_VALUE && location.local_id < 0;
+            int dirType = cacheDir ? FileLoader.MEDIA_DIR_CACHE : FileLoader.MEDIA_DIR_IMAGE;
+            int pathDcId = location.dc_id + (location.local_id << 16);
+            pathRecords.add(new FilePathDatabase.PathRecord(location.volume_id, pathDcId, dirType,
+                    FilePathDatabase.FLAG_LOCALLY_CREATED, f.getAbsolutePath()));
         }
         return media;
     }
 
-    private TLRPC.TL_messageMediaDocument buildOfflineDocument(int account, CachedMessage cm) {
+    private TLRPC.TL_messageMediaDocument buildOfflineDocument(CachedMessage cm, List<FilePathDatabase.PathRecord> pathRecords) {
         File f = new File(cm.docPath != null ? cm.docPath : "");
         boolean hasFile = f.exists() && f.length() > 0;
         if (!hasFile && cm.docId == 0) {
@@ -1968,7 +2379,7 @@ public class NovagramOfflineCache {
         doc.size = cm.docSize > 0 ? cm.docSize : (hasFile ? f.length() : 0);
         doc.mime_type = (cm.docMime != null && !cm.docMime.isEmpty())
                 ? cm.docMime
-                : (cm.isSticker ? "image/webp" : "video/mp4");
+                : (cm.isSticker ? "image/webp" : (cm.isVoice ? "audio/ogg" : "video/mp4"));
         doc.file_reference = cm.docReference != null ? cm.docReference : new byte[0];
 
         int w = cm.docW > 0 ? cm.docW : AndroidUtilities.dp(160);
@@ -1987,15 +2398,32 @@ public class NovagramOfflineCache {
         if (cm.isGif) {
             doc.attributes.add(new TLRPC.TL_documentAttributeAnimated());
         }
+        if (cm.isVoice) {
+            TLRPC.TL_documentAttributeAudio audioAttr = new TLRPC.TL_documentAttributeAudio();
+            audioAttr.voice = true;
+            audioAttr.duration = cm.docDuration > 0 ? cm.docDuration : 0;
+            doc.attributes.add(audioAttr);
+        }
+        if (cm.isRoundVideo) {
+            TLRPC.TL_documentAttributeVideo videoAttr = new TLRPC.TL_documentAttributeVideo();
+            videoAttr.round_message = true;
+            videoAttr.supports_streaming = true;
+            videoAttr.duration = cm.docDuration > 0 ? cm.docDuration : 0;
+            videoAttr.w = w;
+            videoAttr.h = h;
+            doc.attributes.add(videoAttr);
+        } else if (cm.isVideo) {
+            TLRPC.TL_documentAttributeVideo videoAttr = new TLRPC.TL_documentAttributeVideo();
+            videoAttr.round_message = false;
+            videoAttr.supports_streaming = true;
+            videoAttr.duration = cm.docDuration > 0 ? cm.docDuration : 0;
+            videoAttr.w = w;
+            videoAttr.h = h;
+            doc.attributes.add(videoAttr);
+        }
 
-        if (hasFile) {
-            try {
-                int mediaType = (cm.docMime != null && cm.docMime.startsWith("video/")) ? FileLoader.MEDIA_DIR_VIDEO : FileLoader.MEDIA_DIR_DOCUMENT;
-                FileLoader.getInstance(account).getFileDatabase()
-                        .putPathKeep(doc.id, doc.dc_id, mediaType, FilePathDatabase.FLAG_LOCALLY_CREATED, f.getAbsolutePath());
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
+        if (hasFile && pathRecords != null) {
+            appendCachedDocumentPaths(pathRecords, doc.id, doc.dc_id, f.getAbsolutePath());
         }
         TLRPC.TL_messageMediaDocument media = new TLRPC.TL_messageMediaDocument();
         media.document = doc;
@@ -2006,7 +2434,20 @@ public class NovagramOfflineCache {
         Collections.sort(messages, (a, b) -> Integer.compare(b.messageId, a.messageId));
         final int perChatLimit = limitMessagesPerChat;
         if (messages.size() > perChatLimit) {
-            messages = new ArrayList<>(messages.subList(0, perChatLimit));
+            // Kept deleted messages are never pushed out by newer traffic; the limit applies to
+            // the regular live-history window.
+            ArrayList<CachedMessage> limited = new ArrayList<>();
+            int regular = 0;
+            for (int i = 0; i < messages.size(); i++) {
+                CachedMessage cm = messages.get(i);
+                if (cm.deleted) {
+                    limited.add(cm);
+                } else if (regular < perChatLimit) {
+                    limited.add(cm);
+                    regular++;
+                }
+            }
+            messages = limited;
         }
         File file = getChatFile(account, dialogId);
         File tempFile = new File(file.getParentFile(), file.getName() + ".tmp");
@@ -2036,8 +2477,9 @@ public class NovagramOfflineCache {
                 keepCount = keep;
             }
             try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+                // Cache snapshots are rebuildable and committed with an atomic rename; fsyncing each
+                // batch stalled the cache monitor on f2fs for hundreds of ms during background preload.
                 fos.write(data);
-                fos.getFD().sync();
             }
             if (!tempFile.renameTo(file)) {
                 throw new java.io.IOException("Unable to commit offline cache file " + file);
@@ -2048,6 +2490,9 @@ public class NovagramOfflineCache {
             // Serve the next page from memory instead of re-parsing the whole file again.
             snapshotCacheKey = file.getAbsolutePath() + ":" + file.length() + ":" + file.lastModified();
             snapshotCacheList = new ArrayList<>(messages.subList(0, Math.min(keepCount, messages.size())));
+            // A rewritten snapshot may contain newly downloaded media paths; register them once
+            // when the chat is next opened offline instead of on every hot-path getCachedMessages().
+            mediaRegisteredChats.remove(account + "_" + dialogId);
         } catch (Throwable e) {
             safeDelete(tempFile);
             FileLog.e(e);
@@ -2092,8 +2537,17 @@ public class NovagramOfflineCache {
             legacy.delete();
         }
         cachedSizeBytes = -1;
+        String chatKey = account + "_" + dialogId;
+        mediaRegisteredChats.remove(chatKey);
+        pendingPhotoPaths.remove(chatKey);
+        pendingSaveMessages.remove(chatKey);
+        cachedMessageCounts.remove(chatKey);
+        lastTrimmedReadMax.remove(chatKey);
         invalidateSnapshotCache();
-        getPrefs().edit().remove(KEY_SYNC_PREFIX + account + "_" + dialogId).apply();
+        getPrefs().edit()
+                .remove(KEY_SYNC_PREFIX + account + "_" + dialogId)
+                .remove(KEY_SYNCED_TOP_PREFIX + account + "_" + dialogId)
+                .apply();
     }
 
     private volatile long cachedSizeBytes = -1;
@@ -2321,11 +2775,18 @@ public class NovagramOfflineCache {
         deleteRecursive(dir);
         dir.mkdirs();
         cachedSizeBytes = 0;
+        mediaRegisteredChats.clear();
+        pendingPhotoPaths.clear();
+        pendingSaveMessages.clear();
+        photoPathAttempts.clear();
+        cachedMessageCounts.clear();
+        lastTrimmedReadMax.clear();
+        lastTrimRunTime.clear();
         invalidateSnapshotCache();
         SharedPreferences prefs = getPrefs();
         SharedPreferences.Editor editor = prefs.edit();
         for (String key : prefs.getAll().keySet()) {
-            if (key.startsWith(KEY_SYNC_PREFIX)) {
+            if (key.startsWith(KEY_SYNC_PREFIX) || key.startsWith(KEY_SYNCED_TOP_PREFIX)) {
                 editor.remove(key);
             }
         }

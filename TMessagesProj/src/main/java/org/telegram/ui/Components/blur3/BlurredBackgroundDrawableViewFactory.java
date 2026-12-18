@@ -101,6 +101,12 @@ public class BlurredBackgroundDrawableViewFactory {
         isLiquidGlassEffectAllowed = liquidGlassEffectAllowed;
     }
 
+    private boolean flattenInFlatMode;
+
+    public void setFlattenInFlatMode(boolean flattenInFlatMode) {
+        this.flattenInFlatMode = flattenInFlatMode;
+    }
+
     public BlurredBackgroundDrawable create() {
         return create(null);
     }
@@ -158,6 +164,7 @@ public class BlurredBackgroundDrawableViewFactory {
 
     public BlurredBackgroundDrawable create(View view, BlurredBackgroundColorProvider provider, boolean multiwindow) {
         final BlurredBackgroundDrawable drawable = createDrawable();
+        drawable.setFlattenInFlatMode(true);
         if (isLiquidGlassEffectAllowed) {
             // drawn while the glass settings have it on
             drawable.setLiquidGlassEffectAllowed();

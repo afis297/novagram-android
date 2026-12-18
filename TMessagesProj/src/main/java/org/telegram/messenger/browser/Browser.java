@@ -380,6 +380,10 @@ public class Browser {
             tryTelegraph = false;
             _allowCustom = false;
         }
+        if (org.telegram.novagram.NovagramConfig.openLinksInExternalBrowser) {
+            _allowCustom = false;
+            allowInAppBrowser = false;
+        }
         final boolean allowCustom = _allowCustom;
         if (tryTelegraph) {
             try {
@@ -451,7 +455,8 @@ public class Browser {
                 }
             }
             String host = AndroidUtilities.getHostAuthority(uri.toString().toLowerCase());
-            if (AccountInstance.getInstance(currentAccount).getMessagesController().config.autologinDomains.get().contains(host)) {
+            if (!org.telegram.novagram.NovagramConfig.disableAutoWebLogin
+                    && AccountInstance.getInstance(currentAccount).getMessagesController().config.autologinDomains.get().contains(host)) {
                 final String autologin_token = URLEncoder.encode(AccountInstance.getInstance(UserConfig.selectedAccount).getMessagesController().autologinToken, "UTF-8");
                 uri = uri.buildUpon()
                     .appendQueryParameter("autologin_token", autologin_token)
@@ -459,7 +464,8 @@ public class Browser {
             }
             if (allowCustom && !(uri != null && MessagesController.getInstance(currentAccount).isWebBrowserOpenInApp(uri.toString())) && MessagesController.getInstance(currentAccount).isWebBrowserUseCustomTabs() && !internalUri && !scheme.equals("tel") && !isTonsite(uri.toString())) {
                 if (forceBrowser[0] || !openInExternalApp(context, uri.toString(), false) || !hasAppToOpen(context, uri.toString())) {
-                    if (MessagesController.getInstance(currentAccount).config.authDomains.get().contains(host)) {
+                    if (!org.telegram.novagram.NovagramConfig.disableAutoWebLogin
+                            && MessagesController.getInstance(currentAccount).config.authDomains.get().contains(host)) {
                         Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         ApplicationLoader.applicationContext.startActivity(intent);

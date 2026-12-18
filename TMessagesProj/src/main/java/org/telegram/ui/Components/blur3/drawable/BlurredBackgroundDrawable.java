@@ -97,6 +97,24 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     private boolean clipToOutline = true;
+    private boolean flattenInFlatMode = true;
+    private final Paint flatPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    public BlurredBackgroundDrawable setFlattenInFlatMode(boolean flattenInFlatMode) {
+        this.flattenInFlatMode = flattenInFlatMode;
+        if (flattenInFlatMode && org.telegram.novagram.NovagramConfig.flatDesign) {
+            Arrays.fill(boundProps.radii, 0f);
+            Arrays.fill(boundProps.shaderRadii, 0f);
+            boundProps.padding = 0;
+            boundProps.build();
+            onBoundPropsChanged();
+        }
+        return this;
+    }
+
+    private boolean isFlattened() {
+        return flattenInFlatMode && org.telegram.novagram.NovagramConfig.flatDesign;
+    }
 
     public BlurredBackgroundDrawable setClipToOutline(boolean clipToOutline) {
         this.clipToOutline = clipToOutline;
@@ -107,6 +125,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     public BlurredBackgroundDrawable setPadding(int padding) {
+        if (isFlattened()) {
+            padding = 0;
+        }
         if (boundProps.padding != padding) {
             boundProps.padding = padding;
             boundProps.build();
@@ -128,6 +149,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     public BlurredBackgroundDrawable setRadius(float radius) {
+        if (isFlattened()) {
+            radius = 0f;
+        }
         Arrays.fill(boundProps.radii, radius);
         Arrays.fill(boundProps.shaderRadii, radius);
         boundProps.build();
@@ -137,6 +161,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     public BlurredBackgroundDrawable setRadius(float topLeft, float topRight, float bottomRight, float bottomLeft) {
+        if (isFlattened()) {
+            topLeft = topRight = bottomRight = bottomLeft = 0f;
+        }
         boundProps.radii[0] = boundProps.radii[1] = topLeft;
         boundProps.radii[2] = boundProps.radii[3] = topRight;
         boundProps.radii[4] = boundProps.radii[5] = bottomRight;
@@ -148,6 +175,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     public void setRadius(float topLeft, float topRight, float bottomRight, float bottomLeft, boolean forceBottomZero) {
+        if (isFlattened()) {
+            topLeft = topRight = bottomRight = bottomLeft = 0f;
+        }
         boundProps.radii[0] = boundProps.radii[1] = topLeft;
         boundProps.radii[2] = boundProps.radii[3] = topRight;
         boundProps.radii[4] = boundProps.radii[5] = forceBottomZero ? 0 : bottomRight;
@@ -746,7 +776,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     private GlassSource pickSource() {
-        if (!getGlassSettings().isBlurEnabled) {
+        if (org.telegram.novagram.NovagramConfig.disableLiquidGlass || !getGlassSettings().isBlurEnabled) {
             return staticSource;
         }
         return isLiquidGlassEffectEnabled() ? glassSource : frostedSource;
@@ -819,6 +849,10 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         if (boundProps.boundsWithPadding.isEmpty()) {
             return;
         }
+        if (isFlattened()) {
+            drawFlat(canvas);
+            return;
+        }
 
         Impl impl = resolveImpl();
         GlassSource drawn = source;
@@ -829,6 +863,26 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         }
         impl.draw(canvas, drawn);
         drawRim(canvas, getAlpha() / 255f);
+    }
+
+    private void drawFlat(Canvas canvas) {
+        final int alpha = getAlpha();
+        if (alpha <= 0) {
+            return;
+        }
+        int fill = backgroundColor;
+        if (Color.alpha(fill) == 0) {
+            final GlassSource unwrapped = getUnwrappedSource();
+            if (unwrapped instanceof GlassSourceColor) {
+                fill = ((GlassSourceColor) unwrapped).getColor();
+            }
+        }
+        if (Color.alpha(fill) == 0) {
+            return;
+        }
+        flatPaint.setColor(fill);
+        flatPaint.setAlpha(Color.alpha(fill) * alpha / 255);
+        canvas.drawRect(boundProps.boundsWithPadding, flatPaint);
     }
 
     private static GlassSource softwareSource(GlassSource source) {
@@ -871,7 +925,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             resolvedOpaque = opaque;
 
             final Impl newImpl;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && source instanceof BlurredBackgroundDrawableViewFactory.DrawableOwner
+            if (org.telegram.novagram.NovagramConfig.disableLiquidGlass) {
+                newImpl = colorImpl;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && source instanceof BlurredBackgroundDrawableViewFactory.DrawableOwner
                     && !(unwrapped instanceof GlassSourceColor) && !(unwrapped instanceof GlassSourceBitmap)) {
                 // the source records into its drawables and tells them when to record again
                 if (renderNodeImpl == null) {

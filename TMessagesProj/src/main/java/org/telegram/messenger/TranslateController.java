@@ -137,6 +137,9 @@ public class TranslateController extends BaseController {
     }
 
     public static boolean isSummarizable(MessageObject messageObject) {
+        if (!org.telegram.novagram.NovagramConfig.summarizeButtonEnabled || org.telegram.novagram.NovagramConfig.disableAiEditor) {
+            return false;
+        }
         return (
             messageObject != null &&
             messageObject.messageOwner != null &&

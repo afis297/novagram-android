@@ -549,6 +549,9 @@ public class UndoView extends FrameLayout implements Theme.Colorable {
         if (currentActionRunnable != null) {
             currentActionRunnable.run();
         }
+        if (org.telegram.novagram.NovagramConfig.disableUndo && !isTooltipAction()) {
+            return;
+        }
         isShown = true;
         currentActionRunnable = actionRunnable;
         currentCancelRunnable = cancelRunnable;

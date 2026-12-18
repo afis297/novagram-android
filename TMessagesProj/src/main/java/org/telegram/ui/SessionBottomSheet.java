@@ -110,10 +110,7 @@ public class SessionBottomSheet extends BottomSheet {
         setAnimation(session, imageView);
 
         ItemView applicationItemView = new ItemView(context, false);
-        stringBuilder = new StringBuilder();
-        stringBuilder.append(session.app_name);
-        stringBuilder.append(" ").append(session.app_version);
-        applicationItemView.valueText.setText(stringBuilder);
+        applicationItemView.valueText.setText(org.telegram.novagram.NovagramSessionLabel.full(session));
         Drawable drawable = ContextCompat.getDrawable(context, R.drawable.menu_devices).mutate();
         ThemeBind.drawableColorFilter(applicationItemView.iconView, drawable, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.SRC_IN);
         applicationItemView.iconView.setImageDrawable(drawable);

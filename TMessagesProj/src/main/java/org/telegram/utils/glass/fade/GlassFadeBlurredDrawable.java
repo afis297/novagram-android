@@ -170,10 +170,30 @@ public class GlassFadeBlurredDrawable extends GlassDrawable {
 
 
 
+    private final Paint flatPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     @Override
     public void draw(@NonNull Canvas canvas) {
         final Rect bounds = getBounds();
         if (bounds.isEmpty() || getAlpha() <= 0) {
+            return;
+        }
+        if (org.telegram.novagram.NovagramConfig.flatDesign) {
+            int color = overlayColor;
+            if (Color.alpha(color) == 0) {
+                color = overlayOnlyColor;
+            }
+            if (Color.alpha(color) == 0 && overlaySourceColor != null) {
+                color = overlaySourceColor.getColor();
+            }
+            if (Color.alpha(color) == 0 && source instanceof GlassSourceColor) {
+                color = ((GlassSourceColor) source).getColor();
+            }
+            if (Color.alpha(color) != 0) {
+                flatPaint.setColor(color);
+                flatPaint.setAlpha(Color.alpha(color) * getAlpha() / 255);
+                canvas.drawRect(bounds, flatPaint);
+            }
             return;
         }
 

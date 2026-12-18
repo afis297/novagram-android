@@ -124,7 +124,7 @@ public class MessagesStorage extends BaseController {
         }
     }
 
-    public final static int LAST_DB_VERSION = 186;
+    public final static int LAST_DB_VERSION = 187;
     private boolean databaseMigrationInProgress;
     public boolean showClearDatabaseAlert;
 
@@ -203,11 +203,6 @@ public class MessagesStorage extends BaseController {
     public void setLastSeqValue(int value) {
         ensureOpened();
         lastSeqValue = value;
-    }
-
-    public final java.util.HashSet<Integer> deletedMessageIds = new java.util.HashSet<>();
-    public boolean isMessageDeleted(int mid) {
-        return deletedMessageIds.contains(mid);
     }
 
     public int getLastSecretVersion() {
@@ -397,19 +392,6 @@ public class MessagesStorage extends BaseController {
                 }
             }
             databaseCreated = true;
-            if (database != null) {
-                try {
-                    database.executeFast("CREATE TABLE IF NOT EXISTS deleted_messages(mid INTEGER PRIMARY KEY)").stepThis().dispose();
-                    deletedMessageIds.clear();
-                    SQLiteCursor dCursor = database.queryFinalized("SELECT mid FROM deleted_messages");
-                    while (dCursor.next()) {
-                        deletedMessageIds.add(dCursor.intValue(0));
-                    }
-                    dCursor.dispose();
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
-            }
         } catch (Exception e) {
             FileLog.e(e);
             if (openTries < 3 && e.getMessage() != null && e.getMessage().contains("malformed")) {
@@ -813,7 +795,6 @@ public class MessagesStorage extends BaseController {
 
         database.executeFast("CREATE TABLE ephemeral_messages (id INTEGER, dialog_id INTEGER, topic_id INTEGER, date INTEGER, data BLOB, PRIMARY KEY(dialog_id, id));").stepThis().dispose();
         database.executeFast("CREATE INDEX IF NOT EXISTS ephemeral_messages_date_idx ON ephemeral_messages(date);").stepThis().dispose();
-        database.executeFast("CREATE TABLE IF NOT EXISTS deleted_messages(mid INTEGER PRIMARY KEY);").stepThis().dispose();
 
         database.executeFast("CREATE TABLE widget_state(uid INTEGER, mid INTEGER, local TEXT, PRIMARY KEY(uid, mid));").stepThis().dispose();
         database.executeFast("CREATE TABLE widget_heights(uid INTEGER, mid INTEGER, width INTEGER, height INTEGER, date INTEGER, anchor INTEGER default 0, PRIMARY KEY(uid, mid, width));").stepThis().dispose();
@@ -3548,6 +3529,10 @@ public class MessagesStorage extends BaseController {
     private LongSparseArray<Integer> dialogsWithMentions = new LongSparseArray<>();
     private LongSparseArray<Integer> dialogsWithUnread = new LongSparseArray<>();
 
+    public void recalcUnreadCountersAsync() {
+        storageQueue.postRunnable(() -> calcUnreadCounters(true));
+    }
+
     private void calcUnreadCounters(boolean apply) {
         SQLiteCursor cursor = null;
         try {
@@ -3751,6 +3736,9 @@ public class MessagesStorage extends BaseController {
                         continue;
                     }
                     flags = filter.flags;
+                    if (org.telegram.novagram.NovagramConfig.ignoreMutedChatsInFolderCounters) {
+                        flags |= MessagesController.DIALOG_FILTER_FLAG_EXCLUDE_MUTED;
+                    }
                 } else {
                     filter = null;
                     flags = MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS;
@@ -4412,6 +4400,7 @@ public class MessagesStorage extends BaseController {
         boolean orderChanged = false;
         for (int a = 0, N = dialogFilters.size(); a < N; a++) {
             MessagesController.DialogFilter filter = dialogFilters.get(a);
+            if (filter.localOnly) continue;
             int order = filtersOrder.indexOf(filter.id);
             if (filter.order != order) {
                 filter.order = order;
@@ -4453,10 +4442,12 @@ public class MessagesStorage extends BaseController {
     }
 
     public void deleteDialogFilter(MessagesController.DialogFilter filter) {
+        if (filter == null || filter.localOnly) return;
         storageQueue.postRunnable(() -> deleteDialogFilterInternal(filter));
     }
 
     public void saveDialogFilter(MessagesController.DialogFilter filter, boolean atBegin, boolean peers) {
+        if (filter == null || filter.localOnly) return;
         storageQueue.postRunnable(() -> {
             saveDialogFilterInternal(filter, atBegin, peers);
             calcUnreadCounters(false);
@@ -4478,6 +4469,7 @@ public class MessagesStorage extends BaseController {
             state = database.executeFast("UPDATE dialog_filter SET ord = ?, flags = ? WHERE id = ?");
             for (int a = 0, N = dialogFilters.size(); a < N; a++) {
                 MessagesController.DialogFilter filter = dialogFilters.get(a);
+                if (filter.localOnly) continue;
                 state.requery();
                 state.bindInteger(1, filter.order);
                 state.bindInteger(2, filter.flags);
@@ -4496,7 +4488,12 @@ public class MessagesStorage extends BaseController {
     }
 
     public void saveDialogFiltersOrder() {
-        ArrayList<MessagesController.DialogFilter> filtersFinal = new ArrayList<>(getMessagesController().dialogFilters);
+        ArrayList<MessagesController.DialogFilter> filtersAll = new ArrayList<>(getMessagesController().dialogFilters);
+        ArrayList<MessagesController.DialogFilter> filtersFinal = new ArrayList<>();
+        for (int i = 0; i < filtersAll.size(); i++) {
+            MessagesController.DialogFilter f = filtersAll.get(i);
+            if (f != null && !f.localOnly) filtersFinal.add(f);
+        }
         storageQueue.postRunnable(() -> {
             dialogFilters.clear();
             dialogFiltersMap.clear();
@@ -5968,14 +5965,11 @@ public class MessagesStorage extends BaseController {
                 state = database.executeFast("SELECT m.data, m.replydata, m.group_id FROM messages_v2 m INNER JOIN tag_message_id t ON m.mid = t.mid WHERE m.uid = ? AND t.tag = ?" + (!TextUtils.isEmpty(query) ? " AND t.text LIKE '%' || ? || '%'" : "") + (topic_id != 0 ? " AND topic_id = ? "  : "") + " ORDER BY m.mid DESC LIMIT ? OFFSET ?");
 
                 ArrayList<TLRPC.User> users = new ArrayList<>();
-//                ArrayList<TLRPC.User> encUsers = new ArrayList<>();
                 ArrayList<TLRPC.Chat> chats = new ArrayList<>();
                 ArrayList<Long> animatedEmojiToLoad = new ArrayList<>();
                 ArrayList<Long> usersToLoad = new ArrayList<>();
                 ArrayList<Long> chatsToLoad = new ArrayList<>();
                 ArrayList<TLRPC.Document> animatedEmoji = new ArrayList<>();
-//                LongSparseArray<SparseArray<ArrayList<TLRPC.Message>>> replyMessageOwners = new LongSparseArray<>();
-//                LongSparseArray<ArrayList<Integer>> dialogReplyMessagesIds = new LongSparseArray<>();
 
                 int pointer = 1;
                 state.bindLong(pointer++, selfId);
@@ -6001,54 +5995,9 @@ public class MessagesStorage extends BaseController {
                 state = null;
 
                 ArrayList<MessageObject> messageObjects = new ArrayList<>();
-                while (cursor.next()) {
-                    long group_id = cursor.longValue(2);
-                    if (group_id != 0 && includeGroups) {
-                        cursor_groups = database.queryFinalized("SELECT data, replydata, group_id FROM messages_v2 WHERE uid = ? AND group_id = ? ORDER BY mid DESC", selfId, group_id);
-                        ArrayList<MessageObject> groupmessages = new ArrayList<>();
-                        while (cursor_groups.next()) {
-                            NativeByteBuffer data = cursor_groups.byteBufferValue(0);
-                            TLRPC.Message groupmessage = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-                            groupmessage.readAttachPath(data, selfId);
-                            data.reuse();
-                            addUsersAndChatsFromMessage(groupmessage, usersToLoad, chatsToLoad, animatedEmojiToLoad);
-                            MessageObject messageObject = new MessageObject(currentAccount, groupmessage, null, null, null, null, null, true, true, 0, false, false, true);
-                            if (groupmessage.reactions != null) {
-                                messageObject.isPrimaryGroupMessage = true;
-                            }
-                            groupmessages.add(messageObject);
-                        }
-                        cursor_groups.dispose();
-                        messageObjects.addAll(groupmessages);
-                    } else {
-                        NativeByteBuffer data = cursor.byteBufferValue(0);
-                        if (data == null) continue;
-                        TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-                        if (message != null) {
-                            message.readAttachPath(data, selfId);
-                            data.reuse();
-                            addUsersAndChatsFromMessage(message, usersToLoad, chatsToLoad, animatedEmojiToLoad);
-                            if (message.reply_to != null && (message.reply_to.reply_to_msg_id != 0 || message.reply_to.reply_to_random_id != 0)) {
-                                if (!cursor.isNull(1)) {
-                                    data = cursor.byteBufferValue(1);
-                                    if (data != null) {
-                                        message.replyMessage = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-                                        message.replyMessage.readAttachPath(data, selfId);
-                                        data.reuse();
-                                        if (message.replyMessage != null) {
-                                            addUsersAndChatsFromMessage(message.replyMessage, usersToLoad, chatsToLoad, animatedEmojiToLoad);
-                                        }
-                                    }
-                                }
-                            }
-                            MessageObject messageObject = new MessageObject(currentAccount, message, null, null, null, null, null, true, true, 0, false, false, true);
-                            messageObjects.add(messageObject);
-                        }
-                    }
-                }
+                readSavedTagCursorRows(cursor, selfId, includeGroups, messageObjects, usersToLoad, chatsToLoad, animatedEmojiToLoad);
                 cursor.dispose();
-
-//                loadReplyMessages(replyMessageOwners, dialogReplyMessagesIds, usersToLoad, chatsToLoad, false);
+                cursor = null;
 
                 if (!usersToLoad.isEmpty()) {
                     getUsersInternal(usersToLoad, users);
@@ -6075,6 +6024,311 @@ public class MessagesStorage extends BaseController {
                 }
                 if (cursor_groups != null) {
                     cursor_groups.dispose();
+                }
+            }
+        });
+    }
+
+    private void readSavedTagCursorRows(
+            SQLiteCursor cursor,
+            long selfId,
+            boolean includeGroups,
+            ArrayList<MessageObject> messageObjects,
+            ArrayList<Long> usersToLoad,
+            ArrayList<Long> chatsToLoad,
+            ArrayList<Long> animatedEmojiToLoad) throws SQLiteException {
+        SQLiteCursor cursor_groups = null;
+        try {
+            while (cursor.next()) {
+                long group_id = cursor.longValue(2);
+                if (group_id != 0 && includeGroups) {
+                    cursor_groups = database.queryFinalized("SELECT data, replydata, group_id FROM messages_v2 WHERE uid = ? AND group_id = ? ORDER BY mid DESC", selfId, group_id);
+                    ArrayList<MessageObject> groupmessages = new ArrayList<>();
+                    while (cursor_groups.next()) {
+                        NativeByteBuffer data = cursor_groups.byteBufferValue(0);
+                        if (data == null) continue;
+                        TLRPC.Message groupmessage = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                        if (groupmessage != null) {
+                            groupmessage.readAttachPath(data, selfId);
+                            data.reuse();
+                            addUsersAndChatsFromMessage(groupmessage, usersToLoad, chatsToLoad, animatedEmojiToLoad);
+                            MessageObject messageObject = new MessageObject(currentAccount, groupmessage, null, null, null, null, null, true, true, 0, false, false, true);
+                            if (groupmessage.reactions != null) {
+                                messageObject.isPrimaryGroupMessage = true;
+                            }
+                            groupmessages.add(messageObject);
+                        } else {
+                            data.reuse();
+                        }
+                    }
+                    cursor_groups.dispose();
+                    cursor_groups = null;
+                    messageObjects.addAll(groupmessages);
+                } else {
+                    NativeByteBuffer data = cursor.byteBufferValue(0);
+                    if (data == null) continue;
+                    TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                    if (message != null) {
+                        message.readAttachPath(data, selfId);
+                        data.reuse();
+                        addUsersAndChatsFromMessage(message, usersToLoad, chatsToLoad, animatedEmojiToLoad);
+                        if (message.reply_to != null && (message.reply_to.reply_to_msg_id != 0 || message.reply_to.reply_to_random_id != 0)) {
+                            if (!cursor.isNull(1)) {
+                                data = cursor.byteBufferValue(1);
+                                if (data != null) {
+                                    message.replyMessage = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                                    if (message.replyMessage != null) {
+                                        message.replyMessage.readAttachPath(data, selfId);
+                                        addUsersAndChatsFromMessage(message.replyMessage, usersToLoad, chatsToLoad, animatedEmojiToLoad);
+                                    }
+                                    data.reuse();
+                                }
+                            }
+                        }
+                        MessageObject messageObject = new MessageObject(currentAccount, message, null, null, null, null, null, true, true, 0, false, false, true);
+                        messageObjects.add(messageObject);
+                    } else {
+                        data.reuse();
+                    }
+                }
+            }
+        } finally {
+            if (cursor_groups != null) {
+                cursor_groups.dispose();
+            }
+        }
+    }
+
+    public void loadSavedMessagesByIds(
+            java.util.List<Integer> msgIds,
+            long topic_id,
+            Utilities.Callback4<ArrayList<MessageObject>, ArrayList<TLRPC.User>, ArrayList<TLRPC.Chat>, ArrayList<TLRPC.Document>> done) {
+        if (done == null) {
+            return;
+        }
+        if (msgIds == null || msgIds.isEmpty()) {
+            AndroidUtilities.runOnUIThread(() -> done.run(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
+            return;
+        }
+        storageQueue.postRunnable(() -> {
+            SQLiteCursor cursor = null;
+            try {
+                final long selfId = getUserConfig().getClientUserId();
+                StringBuilder idsBuilder = new StringBuilder();
+                for (Integer id : msgIds) {
+                    if (id != null && id > 0) {
+                        if (idsBuilder.length() > 0) idsBuilder.append(',');
+                        idsBuilder.append(id);
+                    }
+                }
+                ArrayList<MessageObject> messageObjects = new ArrayList<>();
+                ArrayList<TLRPC.User> users = new ArrayList<>();
+                ArrayList<TLRPC.Chat> chats = new ArrayList<>();
+                ArrayList<TLRPC.Document> animatedEmoji = new ArrayList<>();
+                if (idsBuilder.length() > 0) {
+                    ArrayList<Long> usersToLoad = new ArrayList<>();
+                    ArrayList<Long> chatsToLoad = new ArrayList<>();
+                    ArrayList<Long> animatedEmojiToLoad = new ArrayList<>();
+                    String sql = "SELECT data, replydata, group_id FROM messages_v2 WHERE uid = " + selfId + " AND mid IN (" + idsBuilder + ") ORDER BY mid DESC";
+                    cursor = database.queryFinalized(sql);
+                    readSavedTagCursorRows(cursor, selfId, false, messageObjects, usersToLoad, chatsToLoad, animatedEmojiToLoad);
+                    cursor.dispose();
+                    cursor = null;
+                    if (topic_id != 0 && !messageObjects.isEmpty()) {
+                        for (int i = messageObjects.size() - 1; i >= 0; i--) {
+                            if (MessageObject.getSavedDialogId(selfId, messageObjects.get(i).messageOwner) != topic_id) {
+                                messageObjects.remove(i);
+                            }
+                        }
+                    }
+                    if (!usersToLoad.isEmpty()) getUsersInternal(usersToLoad, users);
+                    if (!chatsToLoad.isEmpty()) getChatsInternal(TextUtils.join(",", chatsToLoad), chats);
+                    if (!animatedEmojiToLoad.isEmpty()) getAnimatedEmoji(TextUtils.join(",", animatedEmojiToLoad), animatedEmoji);
+                }
+                AndroidUtilities.runOnUIThread(() -> done.run(messageObjects, users, chats, animatedEmoji));
+            } catch (Exception e) {
+                FileLog.e(e);
+            } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
+            }
+        });
+    }
+
+    public java.util.Map<Long, java.util.List<String>> getLocalReactionTagsSnapshotSync() {
+        final java.util.Map<Long, java.util.List<String>> snapshot = new java.util.HashMap<>();
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        storageQueue.postRunnable(() -> {
+            SQLiteCursor cursor = null;
+            try {
+                final long selfId = getUserConfig().getClientUserId();
+                if (selfId != 0) {
+                    cursor = database.queryFinalized("SELECT data FROM messages_v2 WHERE uid = ? AND mid IN (SELECT DISTINCT mid FROM tag_message_id)", selfId);
+                    while (cursor.next()) {
+                        NativeByteBuffer data = cursor.byteBufferValue(0);
+                        if (data == null) continue;
+                        TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                        data.reuse();
+                        if (message != null && message.reactions != null && message.reactions.reactions_as_tags && message.reactions.results != null) {
+                            java.util.List<String> keys = new java.util.ArrayList<>();
+                            for (TLRPC.ReactionCount rc : message.reactions.results) {
+                                String key = org.telegram.novagram.NovagramTags.reactionToKey(rc.reaction);
+                                if (key != null && !keys.contains(key)) {
+                                    keys.add(key);
+                                }
+                            }
+                            if (!keys.isEmpty()) {
+                                snapshot.put((long) message.id, keys);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        return snapshot;
+    }
+
+    public void applySyncedReactionTags(
+            java.util.Map<Long, java.util.List<String>> incoming,
+            Utilities.Callback<ArrayList<Integer>> onMissingIds) {
+        if (incoming == null || incoming.isEmpty()) {
+            return;
+        }
+        storageQueue.postRunnable(() -> {
+            SQLiteCursor cursor = null;
+            ArrayList<Integer> missingIds = new ArrayList<>();
+            boolean anyUpdated = false;
+            try {
+                final long selfId = getUserConfig().getClientUserId();
+                if (selfId == 0) {
+                    return;
+                }
+                database.beginTransaction();
+                for (java.util.Map.Entry<Long, java.util.List<String>> entry : incoming.entrySet()) {
+                    long msgIdLong = entry.getKey() != null ? entry.getKey() : 0L;
+                    int msgId = (int) msgIdLong;
+                    java.util.List<String> keys = entry.getValue();
+                    if (msgId <= 0 || keys == null || keys.isEmpty()) {
+                        continue;
+                    }
+                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT data FROM messages_v2 WHERE mid = %d AND uid = %d", msgId, selfId));
+                    if (!cursor.next()) {
+                        cursor.dispose();
+                        cursor = null;
+                        missingIds.add(msgId);
+                        continue;
+                    }
+                    NativeByteBuffer data = cursor.byteBufferValue(0);
+                    cursor.dispose();
+                    cursor = null;
+                    if (data == null) {
+                        continue;
+                    }
+                    TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                    if (message == null) {
+                        data.reuse();
+                        continue;
+                    }
+                    message.readAttachPath(data, selfId);
+                    data.reuse();
+                    TLRPC.TL_messageReactions pastReactions = message.reactions;
+                    TLRPC.TL_messageReactions updatedReactions = new TLRPC.TL_messageReactions();
+                    updatedReactions.reactions_as_tags = true;
+                    if (pastReactions != null) {
+                        updatedReactions.min = pastReactions.min;
+                        updatedReactions.can_see_list = pastReactions.can_see_list;
+                        updatedReactions.recent_reactions = pastReactions.recent_reactions;
+                        updatedReactions.top_reactors = pastReactions.top_reactors;
+                        if (pastReactions.results != null) {
+                            for (TLRPC.ReactionCount existing : pastReactions.results) {
+                                updatedReactions.results.add(existing);
+                            }
+                        }
+                    }
+                    boolean changedMsg = pastReactions == null || !pastReactions.reactions_as_tags;
+                    for (String key : keys) {
+                        TLRPC.Reaction targetReaction = org.telegram.novagram.NovagramTags.keyToTLReaction(key);
+                        if (targetReaction == null) {
+                            continue;
+                        }
+                        TLRPC.ReactionCount match = null;
+                        for (TLRPC.ReactionCount rc : updatedReactions.results) {
+                            if (key.equalsIgnoreCase(org.telegram.novagram.NovagramTags.reactionToKey(rc.reaction))) {
+                                match = rc;
+                                break;
+                            }
+                        }
+                        if (match == null) {
+                            TLRPC.ReactionCount addedRc = new TLRPC.TL_reactionCount();
+                            addedRc.reaction = targetReaction;
+                            addedRc.count = 1;
+                            addedRc.chosen = true;
+                            addedRc.chosen_order = updatedReactions.results.size();
+                            updatedReactions.results.add(addedRc);
+                            changedMsg = true;
+                        } else if (!match.chosen) {
+                            match.chosen = true;
+                            if (match.count <= 0) {
+                                match.count = 1;
+                            }
+                            changedMsg = true;
+                        }
+                    }
+                    if (!changedMsg) {
+                        continue;
+                    }
+                    anyUpdated = true;
+                    message.reactions = updatedReactions;
+                    message.flags |= 1048576;
+                    MessageObject.normalizeFlags(message);
+                    SQLitePreparedStatement state = database.executeFast("UPDATE messages_v2 SET data = ? WHERE mid = ? AND uid = ?");
+                    NativeByteBuffer data2 = new NativeByteBuffer(message.getObjectSize());
+                    message.serializeToStream(data2);
+                    state.requery();
+                    state.bindByteBuffer(1, data2);
+                    state.bindInteger(2, msgId);
+                    state.bindLong(3, selfId);
+                    state.step();
+                    data2.reuse();
+                    state.dispose();
+
+                    database.executeFast(String.format(Locale.US, "DELETE FROM tag_message_id WHERE mid = %d", message.id)).stepThis().dispose();
+                    SQLitePreparedStatement stateTag = database.executeFast("REPLACE INTO tag_message_id VALUES(?, ?, ?, ?)");
+                    bindMessageTags(stateTag, message);
+                    stateTag.dispose();
+
+                    long topicId = MessageObject.getSavedDialogId(selfId, message);
+                    onReactionsUpdate(topicId, pastReactions, updatedReactions);
+                }
+                database.commitTransaction();
+                if (anyUpdated) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        getMessagesController().updateSavedReactionTags(0);
+                    });
+                }
+                if (onMissingIds != null && !missingIds.isEmpty()) {
+                    AndroidUtilities.runOnUIThread(() -> onMissingIds.run(missingIds));
+                }
+            } catch (Exception e) {
+                checkSQLException(e);
+            } finally {
+                if (database != null) {
+                    database.commitTransaction();
+                }
+                if (cursor != null) {
+                    cursor.dispose();
                 }
             }
         });
@@ -6194,7 +6448,7 @@ public class MessagesStorage extends BaseController {
                     cursor = null;
                 }
                 database.commitTransaction();
-                if (dialogId == selfId && pastReactions != null) {
+                if (dialogId == selfId) {
                     onReactionsUpdate(topicId, pastReactions, reactions);
                 }
             } catch (Exception e) {
@@ -6282,7 +6536,9 @@ public class MessagesStorage extends BaseController {
     }
 
     private void onReactionsUpdate(long topic_id, TLRPC.TL_messageReactions a, TLRPC.TL_messageReactions b) {
-        if (a == null || a.results == null || a != null && a.results != null && a.results.isEmpty() && b != null && b.results.isEmpty()) {
+        final boolean aEmpty = a == null || a.results == null || a.results.isEmpty();
+        final boolean bEmpty = b == null || b.results == null || b.results.isEmpty();
+        if (aEmpty && bEmpty) {
             return;
         }
         AndroidUtilities.runOnUIThread(() -> {
@@ -7217,6 +7473,9 @@ public class MessagesStorage extends BaseController {
                 }
                 unreadCount = filter.pendingUnreadCount;
                 flags = filter.flags;
+                if (org.telegram.novagram.NovagramConfig.ignoreMutedChatsInFolderCounters) {
+                    flags |= MessagesController.DIALOG_FILTER_FLAG_EXCLUDE_MUTED;
+                }
             } else {
                 filter = null;
                 flags = MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS;
@@ -15499,6 +15758,7 @@ public class MessagesStorage extends BaseController {
     private ArrayList<Long> markMessagesAsDeletedInternal(long dialogId, ArrayList<Integer> messages, boolean deleteFiles, int mode, int threadMessageId) {
         SQLiteCursor cursor = null;
         SQLitePreparedStatement state = null;
+        org.telegram.novagram.NovagramDeletedMessages.beginBatch();
         try {
             if (getUserConfig().getClientUserId() == dialogId) {
                 database.executeFast(String.format(Locale.US, "DELETE FROM tag_message_id WHERE mid IN(%s)", TextUtils.join(",", messages))).stepThis().dispose();
@@ -15579,6 +15839,7 @@ public class MessagesStorage extends BaseController {
                 ArrayList<Pair<Long, Integer>> idsToDelete = new ArrayList<>();
                 ArrayList<TopicsController.TopicUpdate> topicUpdatesInUi = null;
                 ArrayList<TLRPC.Message> deletedMessages = currentUser == dialogId || dialogId == 0 ? new ArrayList<>() : null;
+                LongSparseArray<HashMap<Integer, TLRPC.Message>> keptContents = new LongSparseArray<>();
 
                 if (dialogId != 0) {
                     cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, data, read_state, out, mention, mid FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, dialogId));
@@ -15623,9 +15884,17 @@ public class MessagesStorage extends BaseController {
                             if (deletedMessages != null) {
                                 deletedMessages.add(message);
                             }
+                            if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                                HashMap<Integer, TLRPC.Message> kept = keptContents.get(did);
+                                if (kept == null) {
+                                    kept = new HashMap<>();
+                                    keptContents.put(did, kept);
+                                }
+                                kept.put(mid, message);
+                            }
                             data.reuse();
                             if (DialogObject.isEncryptedDialog(did) || deleteFiles) {
-                                if (!org.telegram.novagram.NovagramKeepConfig.keepDeleted(did) || getMessagesController().isLocallyDeleted(mid)) {
+                                if (!org.telegram.novagram.NovagramKeepConfig.keepDeleted(did) || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
                                     addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
                                 }
                             }
@@ -15667,8 +15936,16 @@ public class MessagesStorage extends BaseController {
                         if (data != null) {
                             TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
                             message.readAttachPath(data, getUserConfig().clientUserId);
+                            if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                                HashMap<Integer, TLRPC.Message> kept = keptContents.get(did);
+                                if (kept == null) {
+                                    kept = new HashMap<>();
+                                    keptContents.put(did, kept);
+                                }
+                                kept.put(mid, message);
+                            }
                             data.reuse();
-                            if (!org.telegram.novagram.NovagramKeepConfig.keepDeleted(did) || getMessagesController().isLocallyDeleted(mid)) {
+                            if (!org.telegram.novagram.NovagramKeepConfig.keepDeleted(did) || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
                                 addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
                             }
                             if (message.action instanceof TLRPC.TL_messageActionTopicCreate) {
@@ -15876,13 +16153,13 @@ public class MessagesStorage extends BaseController {
                         ArrayList<Integer> midsToDelete = new ArrayList<>();
                         for (int i = 0; i < mids.size(); i++) {
                             int mid = mids.get(i);
-                            if (getMessagesController().isLocallyDeleted(mid)) {
+                            if (org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
                                 midsToDelete.add(mid);
-                                database.executeFast(String.format(Locale.US, "DELETE FROM deleted_messages WHERE mid = %d", mid)).stepThis().dispose();
-                                deletedMessageIds.remove(mid);
+                                org.telegram.novagram.NovagramDeletedMessages.forgetKept(did, mid);
                             } else {
-                                database.executeFast(String.format(Locale.US, "INSERT OR IGNORE INTO deleted_messages VALUES(%d)", mid)).stepThis().dispose();
-                                deletedMessageIds.add(mid);
+                                HashMap<Integer, TLRPC.Message> kept = keptContents.get(did);
+                                TLRPC.Message keptMessage = kept != null ? kept.get(mid) : null;
+                                org.telegram.novagram.NovagramDeletedMessages.markKept(did, mid, keptMessage);
                             }
                         }
                         if (!midsToDelete.isEmpty()) {
@@ -15896,12 +16173,11 @@ public class MessagesStorage extends BaseController {
                     } else {
                         database.executeFast(String.format(Locale.US, "DELETE FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
                         database.executeFast(String.format(Locale.US, "DELETE FROM messages_topics WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                        database.executeFast(String.format(Locale.US, "DELETE FROM deleted_messages WHERE mid IN(%s)", ids)).stepThis().dispose();
                         database.executeFast(String.format(Locale.US, "DELETE FROM polls_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
                         database.executeFast(String.format(Locale.US, "DELETE FROM widget_state WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
                         database.executeFast(String.format(Locale.US, "DELETE FROM widget_heights WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
                         for (int i = 0; i < mids.size(); i++) {
-                            deletedMessageIds.remove(mids.get(i));
+                            org.telegram.novagram.NovagramDeletedMessages.forgetKept(did, mids.get(i));
                         }
                     }
                     database.executeFast(String.format(Locale.US, "DELETE FROM bot_keyboard WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
@@ -16104,6 +16380,7 @@ public class MessagesStorage extends BaseController {
             if (state != null) {
                 state.dispose();
             }
+            org.telegram.novagram.NovagramDeletedMessages.endBatch();
         }
         return null;
     }
@@ -17320,8 +17597,12 @@ public class MessagesStorage extends BaseController {
                                     if (oldMessage.out && !message.out) {
                                         message.out = oldMessage.out;
                                     }
-                                    if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialogId) && !message.out && !android.text.TextUtils.isEmpty(oldMessage.message) && !org.telegram.novagram.NovagramE2EE.isEncrypted(message.message)) {
-                                        message.message = org.telegram.novagram.NovagramConfig.formatEditedMessage(message.message, oldMessage.message);
+                                    if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialogId) && !message.out && oldMessage != null && !org.telegram.novagram.NovagramE2EE.isEncrypted(message.message)) {
+                                        boolean oldHasContent = !android.text.TextUtils.isEmpty(oldMessage.message)
+                                                || (oldMessage.media != null && !(oldMessage.media instanceof TLRPC.TL_messageMediaEmpty));
+                                        if (oldHasContent) {
+                                            org.telegram.novagram.NovagramEditHistory.record(dialogId, message.id, oldMessage);
+                                        }
                                     }
                                     if (!sameMedia) {
                                         addFilesToDelete(oldMessage, filesToDelete, idsToDelete, namesToDelete, false);

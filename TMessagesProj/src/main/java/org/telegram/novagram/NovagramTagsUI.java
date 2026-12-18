@@ -4,7 +4,6 @@ import android.content.Context;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.util.TypedValue;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -33,15 +32,25 @@ public class NovagramTagsUI {
         builder.setTitle("Теги");
 
         Map<String, Integer> tags = NovagramTags.getAllTags();
-        StringBuilder message = new StringBuilder();
         if (tags.isEmpty()) {
-            message.append("Тегов пока нет. Добавьте метку к любому сообщению в «Избранном».");
+            builder.setMessage("Тегов пока нет. Добавьте метку к любому сообщению в «Избранном».");
         } else {
-            for (Map.Entry<String, Integer> entry : tags.entrySet()) {
-                message.append("#").append(entry.getKey()).append(" (сообщений: ").append(entry.getValue()).append(")\n");
+            final List<String> tagNames = new ArrayList<>(tags.keySet());
+            java.util.Collections.sort(tagNames);
+            CharSequence[] items = new CharSequence[tagNames.size()];
+            for (int i = 0; i < tagNames.size(); i++) {
+                String t = tagNames.get(i);
+                items[i] = "#" + t + " (" + tags.get(t) + ")";
             }
+            builder.setItems(items, (d, which) -> {
+                String selected = tagNames.get(which);
+                List<Integer> ids = NovagramTags.searchMsgIdsByTag(selected);
+                if (!ids.isEmpty() && fragment instanceof org.telegram.ui.ChatActivity) {
+                    ((org.telegram.ui.ChatActivity) fragment).scrollToMessageId(ids.get(0), 0, false, 0, true, 0);
+                    BulletinFactory.of(fragment).createSimpleBulletin(R.raw.done, "Найдено по тегу #" + selected + ": " + ids.size()).show();
+                }
+            });
         }
-        builder.setMessage(message.toString());
 
         builder.setPositiveButton("Синхронизировать по Wi-Fi", (dialog, which) -> {
             CameraScanActivity.showAsSheet(fragment, false, CameraScanActivity.TYPE_QR, new CameraScanActivity.CameraScanActivityDelegate() {
@@ -54,6 +63,10 @@ public class NovagramTagsUI {
                             String portStr = uri.getQueryParameter("port");
                             String secret = uri.getQueryParameter("secret");
                             int port = portStr != null ? Integer.parseInt(portStr) : 24545;
+                            if (!NovagramTags.isLocalSyncHost(ip) || port <= 0 || port > 65535 || secret == null || secret.trim().isEmpty()) {
+                                BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "Некорректный адрес или секрет в QR").show();
+                                return;
+                            }
 
                             NovagramTags.syncWithDesktop(ip, port, secret, new NovagramTags.SyncCallback() {
                                 @Override
@@ -99,9 +112,20 @@ public class NovagramTagsUI {
         layout.addView(prompt);
 
         List<String> current = NovagramTags.getTags(msgId);
-        EditText input = new EditText(context);
+        org.telegram.ui.Components.EditTextBoldCursor input = new org.telegram.ui.Components.EditTextBoldCursor(context);
         input.setText(TextUtils.join(", ", current));
         input.setHint("работа, идеи");
+        input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        input.setSingleLine(true);
+        input.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        input.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint));
+        input.setCursorColor(Theme.getColor(Theme.key_dialogTextBlack));
+        input.setCursorSize(AndroidUtilities.dp(20));
+        input.setCursorWidth(1.5f);
+        input.setLineColors(
+                Theme.getColor(Theme.key_dialogInputField),
+                Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated),
+                Theme.getColor(Theme.key_text_RedRegular));
         layout.addView(input);
 
         builder.setView(layout);

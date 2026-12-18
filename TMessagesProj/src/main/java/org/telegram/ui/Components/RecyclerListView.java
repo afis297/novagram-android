@@ -3590,6 +3590,10 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
             Utilities.Callback5<Canvas, RectF, Float, Float, Float> drawSectionBackground,
             boolean topPadding
     ) {
+        if (org.telegram.novagram.NovagramConfig.flatDesign) {
+            padding = 0;
+            roundRadius = 0f;
+        }
         ThemeBind.listSelectorColor(this, Theme.key_settings_listSelector, resourcesProvider);
         this.isSectionView = isSectionView;
         this.isViewTypeSection = isViewTypeSection;
@@ -3706,7 +3710,8 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
             Math.min(sectionsEdgeBottom(), bottom(to) + (hasBelow ? sectionRadius : 0) - bottomMargin)
         );
         if (AndroidUtilities.rectTmp.bottom < AndroidUtilities.rectTmp.top) return;
-        drawSectionBackgroundRect(canvas, AndroidUtilities.rectTmp, sectionRadius, sectionRadius, from.getAlpha());
+        final float r = org.telegram.novagram.NovagramConfig.flatDesign ? 0f : sectionRadius;
+        drawSectionBackgroundRect(canvas, AndroidUtilities.rectTmp, r, r, from.getAlpha());
     }
 
     private void drawSectionBackgroundRect(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha) {

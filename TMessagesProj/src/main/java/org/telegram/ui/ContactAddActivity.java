@@ -518,7 +518,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         if (addContact && needAddException) {
-            checkShare = true;
+            checkShare = !org.telegram.novagram.NovagramConfig.doNotSharePhoneNumber;
         }
         listView.adapter.update(false);
 

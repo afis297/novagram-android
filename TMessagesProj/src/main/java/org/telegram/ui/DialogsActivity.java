@@ -867,7 +867,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 h += storiesHeight * (1f - searchAnimationProgress) * (1f - rightSlidingProgress) * (1f - progressToActionMode);
             }
             h += storiesOverscroll;
-            h += dp(SEARCH_FIELD_HEIGHT) * (1f - progressToActionMode) * (1f - searchAnimationProgress) * (1f - rightSlidingProgress);
+            h += searchFieldHeight() * (1f - progressToActionMode) * (1f - searchAnimationProgress) * (1f - rightSlidingProgress);
 
             return (int) h;
         }
@@ -1040,8 +1040,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             tabsYOffset = 0;
             storiesYOffset = 0;
             tabsYOffset -= Math.min(
-                dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + dp(SEARCH_FIELD_HEIGHT) + scrollYOffset,
-                progressToActionMode * (dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + dp(SEARCH_FIELD_HEIGHT))
+                dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + searchFieldHeight() + scrollYOffset,
+                progressToActionMode * (dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + searchFieldHeight())
             );
             storiesYOffset = tabsYOffset;
             if ((rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment())) {
@@ -1067,7 +1067,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 if (hasStories) {
                     addH += dp(DialogStoriesCell.HEIGHT_IN_DP);
                 }
-                addH += dp(SEARCH_FIELD_HEIGHT);
+                addH += searchFieldHeight();
                 addH *= rightSlidingDialogContainer.openedProgress;
 
                 viewPages[0].setTranslationY(rightFragmentOffset - addH);
@@ -1075,7 +1075,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 if (fragmentSearchField != null) {
                     fragmentSearchField.setTranslationY(lerp(
                         scrollYOffset + tabsYOffset + storiesOverscroll - dp(4),
-                        -dp(SEARCH_FIELD_HEIGHT + (hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0)),
+                        -(searchFieldHeight() + dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0)),
                         searchAnimationProgress
                     ));
                 }
@@ -1161,7 +1161,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         if (hasStories) {
                             h += dp(DialogStoriesCell.HEIGHT_IN_DP);
                         }
-                        h += dp(SEARCH_FIELD_HEIGHT);
+                        h += searchFieldHeight();
                     }
                     h += actionModeAdditionalHeight;
                     if (actionBarColorAnimator == null) {
@@ -1275,10 +1275,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 if (child == fragmentSearchField || child == searchTabsAndFiltersLayout || child == dialogStoriesCell) {
                     childTop = actionBar.getMeasuredHeight();
                     if (child != fragmentSearchField && child != dialogStoriesCell && child != searchTabsAndFiltersLayout) {
-                        childTop += dp(SEARCH_FIELD_HEIGHT);
+                        childTop += searchFieldHeight();
                     }
                     //if (rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment() && (child == searchTabsView || child == filtersView)) {
-                    //    childTop -= dp(SEARCH_FIELD_HEIGHT);
+                    //    childTop -= searchFieldHeight();
                     //}
                     if (hasStories && child == fragmentSearchField) {
                         childTop += dp(DialogStoriesCell.HEIGHT_IN_DP);
@@ -1300,7 +1300,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     childTop = 0;
                 } else if (child == topPanelLayout || child == topBubblesFadeView || child == filterTabsView) {
                     childTop += actionBar.getMeasuredHeight();
-                    childTop += dp(SEARCH_FIELD_HEIGHT);
+                    childTop += searchFieldHeight();
                 } else if (dialogStoriesCell != null && dialogStoriesCell.getPremiumHint() == child) {
                     continue;
                 }
@@ -1605,7 +1605,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private float getSearchFieldAdditionOffset() {
-        return -lerp(dp(4), dp(SEARCH_FIELD_HEIGHT), animatorSearchVisible.getFloatValue());
+        return -lerp(dp(4), searchFieldHeight(), animatorSearchVisible.getFloatValue());
     }
 
     private void updateStoriesViewAlpha(float alpha) {
@@ -1647,7 +1647,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         containersAlpha *= (1f - factorSearch);
         if (containersAlpha != 1f) {
             actionBar.getTitlesContainer().setPivotY(AndroidUtilities.statusBarHeight);
-            actionBar.getTitlesContainer().setPivotX(dp(20));
+            actionBar.getTitlesContainer().setPivotX(org.telegram.novagram.NovagramConfig.centerActionBarTitle
+                    ? actionBar.getTitlesContainer().getWidth() / 2f
+                    : dp(20));
             float s = 0.4f + 0.6f * containersAlpha;
             actionBar.getTitlesContainer().setScaleY(s);
             actionBar.getTitlesContainer().setScaleX(s);
@@ -2055,7 +2057,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 t += dp(DialogStoriesCell.HEIGHT_IN_DP);
             }
             if (!actionModeFullyShowed) {
-                t += dp(SEARCH_FIELD_HEIGHT);
+                t += searchFieldHeight();
             }
             additionalPadding = 0;
 
@@ -2261,6 +2263,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                 }
                                 ((DialogCell) view).startOutAnimation();
                                 parentPage.archivePullViewState = ARCHIVE_ITEM_STATE_SHOWED;
+                                if (org.telegram.novagram.NovagramConfig.archiveOnPull) {
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        Bundle args = new Bundle();
+                                        args.putInt("folderId", 1);
+                                        args.putBoolean("onlySelect", onlySelect);
+                                        DialogsActivity dialogsActivity = new DialogsActivity(args);
+                                        dialogsActivity.setDelegate(delegate);
+                                        presentFragment(dialogsActivity, onlySelect);
+                                    }, 150);
+                                }
                                 if (AndroidUtilities.isAccessibilityScreenReaderEnabled()) {
                                     AndroidUtilities.makeAccessibilityAnnouncement(LocaleController.getString(R.string.AccDescrArchivedChatsShown));
                                 }
@@ -2428,6 +2440,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     } catch (Exception ignore) {
                     }
                     if ((filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_FOLDERS) || !allowSwipeDuringCurrentTouch || ((dialogId == getUserConfig().clientUserId || dialogId == 777000 || currentDialogsType == 7 || currentDialogsType == 8) && SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_ARCHIVE) || getMessagesController().isPromoDialog(dialogId, false) && getMessagesController().promoDialogType != MessagesController.PROMO_TYPE_PSA) {
+                        return 0;
+                    }
+                    if (folderId != 0 && org.telegram.novagram.NovagramConfig.disableUnarchiveSwipe) {
                         return 0;
                     }
                     boolean canSwipeBack = folderId == 0 && (ChatObject.isCommunity(currentAccount, dialogId) || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_MUTE || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_READ || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_PIN || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_DELETE) && !rightSlidingDialogContainer.hasFragment();
@@ -2718,6 +2733,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         iBlur3FactoryFrostedLiquidGlass.setGlassEngine(glassEngine);
         iBlur3FactoryBlur.setGlassEngine(glassEngine);
         iBlur3FactoryFade.setGlassEngine(glassEngine);
+        iBlur3FactoryLiquidGlass.setFlattenInFlatMode(true);
+        iBlur3FactoryFrostedLiquidGlass.setFlattenInFlatMode(true);
+        iBlur3FactoryBlur.setFlattenInFlatMode(true);
+        iBlur3FactoryFade.setFlattenInFlatMode(true);
     }
 
     private MainTabsActivityController mainTabsActivityController;
@@ -2885,8 +2904,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         BirthdayController.getInstance(currentAccount).check();
-        additionNavigationBarHeight = hasMainTabs ? dp(MAIN_TABS_HEIGHT_WITH_MARGINS) : 0;
-        additionFloatingButtonOffset = hasMainTabs ? dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN) : 0;
+        final boolean flatTabs = org.telegram.novagram.NovagramConfig.flatDesign;
+        additionNavigationBarHeight = hasMainTabs ? dp(flatTabs ? MAIN_TABS_HEIGHT : MAIN_TABS_HEIGHT_WITH_MARGINS) : 0;
+        additionFloatingButtonOffset = hasMainTabs ? dp(flatTabs ? DialogsActivity.MAIN_TABS_HEIGHT : (DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN)) : 0;
 
         return true;
     }
@@ -3441,8 +3461,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 // Show custom title or current account's server name in the header instead of "Telegram".
                 String serverName = org.telegram.novagram.NovagramServers.serverNameForAccount(currentAccount);
                 String customTitle = org.telegram.novagram.NovagramConfig.customDialogsTitle;
-                String headerTitle = !android.text.TextUtils.isEmpty(customTitle) ? customTitle : (serverName != null ? serverName : getString(R.string.AppName));
+                String headerTitle = !android.text.TextUtils.isEmpty(customTitle) ? customTitle : "NovaGram";
+                if (org.telegram.novagram.NovagramConfig.customTitleUserName) {
+                    org.telegram.tgnet.TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
+                    if (self != null && self.first_name != null) {
+                        headerTitle = self.first_name;
+                    }
+                }
                 actionBar.setTitle(headerTitle, statusDrawable);
+                if (org.telegram.novagram.NovagramConfig.useSystemFontInTitle) {
+                    actionBar.setTitleTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                }
                 updateStatus(UserConfig.getInstance(currentAccount).getCurrentUser(), false);
             }
             if (folderId == 0) {
@@ -3497,7 +3526,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             filterTabsView.setDelegate(new FilterTabsView.FilterTabsViewDelegate() {
 
                 private void showDeleteAlert(MessagesController.DialogFilter dialogFilter) {
-                    if (dialogFilter.isChatlist()) {
+                    if (dialogFilter == null) {
+                        return;
+                    }
+                    if (!dialogFilter.localOnly && dialogFilter.isChatlist()) {
                         FolderBottomSheet.showForDeletion(DialogsActivity.this, dialogFilter.id, null);
                     } else {
                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
@@ -3505,11 +3537,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         builder.setMessage(LocaleController.getString(R.string.FilterDeleteAlert));
                         builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                         builder.setPositiveButton(LocaleController.getString(R.string.Delete), (dialog2, which2) -> {
-                            TLRPC.TL_messages_updateDialogFilter req = new TLRPC.TL_messages_updateDialogFilter();
-                            req.id = dialogFilter.id;
-                            getConnectionsManager().sendRequest(req, null);
+                            if (!dialogFilter.localOnly) {
+                                TLRPC.TL_messages_updateDialogFilter req = new TLRPC.TL_messages_updateDialogFilter();
+                                req.id = dialogFilter.id;
+                                getConnectionsManager().sendRequest(req, null);
+                            }
                             getMessagesController().removeFilter(dialogFilter);
-                            getMessagesStorage().deleteDialogFilter(dialogFilter);
+                            if (!dialogFilter.localOnly) {
+                                getMessagesStorage().deleteDialogFilter(dialogFilter);
+                            }
                         });
                         AlertDialog alertDialog = builder.create();
                         showDialog(alertDialog);
@@ -3594,6 +3630,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 @Override
                 public int getTabCounter(int tabId) {
+                    if (org.telegram.novagram.NovagramConfig.hideFolderCounters) {
+                        return 0;
+                    }
                     if (initialDialogsType == DIALOGS_TYPE_FORWARD) {
                         return 0;
                     }
@@ -3651,7 +3690,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                     i--;
                                 }
                             }
-                            hasShare = filter.isChatlist() || filter.neverShow.isEmpty() && (filter.flags & ~(MessagesController.DIALOG_FILTER_FLAG_CHATLIST | MessagesController.DIALOG_FILTER_FLAG_CHATLIST_ADMIN)) == 0;
+                            hasShare = !filter.localOnly && (filter.isChatlist() || filter.neverShow.isEmpty() && (filter.flags & ~(MessagesController.DIALOG_FILTER_FLAG_CHATLIST | MessagesController.DIALOG_FILTER_FLAG_CHATLIST_ADMIN)) == 0);
                             if (hasShare) {
                                 for (int i = 0; i < filter.alwaysShow.size(); ++i) {
                                     long did = filter.alwaysShow.get(i);
@@ -4141,13 +4180,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                 }
                                 int canScrollDy = -(view.getTop() - pTop) + viewsH;
                                 if (!rightSlidingDialogContainer.hasFragment() && !(actionBar != null && actionBar.isActionModeShowed())) {
-                                    canScrollDy -= dp(SEARCH_FIELD_HEIGHT);
+                                    canScrollDy -= searchFieldHeight();
                                 }
                                 if (hasStories && (viewPage.scroller.isRunning() || dialogStoriesCell.isExpanded()) && !rightSlidingDialogContainer.hasFragment() && !fixScrollYAfterArchiveOpened) {
                                     canScrollDy += dp(DialogStoriesCell.HEIGHT_IN_DP);
                                 }
                                 if ((viewPage.scroller.isRunning() || dialogStoriesCell.isExpanded()) && !rightSlidingDialogContainer.hasFragment() && !fixScrollYAfterArchiveOpened && !(actionBar != null && actionBar.isActionModeShowed())) {
-                                    canScrollDy += dp(SEARCH_FIELD_HEIGHT);
+                                    canScrollDy += searchFieldHeight();
                                 }
                                 int positiveDy = Math.abs(dy);
                                 if (canScrollDy < positiveDy) {
@@ -4508,7 +4547,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         if (applyScrollY) {
                             int maxScrollYOffset = getMaxScrollYOffset();
                             if (!(filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && animatorFilterTabsVisible.getValue())) {
-                                maxScrollYOffset = dp(SEARCH_FIELD_HEIGHT);
+                                maxScrollYOffset = searchFieldHeight();
                             }
                             if (newTranslation < -maxScrollYOffset) {
                                 newTranslation = -maxScrollYOffset;
@@ -4636,17 +4675,21 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         topBubblesFadeView = new DialogsActivityTopBubblesFadeView(context);
         topBubblesFadeView.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        if (org.telegram.novagram.NovagramConfig.flatDesign) {
+            topBubblesFadeView.setVisibility(View.GONE);
+        }
         contentView.addView(topBubblesFadeView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 100, Gravity.TOP));
 
         searchViewPagerIndex = contentView.getChildCount();
 
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
         searchTabsAndFiltersLayout = new SearchTabsAndFiltersLayout(getContext());
-        contentView.addView(searchTabsAndFiltersLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, SEARCH_TABS_HEIGHT, Gravity.TOP, 4, 0, 4, 0));
+        contentView.addView(searchTabsAndFiltersLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, SEARCH_TABS_HEIGHT, Gravity.TOP, flat ? 0 : 4, 0, flat ? 0 : 4, 0));
 
         BlurredBackgroundDrawable searchTabsViewBackground = iBlur3FactoryLiquidGlass.create(searchTabsAndFiltersLayout, BlurredBackgroundProviderImpl.topPanel(resourceProvider));
-        searchTabsViewBackground.setRadius(dp(18));
-        searchTabsViewBackground.setPadding(dp(6.666f));
-        searchTabsAndFiltersLayout.setPadding(0, dp(7), 0, dp(7));
+        searchTabsViewBackground.setRadius(flat ? 0 : dp(18));
+        searchTabsViewBackground.setPadding(flat ? 0 : dp(6.666f));
+        searchTabsAndFiltersLayout.setPadding(0, flat ? 0 : dp(7), 0, flat ? 0 : dp(7));
         searchTabsAndFiltersLayout.setBlurredBackground(searchTabsViewBackground);
 
         filtersView = new FiltersView(getParentActivity(), null);
@@ -4730,11 +4773,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
             BlurredBackgroundDrawable topPanelLayoutBackground = iBlur3FactoryLiquidGlass.create(topPanelLayout)
                 .setColorProvider(BlurredBackgroundProviderImpl.topPanel(resourceProvider))
-                .setPadding(dp(7));
+                .setPadding(flat ? 0 : dp(7));
+            if (flat) {
+                topPanelLayoutBackground.setRadius(0);
+            }
 
-            topPanelLayout.setPadding(dp(11), dp(21), dp(11), dp(21));
+            topPanelLayout.setPadding(flat ? 0 : dp(11), flat ? dp(4) : dp(21), flat ? 0 : dp(11), flat ? dp(4) : dp(21));
             topPanelLayout.setBlurredBackground(topPanelLayoutBackground);
-            topPanelLayout.setDefaultRadiusDp(communityId != 0 ? 18 : 24);
+            topPanelLayout.setDefaultRadiusDp(flat ? 0 : (communityId != 0 ? 18 : 24));
 
             fragmentLocationContextViewWrapper = new FrameLayout(context);
             topPanelLayout.addView(fragmentLocationContextViewWrapper);
@@ -5075,9 +5121,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         if (filterTabsView != null) {
             BlurredBackgroundDrawable filterTabsViewBackground = iBlur3FactoryLiquidGlass.create(filterTabsView, BlurredBackgroundProviderImpl.topPanelTabs(resourceProvider));
-            filterTabsViewBackground.setRadius(dp(18));
-            filterTabsViewBackground.setPadding(dp(6.666f));
-            filterTabsView.setPadding(0, dp(7), 0, dp(7));
+            filterTabsViewBackground.setRadius(flat ? 0 : dp(18));
+            filterTabsViewBackground.setPadding(flat ? 0 : dp(6.666f));
+            filterTabsView.setPadding(0, flat ? 0 : dp(7), 0, flat ? 0 : dp(7));
             filterTabsView.setBlurredBackground(filterTabsViewBackground);
             filterTabsView.setOnUnreadOnlyBannerListeners(() -> {
                 getMessagesController().setFilterUnreadOnly(getUnreadOnlyBannerFilter(), false);
@@ -5092,7 +5138,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     fragmentView.invalidate();
                 }
             });
-            contentView.addView(filterTabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 4, 0, 4, 0));
+            contentView.addView(filterTabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, flat ? 0 : 4, 0, flat ? 0 : 4, 0));
         }
 
         if (fragmentSearchField != null) {
@@ -5660,7 +5706,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
 
                 if (actionBarHeightNoSearch < scrollY && scrollY < actionBarHeight) {
-                    int h = dp(SEARCH_FIELD_HEIGHT);
+                    int h = searchFieldHeight();
                     int s = scrollY - actionBarHeightNoSearch;
                     if (s < h / 2) {
                         viewPage.scroller.smoothScrollBy(-s);
@@ -5696,11 +5742,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    private int searchFieldHeight() {
+        return org.telegram.novagram.NovagramConfig.hideDialogsSearchField ? 0 : dp(SEARCH_FIELD_HEIGHT);
+    }
+
     private int getMaxScrollYOffset() {
         if (hasStories) {
-            return dp(DialogStoriesCell.HEIGHT_IN_DP) + dp(SEARCH_FIELD_HEIGHT);
+            return dp(DialogStoriesCell.HEIGHT_IN_DP) + searchFieldHeight();
         } else {
-            return dp(SEARCH_FIELD_HEIGHT);
+            return searchFieldHeight();
         }
     }
 
@@ -6726,11 +6776,21 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
         }
         int index = filterTabsView.getTabsCount() - 1;
+        int filterIndex = -1;
         ArrayList<MessagesController.DialogFilter> filters = getMessagesController().getDialogFilters();
         for (int i = 0; i < filters.size(); ++i) {
             if (filters.get(i).id == fid) {
-                index = i;
+                filterIndex = i;
                 break;
+            }
+        }
+        if (filterIndex >= 0) {
+            for (int i = 0; i < filterTabsView.getTabsCount(); ++i) {
+                FilterTabsView.Tab t = filterTabsView.getTab(i);
+                if (t != null && t.id == filterIndex) {
+                    index = i;
+                    break;
+                }
             }
         }
 
@@ -6813,40 +6873,59 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 boolean updateCurrentTab = filterTabsView.isEmpty();
                 updateFilterTabsVisibility(animated);
                 int id = filterTabsView.getCurrentTabId();
-                int stableId = filterTabsView.getCurrentTabStableId();
-                boolean selectWithStableId = false;
-                if (id != filterTabsView.getDefaultTabId() && id >= filters.size()) {
-                    filterTabsView.resetTabId();
-                    selectWithStableId = true;
-                }
                 filterTabsView.removeTabs();
+                int defaultTabId = -1;
+                int addedTabs = 0;
                 for (int a = 0, N = filters.size(); a < N; a++) {
-                    if (filters.get(a).isDefault()) {
-                        filterTabsView.addTab(a, 0, LocaleController.getString(R.string.FilterAllChats), null, false, true, filters.get(a).locked);
+                    final MessagesController.DialogFilter filter = filters.get(a);
+                    if (filter.isDefault()) {
+                        if (defaultTabId < 0) defaultTabId = a;
+                        if (!org.telegram.novagram.NovagramConfig.hideAllChatsTab) {
+                            filterTabsView.addTab(a, 0, LocaleController.getString(R.string.FilterAllChats), null, false, true, filter.locked);
+                            addedTabs++;
+                        }
                     } else {
-                        final MessagesController.DialogFilter filter = filters.get(a);
-                        filterTabsView.addTab(a, filter.localId, filter.name, filter.entities, filter.title_noanimate, false, filters.get(a).locked);
+                        if (org.telegram.novagram.NovagramConfig.isFolderTabHidden(filter.id)) {
+                            continue;
+                        }
+                        String tabName = filter.name != null ? filter.name : "";
+                        if (filter.localOnly) {
+                            tabName = tabName + " · " + LocaleController.getString(R.string.NovagramLocalFolder);
+                        }
+                        filterTabsView.addTab(a, filter.localId, tabName, filter.entities, filter.title_noanimate, false, filter.locked);
+                        addedTabs++;
                     }
                 }
-                if (stableId >= 0) {
-                    if (selectWithStableId) {
-                        if (!filterTabsView.selectTabWithStableId(stableId)) {
-                            while (id >= 0 && !filterTabsView.selectTabWithStableId(filterTabsView.getStableId(id))) {
-                                id--;
-                            }
-                            if (id < 0) {
-                                id = 0;
+                if (addedTabs == 0 && defaultTabId >= 0) {
+                    MessagesController.DialogFilter defaultFilter = filters.get(defaultTabId);
+                    filterTabsView.addTab(defaultTabId, 0, LocaleController.getString(R.string.FilterAllChats), null, false, true, defaultFilter != null && defaultFilter.locked);
+                    addedTabs++;
+                }
+                if (addedTabs > 0) {
+                    if (!filterTabsView.hasTab(id)) {
+                        int newId = filterTabsView.hasTab(defaultTabId) ? defaultTabId : filterTabsView.getFirstTabId();
+                        if (newId == -1) newId = filterTabsView.getFirstTabId();
+                        if (newId != -1) {
+                            filterTabsView.selectTabImmediately(newId);
+                            if (viewPages[0] != null) {
+                                viewPages[0].selectedType = newId;
                             }
                         }
-                    }
-                    if (filterTabsView.getStableId(viewPages[0].selectedType) != stableId) {
                         updateCurrentTab = true;
-                        viewPages[0].selectedType = id;
+                    } else {
+                        if (viewPages[0] != null && viewPages[0].selectedType != id) {
+                            viewPages[0].selectedType = id;
+                            updateCurrentTab = true;
+                        }
                     }
                 }
                 for (int a = 0; a < viewPages.length; a++) {
-                    if (viewPages[a].selectedType >= filters.size()) {
-                        viewPages[a].selectedType = filters.size() - 1;
+                    int st = viewPages[a].selectedType;
+                    if (st < 0 || st >= filters.size() || !filterTabsView.hasTab(st)) {
+                        int fallback = filterTabsView.getCurrentTabId();
+                        if (fallback == -1) fallback = defaultTabId >= 0 ? defaultTabId : 0;
+                        viewPages[a].selectedType = fallback;
+                        updateCurrentTab = true;
                     }
                     viewPages[a].listView.setScrollingTouchSlop(RecyclerView.TOUCH_SLOP_PAGING);
                 }
@@ -7041,8 +7120,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if (actionBar != null && statusDrawable != null) {
                 String serverName = org.telegram.novagram.NovagramServers.serverNameForAccount(currentAccount);
                 String customTitle = org.telegram.novagram.NovagramConfig.customDialogsTitle;
-                String headerTitle = !android.text.TextUtils.isEmpty(customTitle) ? customTitle : (serverName != null ? serverName : getString(R.string.AppName));
+                String headerTitle = !android.text.TextUtils.isEmpty(customTitle) ? customTitle : "NovaGram";
+                if (org.telegram.novagram.NovagramConfig.customTitleUserName) {
+                    org.telegram.tgnet.TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
+                    if (self != null && self.first_name != null) {
+                        headerTitle = self.first_name;
+                    }
+                }
                 actionBar.setTitle(headerTitle, statusDrawable);
+                actionBar.setTitleTypeface(org.telegram.novagram.NovagramConfig.useSystemFontInTitle
+                        ? android.graphics.Typeface.DEFAULT_BOLD : AndroidUtilities.bold());
             }
         }
         if (searchViewPager != null) {
@@ -7190,7 +7277,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE ? filterTabsView.getMeasuredHeight() : 0) +
                     (topPanelLayout != null ? topPanelLayout.getHeight() : 0) +
                     (dialogStoriesCell != null && dialogStoriesCellVisible ? (int) ((1f - dialogStoriesCell.getCollapsedProgress()) * dp(DialogStoriesCell.HEIGHT_IN_DP)) : 0) +
-                    (dp(SEARCH_FIELD_HEIGHT))
+                    (searchFieldHeight())
                 );
             }
 
@@ -7576,7 +7663,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if (searchViewPager != null) {
                 animators.add(ObjectAnimator.ofFloat(searchViewPager, View.ALPHA, show ? 1.0f : 0.0f));
                 if (hasStories) {
-                    float translationY = dp(DialogStoriesCell.HEIGHT_IN_DP) + scrollYOffset + dp(SEARCH_FIELD_HEIGHT);
+                    float translationY = dp(DialogStoriesCell.HEIGHT_IN_DP) + scrollYOffset + searchFieldHeight();
                     animators.add(ObjectAnimator.ofFloat(searchViewPager, SEARCH_TRANSLATION_Y, show ? translationY : 0, show ? 0 : translationY));
                 }
                 if (!budget) {
@@ -7908,6 +7995,26 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     TLRPC.TL_dialogFolder dialogFolder = (TLRPC.TL_dialogFolder) dialog;
                     Bundle args = new Bundle();
                     args.putInt("folderId", dialogFolder.folder.id);
+                    if (dialogFolder.folder.id == 1 && org.telegram.novagram.NovagramConfig.lockArchive
+                            && android.os.Build.VERSION.SDK_INT >= 30 && getParentActivity() != null) {
+                        android.app.KeyguardManager km = (android.app.KeyguardManager) getParentActivity().getSystemService(Context.KEYGUARD_SERVICE);
+                        if (km != null && km.isDeviceSecure()) {
+                            android.hardware.biometrics.BiometricPrompt prompt = new android.hardware.biometrics.BiometricPrompt.Builder(getParentActivity())
+                                    .setTitle("Архив NovaGram")
+                                    .setSubtitle("Подтвердите личность для входа в архив")
+                                    .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                            | android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                                    .build();
+                            prompt.authenticate(new android.os.CancellationSignal(), getParentActivity().getMainExecutor(),
+                                    new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                                        @Override
+                                        public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) {
+                                            AndroidUtilities.runOnUIThread(() -> presentFragment(new DialogsActivity(args)));
+                                        }
+                                    });
+                            return;
+                        }
+                    }
                     presentFragment(new DialogsActivity(args));
                     return;
                 }
@@ -8019,7 +8126,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
 
 
-            if ((!getMessagesController().isForum(dialogId) && !getMessagesController().isCommunity(dialogId) || isBotForumWithEmptyTopics(dialogId)) && (!selectedDialogs.isEmpty() || (initialDialogsType == DIALOGS_TYPE_FORWARD && selectAlertString != null))) {
+            if ((!getMessagesController().isForum(dialogId) && !getMessagesController().isCommunity(dialogId) || isBotForumWithEmptyTopics(dialogId)) && (!selectedDialogs.isEmpty() || (initialDialogsType == DIALOGS_TYPE_FORWARD && (selectAlertString != null || (org.telegram.novagram.NovagramConfig.multiForward && !isQuote && !isReplyTo))))) {
                 if (!selectedDialogs.contains(dialogId) && !checkCanWrite(dialogId)) {
                     return;
                 }
@@ -8709,7 +8816,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
             int maxPinnedCount;
-            if (containsFilter && filter != null) {
+            if (org.telegram.novagram.NovagramConfig.unlimitedLocalFolders) {
+                maxPinnedCount = 100000;
+            } else if (containsFilter && filter != null) {
                 maxPinnedCount = 100 - filter.alwaysShow.size();
             } else if (folderId != 0 || filter != null) {
                 if (getUserConfig().isPremium()) {
@@ -9057,7 +9166,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 viewPages[i].listView.cancelClickRunnables(true);
             }
         }
-        translateListHeight = Math.max(0, dp((hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + SEARCH_FIELD_HEIGHT) + scrollYOffset);
+        translateListHeight = Math.max(0, dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + searchFieldHeight() + scrollYOffset);
         float finalTranslateListHeight = translateListHeight;
         actionBarColorAnimator = ValueAnimator.ofFloat(progressToActionMode, 0);
         actionBarColorAnimator.addUpdateListener(valueAnimator -> {
@@ -9083,7 +9192,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 invalidateScrollY = true;
                 fixScrollYAfterArchiveOpened = true;
                 fragmentView.invalidate();
-                scrollAdditionalOffset = -(dp((hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + SEARCH_FIELD_HEIGHT) - finalTranslateListHeight);
+                scrollAdditionalOffset = -(dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + searchFieldHeight() - finalTranslateListHeight);
                 viewPages[0].setTranslationY(0);
                 for (int i = 0; i < viewPages.length; i++) {
                     if (viewPages[i] != null) {
@@ -9390,7 +9499,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
             int maxPinnedCount;
-            if (containsFilter) {
+            if (org.telegram.novagram.NovagramConfig.unlimitedLocalFolders) {
+                maxPinnedCount = 100000;
+            } else if (containsFilter) {
                 maxPinnedCount = 100 - filter.alwaysShow.size();
             } else if (folderId != 0 || filter != null) {
                 if (UserConfig.getInstance(currentAccount).isPremium()) {
@@ -10223,7 +10334,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     viewPages[i].listView.cancelClickRunnables(true);
                 }
             }
-            translateListHeight = Math.max(0, dp((hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + SEARCH_FIELD_HEIGHT) + scrollYOffset);
+            translateListHeight = Math.max(0, dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + searchFieldHeight() + scrollYOffset);
             if (translateListHeight != 0) {
                 actionModeAdditionalHeight = (int) translateListHeight;
                 fragmentView.requestLayout();
@@ -10250,7 +10361,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     actionBarColorAnimator = null;
                     actionModeAdditionalHeight = 0;
                     actionModeFullyShowed = true;
-                    scrollAdditionalOffset = dp((hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + SEARCH_FIELD_HEIGHT) - finalTranslateListHeight;
+                    scrollAdditionalOffset = dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0) + searchFieldHeight() - finalTranslateListHeight;
                     viewPages[0].setTranslationY(0);
                     for (int i = 0; i < viewPages.length; i++) {
                         if (viewPages[i] != null) {
@@ -10399,6 +10510,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 showDownloads = true;
                 break;
             }
+        }
+        if (org.telegram.novagram.NovagramConfig.alwaysShowDownloadIcon) {
+            showDownloads = true;
         }
         if ((getDownloadController().hasUnviewedDownloads() || showDownloads || (downloadsItem.getVisibility() == View.VISIBLE && downloadsItem.getAlpha() == 1 && !force))) {
             downloadsItemVisible = true;
@@ -10682,6 +10796,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.dialogsNeedReload) {
+            if (floatingButton3 != null) {
+                floatingButton3.updateColors();
+            }
             if (viewPages == null || dialogsListFrozen) {
                 return;
             }
@@ -10704,6 +10821,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 filterTabsView.checkTabsCounter();
             }
             updateUnreadOnlyBanner(true);
+            updateStoriesVisibility(false);
             slowedReloadAfterDialogClick = false;
         } else if (id == NotificationCenter.topicsDidLoaded) {
             updateVisibleRows(0);
@@ -11348,6 +11466,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     boolean floatingButtonHidden;
 
     private void hideFloatingButton(boolean hide) {
+        if (org.telegram.novagram.NovagramConfig.disableDialogsFloatingButton) {
+            hide = true;
+        }
         if (rightSlidingDialogContainer.hasFragment()) {
             hide = true;
         }
@@ -12672,7 +12793,31 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     public void updateStoriesVisibility(boolean animated) {
-        if (dialogStoriesCell == null || storiesVisibilityAnimator != null || rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment() || searchIsShowed || actionBar == null || actionBar.isActionModeShowed() || onlySelect) {
+        if (dialogStoriesCell == null) {
+            return;
+        }
+        if (org.telegram.novagram.NovagramConfig.disableStories || (isArchive() && org.telegram.novagram.NovagramConfig.hideStoriesInArchive)) {
+            if (storiesVisibilityAnimator != null) {
+                storiesVisibilityAnimator.cancel();
+                storiesVisibilityAnimator = null;
+            }
+            if (storiesVisibilityAnimator2 != null) {
+                storiesVisibilityAnimator2.cancel();
+                storiesVisibilityAnimator2 = null;
+            }
+            progressToShowStories = 0f;
+            progressToDialogStoriesCell = 0f;
+            hasStories = false;
+            hasOnlySlefStories = false;
+            dialogStoriesCellVisible = false;
+            dialogStoriesCell.setVisibility(View.GONE);
+            scrollAdditionalOffset = 0;
+            if (fragmentView != null) {
+                fragmentView.requestLayout();
+            }
+            return;
+        }
+        if (storiesVisibilityAnimator != null || rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment() || searchIsShowed || actionBar == null || actionBar.isActionModeShowed() || onlySelect) {
             return;
         }
         if (StoryRecorder.isVisible() || (getLastStoryViewer() != null && getLastStoryViewer().isFullyVisible())) {
@@ -13638,6 +13783,24 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             });
         });
         io.addGap();
+        io.add(R.drawable.msg_stories_add, "Моя история", () -> {
+            if (dialogStoriesCell != null) {
+                dialogStoriesCell.openStoryRecorder();
+            } else if (getParentActivity() != null) {
+                StoryRecorder.getInstance(getParentActivity(), currentAccount)
+                        .selectedPeerId(UserConfig.getInstance(currentAccount).getClientUserId())
+                        .canChangePeer(false)
+                        .open(null);
+            }
+        });
+        io.add(R.drawable.msg_stories_archive, "Архив историй", () -> {
+            Bundle args = new Bundle();
+            args.putLong("dialog_id", UserConfig.getInstance(currentAccount).getClientUserId());
+            args.putInt("type", MediaActivity.TYPE_STORIES);
+            args.putInt("start_from", SharedMediaLayout.TAB_ARCHIVED_STORIES);
+            presentFragment(new MediaActivity(args, null));
+        });
+        io.addGap();
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });
@@ -13964,12 +14127,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         final int maxScrollWithoutSearch = getMaxScrollYOffsetWithoutSearch();
-        final float alphaByScrollOffset = 1f - MathUtils.clamp((-scrollYOffset - maxScrollWithoutSearch) / dp(SEARCH_FIELD_HEIGHT), 0, 1);
+        final float alphaByScrollOffset = 1f - MathUtils.clamp((-scrollYOffset - maxScrollWithoutSearch) / Math.max(1, searchFieldHeight()), 0, 1);
 
         final float actionModeVisible = Math.max(progressToActionMode, animatorActionModeVisible.getFloatValue());
         final float searchFieldVisible = animatorSearchVisible.getFloatValue();
 
-        final float factor0 = isSupportSearch() ? 1 : 0;
+        final float factor0 = isSupportSearch() && !org.telegram.novagram.NovagramConfig.hideDialogsSearchField ? 1 : 0;
         final float factor1 = (1f - actionModeVisible) * (1f - animatorDoneButtonVisible.getFloatValue());
         final float factor2 = Math.max(searchFieldVisible, alphaByScrollOffset * (1f - getRightSlidingProgress()));
 
@@ -14101,7 +14264,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             final int mainTabTop = mainTabBottom - dp(DialogsActivity.MAIN_TABS_HEIGHT);
 
             final int actionBarHeight = actionBar.getMeasuredHeight()
-                + dp(DialogsActivity.SEARCH_FIELD_HEIGHT)
+                + searchFieldHeight()
                 + dp(hasStories ? DialogStoriesCell.HEIGHT_IN_DP : 0)
                 + (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE ? filterTabsView.getMeasuredHeight() : 0)
                 + (topPanelLayout != null && topPanelLayout.getVisibility() == View.VISIBLE ? topPanelLayout.getSumHeightOfAllVisibleChild() : 0)
@@ -14134,7 +14297,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private int calculateListViewPaddingBottom() {
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
         if (commentView != null) {
+            if (flat) {
+                return (int) (windowInsetsStateHolder.getAnimatedMaxBottomInset() + chatInputViewsContainer.getInputBubbleHeight());
+            }
             return (int) (windowInsetsStateHolder.getAnimatedMaxBottomInset() + dp(9) + chatInputViewsContainer.getInputBubbleHeight() + dp(7) + dp(2));
         } else if (communityId != 0) {
             return navigationBarHeight + dp(12 + 48 + 12);
@@ -14193,7 +14360,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     private void checkUi_fadeView() {
         if (chatInputViewsContainer != null) {
-            chatInputViewsContainer.setBlurredBottomHeight(windowInsetsStateHolder.getAnimatedMaxBottomInset() + dp(9) + chatInputViewsContainer.getInputBubbleHeight() + dp(7));
+            final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+            chatInputViewsContainer.setBlurredBottomHeight(flat
+                    ? windowInsetsStateHolder.getAnimatedMaxBottomInset() + chatInputViewsContainer.getInputBubbleHeight()
+                    : windowInsetsStateHolder.getAnimatedMaxBottomInset() + dp(9) + chatInputViewsContainer.getInputBubbleHeight() + dp(7));
         }
     }
 

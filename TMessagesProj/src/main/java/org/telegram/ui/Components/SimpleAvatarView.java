@@ -70,7 +70,12 @@ public class SimpleAvatarView extends View {
         selectPaint.setAlpha((int) (Color.alpha(selectPaint.getColor()) * selectProgress));
         float stroke = selectPaint.getStrokeWidth();
         AndroidUtilities.rectTmp.set(stroke, stroke, getWidth() - stroke, getHeight() - stroke);
-        canvas.drawArc(AndroidUtilities.rectTmp, -90, selectProgress * 360, false, selectPaint);
+        if (org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+            final float radius = org.telegram.novagram.NovagramAvatarCorners.radius(AndroidUtilities.rectTmp.width());
+            canvas.drawRoundRect(AndroidUtilities.rectTmp, radius, radius, selectPaint);
+        } else {
+            canvas.drawArc(AndroidUtilities.rectTmp, -90, selectProgress * 360, false, selectPaint);
+        }
         canvas.restore();
 
         if (!isAvatarHidden) {

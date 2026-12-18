@@ -87,15 +87,17 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
     public BlurredBackgroundDrawable blurredBackgroundDrawable;
     private BlurredBackgroundDrawable underKeyboardBackgroundDrawable;
     public void setInputIslandBubbleDrawable(BlurredBackgroundDrawable drawable) {
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
         blurredBackgroundDrawable = drawable;
-        blurredBackgroundDrawable.setPadding(dp(7));
-        blurredBackgroundDrawable.setRadius(dp(INPUT_BUBBLE_RADIUS));
+        blurredBackgroundDrawable.setPadding(flat ? 0 : dp(7));
+        blurredBackgroundDrawable.setRadius(flat ? 0 : dp(INPUT_BUBBLE_RADIUS));
     }
 
     public void setUnderKeyboardBackgroundDrawable(BlurredBackgroundDrawable drawable) {
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
         underKeyboardBackgroundDrawable = drawable;
         underKeyboardBackgroundDrawable.enableInAppKeyboardOptimization();
-        underKeyboardBackgroundDrawable.setRadius(dp(INPUT_KEYBOARD_RADIUS), dp(INPUT_KEYBOARD_RADIUS), 0, 0);
+        underKeyboardBackgroundDrawable.setRadius(flat ? 0 : dp(INPUT_KEYBOARD_RADIUS), flat ? 0 : dp(INPUT_KEYBOARD_RADIUS), 0, 0);
         underKeyboardBackgroundDrawable.setThickness(dp(32));
         underKeyboardBackgroundDrawable.setIntensity(0.4f);
     }
@@ -147,14 +149,18 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
     private final Path underKeyboardPath = new Path();
 
     private int currentBlurredHeight;
+    private int bubbleBottomInset() {
+        return org.telegram.novagram.NovagramConfig.flatDesign ? 0 : dp(INPUT_BUBBLE_BOTTOM);
+    }
+
     private void checkBlurredHeight(boolean force) {
         checkViewsPositions();
 
-        final int blurredHeight = inputBubbleHeightRound + dp(INPUT_BUBBLE_BOTTOM) + Math.round(maxBottomInset);
+        final int blurredHeight = inputBubbleHeightRound + bubbleBottomInset() + Math.round(maxBottomInset);
         if (currentBlurredHeight != blurredHeight || force) {
             currentBlurredHeight = blurredHeight;
 
-            final int r = dp(INPUT_KEYBOARD_RADIUS);
+            final int r = org.telegram.novagram.NovagramConfig.flatDesign ? 0 : dp(INPUT_KEYBOARD_RADIUS);
             tmpRectF.set(0, getMeasuredHeight() - imeBottomInset, getMeasuredWidth(), getMeasuredHeight());
             underKeyboardPath.rewind();
             underKeyboardPath.addRoundRect(tmpRectF, new float[] {r, r, r, r, 0, 0, 0, 0}, Path.Direction.CW);
@@ -193,12 +199,13 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
                     rightBottomRadius = bottomRight == null ? 0 : bottomRight.getRadius();
                 }
             }
-            underKeyboardBackgroundDrawable.setRadius(dp(INPUT_KEYBOARD_RADIUS), dp(INPUT_KEYBOARD_RADIUS), rightBottomRadius, leftBottomRadius, true);
+            final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+            underKeyboardBackgroundDrawable.setRadius(flat ? 0 : dp(INPUT_KEYBOARD_RADIUS), flat ? 0 : dp(INPUT_KEYBOARD_RADIUS), flat ? 0 : rightBottomRadius, flat ? 0 : leftBottomRadius, true);
         }
     }
 
     private void checkViewsPositions() {
-        inputIslandBubbleContainer.setTranslationY(-maxBottomInset - dp(INPUT_BUBBLE_BOTTOM));
+        inputIslandBubbleContainer.setTranslationY(-maxBottomInset - bubbleBottomInset());
         inAppKeyboardBubbleContainer.setTranslationY(inAppKeyboardBubbleContainer.getMeasuredHeight() - imeBottomInset);
     }
 
@@ -247,7 +254,7 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
     }
 
     public float getInputBubbleBottom() {
-        return getMeasuredHeight() - maxBottomInset - dp(INPUT_BUBBLE_BOTTOM);
+        return getMeasuredHeight() - maxBottomInset - bubbleBottomInset();
     }
 
     @Override
@@ -281,7 +288,8 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
             getMeasuredWidth() - Math.round(inputBubbleOffsetRight),
             inputBubbleHeightRound
         );
-        tmpRect.inset(0, -dp(7));
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+        tmpRect.inset(0, -dp(flat ? 0 : 7));
         tmpRect.offset(0, blurTop + (int) bubbleInputTranlationY);
 
         blurredBackgroundDrawable.setBounds(tmpRect);

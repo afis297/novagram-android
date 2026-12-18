@@ -75,7 +75,7 @@ public class NovagramKeepConfig {
         }
     }
 
-    private static void save() {
+    private static synchronized void save() {
         if (ApplicationLoader.applicationContext == null) {
             return;
         }
@@ -97,7 +97,7 @@ public class NovagramKeepConfig {
     }
 
     /** Whether deleted messages are kept in this chat. */
-    public static boolean keepDeleted(long dialogId) {
+    public static synchronized boolean keepDeleted(long dialogId) {
         ensureLoaded();
         if (deletedOff.contains(dialogId)) {
             return false;
@@ -106,7 +106,7 @@ public class NovagramKeepConfig {
     }
 
     /** Whether edited messages are kept in this chat. */
-    public static boolean keepEdited(long dialogId) {
+    public static synchronized boolean keepEdited(long dialogId) {
         ensureLoaded();
         if (editedOff.contains(dialogId)) {
             return false;
@@ -115,25 +115,25 @@ public class NovagramKeepConfig {
     }
 
     /** True when this chat has an explicit override instead of inheriting the global switch. */
-    public static boolean hasOverride(long dialogId) {
+    public static synchronized boolean hasOverride(long dialogId) {
         ensureLoaded();
         return enabled.contains(dialogId) || deletedOff.contains(dialogId) || editedOff.contains(dialogId);
     }
 
     /** State of a chat's override: 0 = inherit, 1 = always on, 2 = always off. */
-    public static int getMode(long dialogId) {
+    public static synchronized int getMode(long dialogId) {
         ensureLoaded();
         if (enabled.contains(dialogId)) {
             return 1;
         }
-        if (deletedOff.contains(dialogId) && editedOff.contains(dialogId)) {
+        if (deletedOff.contains(dialogId) || editedOff.contains(dialogId)) {
             return 2;
         }
         return 0;
     }
 
     /** Applies a mode from {@link #getMode} to one chat. */
-    public static void setMode(long dialogId, int mode) {
+    public static synchronized void setMode(long dialogId, int mode) {
         ensureLoaded();
         deletedOff.remove(dialogId);
         editedOff.remove(dialogId);
@@ -148,7 +148,7 @@ public class NovagramKeepConfig {
     }
 
     /** Chats with an explicit override, for the settings list. */
-    public static Set<Long> getOverriddenChats() {
+    public static synchronized Set<Long> getOverriddenChats() {
         ensureLoaded();
         Set<Long> result = new HashSet<>(enabled);
         result.addAll(deletedOff);
@@ -159,13 +159,13 @@ public class NovagramKeepConfig {
     }
 
     /** True when this chat has an explicit Ghost Mode override. */
-    public static boolean hasGhostOverride(long dialogId) {
+    public static synchronized boolean hasGhostOverride(long dialogId) {
         ensureLoaded();
         return ghostAlways.contains(dialogId) || ghostNever.contains(dialogId);
     }
 
     /** Ghost Mode override for a chat: 0 = inherit scope, 1 = always on, 2 = always off. */
-    public static int getGhostMode(long dialogId) {
+    public static synchronized int getGhostMode(long dialogId) {
         ensureLoaded();
         if (ghostAlways.contains(dialogId)) {
             return 1;
@@ -177,7 +177,7 @@ public class NovagramKeepConfig {
     }
 
     /** Sets Ghost Mode override for a chat (0 = inherit, 1 = always, 2 = never). */
-    public static void setGhostMode(long dialogId, int mode) {
+    public static synchronized void setGhostMode(long dialogId, int mode) {
         ensureLoaded();
         ghostAlways.remove(dialogId);
         ghostNever.remove(dialogId);
@@ -195,7 +195,7 @@ public class NovagramKeepConfig {
     }
 
     /** Whether Ghost Mode applies to this chat in a given account. */
-    public static boolean shouldGhost(int account, long dialogId) {
+    public static synchronized boolean shouldGhost(int account, long dialogId) {
         ensureLoaded();
         if (ghostNever.contains(dialogId)) {
             return false;
@@ -220,7 +220,7 @@ public class NovagramKeepConfig {
     }
 
     /** Serialises per-chat Ghost Mode overrides for LAN sync. */
-    public static org.json.JSONObject exportGhostJson() {
+    public static synchronized org.json.JSONObject exportGhostJson() {
         ensureLoaded();
         org.json.JSONObject json = new org.json.JSONObject();
         try {
@@ -233,7 +233,7 @@ public class NovagramKeepConfig {
     }
 
     /** Merges Ghost Mode overrides from another client; local entries win on conflict. */
-    public static int mergeIncomingGhostJson(org.json.JSONObject json) {
+    public static synchronized int mergeIncomingGhostJson(org.json.JSONObject json) {
         if (json == null) {
             return 0;
         }
@@ -269,7 +269,7 @@ public class NovagramKeepConfig {
      * inherit the global switches add nothing, so the payload stays proportional to what the user
      * actually changed rather than to the number of dialogs.
      */
-    public static org.json.JSONObject exportJson() {
+    public static synchronized org.json.JSONObject exportJson() {
         ensureLoaded();
         org.json.JSONObject json = new org.json.JSONObject();
         try {
@@ -291,7 +291,7 @@ public class NovagramKeepConfig {
     }
 
     /** Merges overrides received from another client; local entries win on conflict. */
-    public static int mergeIncomingJson(org.json.JSONObject json) {
+    public static synchronized int mergeIncomingJson(org.json.JSONObject json) {
         if (json == null) {
             return 0;
         }
@@ -327,40 +327,5 @@ public class NovagramKeepConfig {
             }
         }
         return merged;
-    }
-
-    /** Callback for the LAN sync, always delivered on the UI thread. */
-    public interface SyncCallback {
-        void onSuccess(int changedChats);
-        void onError(String message);
-    }
-
-    /**
-     * Shares the per-chat overrides with another device on the same network.
-     *
-     * <p>Mirrors NovagramTags.syncWithDesktop: POST the local state, merge whatever comes back.
-     * Only the overrides are exchanged, never message content, so the payload stays small.
-     */
-    public static void syncWithPeer(String host, int port, String secret, SyncCallback callback) {
-        try {
-            org.json.JSONObject request = new org.json.JSONObject();
-            request.put("keep", exportJson());
-            String urlStr = "http://" + host + ":" + port + "/api/keep?secret=" + secret;
-            NovagramTags.postJson(urlStr, request, new NovagramTags.JsonCallback() {
-                @Override
-                public void onSuccess(org.json.JSONObject response) {
-                    int changed = mergeIncomingJson(response.optJSONObject("keep"));
-                    if (callback != null) callback.onSuccess(changed);
-                }
-
-                @Override
-                public void onError(String error) {
-                    if (callback != null) callback.onError(error);
-                }
-            });
-        } catch (Exception e) {
-            FileLog.e(e);
-            if (callback != null) callback.onError(e.getMessage());
-        }
     }
 }

@@ -48,90 +48,34 @@ public class NovagramProxyHelper {
         return false;
     }
 
+    public static boolean isValidPort(int port) {
+        return port >= 1 && port <= 65535;
+    }
+
     public static boolean isMtproto(ProxyInfo info) {
-        return info != null && !TextUtils.isEmpty(info.settings.getAddress()) && info.settings.getPort() > 0 && !TextUtils.isEmpty(info.settings.getSecret()) && isValidMtprotoSecret(info.settings.getSecret());
+        return info != null && !TextUtils.isEmpty(info.settings.getAddress()) && isValidPort(info.settings.getPort()) && !TextUtils.isEmpty(info.settings.getSecret()) && isValidMtprotoSecret(info.settings.getSecret());
+    }
+
+    private static String proxyDedupeKey(ProxyInfo p) {
+        if (p == null || p.settings == null) {
+            return "";
+        }
+        String host = p.settings.getAddress() != null ? p.settings.getAddress().trim().toLowerCase(java.util.Locale.ROOT) : "";
+        while (host.endsWith(".")) {
+            host = host.substring(0, host.length() - 1);
+        }
+        String secret = p.settings.getSecret() != null ? p.settings.getSecret().trim() : "";
+        String type = p.settings.getType() != null ? p.settings.getType().name() : "";
+        return host + ":" + p.settings.getPort() + ":" + type + ":" + secret;
     }
 
     public static List<ProxyInfo> parseMtprotoProxies(String text) {
         List<ProxyInfo> result = new ArrayList<>();
-        if (TextUtils.isEmpty(text)) {
-            return result;
-        }
-
-        // Check if entire text is base64 encoded
-        String trimmed = text.trim();
-        if (!trimmed.contains(" ") && !trimmed.contains("\n") && trimmed.length() > 20 && !trimmed.startsWith("http") && !trimmed.startsWith("tg://")) {
-            try {
-                byte[] decoded = Base64.decode(trimmed, Base64.DEFAULT);
-                if (decoded != null && decoded.length > 0) {
-                    String decodedStr = new String(decoded, StandardCharsets.UTF_8);
-                    if (decodedStr.contains("proxy") || decodedStr.contains("secret") || decodedStr.contains(":")) {
-                        text = decodedStr;
-                    }
-                }
-            } catch (Exception ignored) {
+        for (ProxyInfo info : parseProxies(text)) {
+            if (isMtproto(info)) {
+                result.add(info);
             }
         }
-
-        Set<String> seen = new HashSet<>();
-
-        // 1. Regex match tg://proxy?... or https?://t.me/proxy?...
-        Pattern pTg = Pattern.compile("(?:tg://proxy\\?|https?://t\\.me/proxy\\?)([^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE);
-        Matcher mTg = pTg.matcher(text);
-        while (mTg.find()) {
-            try {
-                String fullUrl = mTg.group(0);
-                Uri uri = Uri.parse(fullUrl);
-                String server = uri.getQueryParameter("server");
-                if (TextUtils.isEmpty(server)) {
-                    server = uri.getQueryParameter("host");
-                }
-                String portStr = uri.getQueryParameter("port");
-                String secret = uri.getQueryParameter("secret");
-                if (TextUtils.isEmpty(secret)) {
-                    secret = uri.getQueryParameter("password");
-                }
-                if (!TextUtils.isEmpty(server) && !TextUtils.isEmpty(portStr) && !TextUtils.isEmpty(secret)) {
-                    server = server.trim();
-                    while (server.endsWith(".")) {
-                        server = server.substring(0, server.length() - 1);
-                    }
-                    int port = Integer.parseInt(portStr.trim());
-                    secret = secret.trim();
-                    if (port > 0 && isValidMtprotoSecret(secret)) {
-                        String key = server.toLowerCase() + ":" + port;
-                        if (!seen.contains(key)) {
-                            seen.add(key);
-                            result.add(new ProxyInfo(server, port, "", "", secret));
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-
-        // 2. Regex match direct host:port:secret (at least 22 char secret)
-        Pattern pDirect = Pattern.compile("([a-zA-Z0-9.-]+):(\\d{2,5}):([a-zA-Z0-9_-]{22,})");
-        Matcher mDirect = pDirect.matcher(text);
-        while (mDirect.find()) {
-            try {
-                String server = mDirect.group(1).trim();
-                while (server.endsWith(".")) {
-                    server = server.substring(0, server.length() - 1);
-                }
-                int port = Integer.parseInt(mDirect.group(2).trim());
-                String secret = mDirect.group(3).trim();
-                if (!TextUtils.isEmpty(server) && port > 0 && isValidMtprotoSecret(secret)) {
-                    String key = server.toLowerCase() + ":" + port;
-                    if (!seen.contains(key)) {
-                        seen.add(key);
-                        result.add(new ProxyInfo(server, port, "", "", secret));
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-
         return result;
     }
 
@@ -148,7 +92,7 @@ public class NovagramProxyHelper {
                 byte[] decoded = Base64.decode(trimmed, Base64.DEFAULT);
                 if (decoded != null && decoded.length > 0) {
                     String decodedStr = new String(decoded, StandardCharsets.UTF_8);
-                    if (decodedStr.contains("proxy") || decodedStr.contains("socks") || decodedStr.contains(":")) {
+                    if (decodedStr.contains("proxy") || decodedStr.contains("socks") || decodedStr.contains("secret") || decodedStr.contains(":")) {
                         text = decodedStr;
                     }
                 }
@@ -156,25 +100,66 @@ public class NovagramProxyHelper {
             }
         }
 
+        Set<String> seen = new HashSet<>();
+        // 1. Telegram link URLs anywhere in the text (case-insensitive).
+        Pattern pLink = Pattern.compile("(?:tg://(?:proxy|socks)\\?|https?://t\\.me/(?:proxy|socks)\\?)([^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE);
+        Matcher mLink = pLink.matcher(text);
+        while (mLink.find()) {
+            addParsedProxy(result, seen, parseSingleProxy(mLink.group(0)));
+        }
+
+        // 2. Direct host:port:secret entries embedded in lines with comments etc.
+        Pattern pDirect = Pattern.compile("([a-zA-Z0-9.-]+):(\\d{2,5}):([a-zA-Z0-9_=-]{22,})");
+        Matcher mDirect = pDirect.matcher(text);
+        while (mDirect.find()) {
+            try {
+                String server = mDirect.group(1).trim();
+                while (server.endsWith(".")) {
+                    server = server.substring(0, server.length() - 1);
+                }
+                int port = Integer.parseInt(mDirect.group(2).trim());
+                String secret = mDirect.group(3).trim();
+                if (!TextUtils.isEmpty(server) && isValidPort(port) && isValidMtprotoSecret(secret)
+                        && !server.contains("://") && !server.startsWith("from")) {
+                    ProxyInfo p = new ProxyInfo(server, port, "", "", secret);
+                    addParsedProxy(result, seen, p);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 3. Plain line formats (socks5://..., host:port, host:port:user:pass, etc).
         String[] lines = text.split("[\r\n]+");
         for (String line : lines) {
             line = line.trim();
-            if (line.isEmpty() || line.startsWith("#")) {
+            if (line.isEmpty() || line.startsWith("#") || line.contains("://t.me/") || line.startsWith("tg://")) {
                 continue;
             }
-
             ProxyInfo info = parseSingleProxy(line);
             if (info != null) {
-                result.add(info);
+                addParsedProxy(result, seen, info);
             }
         }
         return result;
     }
 
+    private static void addParsedProxy(List<ProxyInfo> result, Set<String> seen, ProxyInfo info) {
+        if (info == null) {
+            return;
+        }
+        String key = proxyDedupeKey(info);
+        if (key.isEmpty() || seen.contains(key)) {
+            return;
+        }
+        seen.add(key);
+        result.add(info);
+    }
+
     public static ProxyInfo parseSingleProxy(String line) {
         try {
             line = line.trim();
-            if (line.startsWith("tg://proxy?") || line.startsWith("https://t.me/proxy?") || line.startsWith("http://t.me/proxy?")) {
+            String lower = line.toLowerCase(java.util.Locale.ROOT);
+            if (lower.startsWith("tg://proxy?") || lower.startsWith("https://t.me/proxy?") || lower.startsWith("http://t.me/proxy?")) {
                 Uri uri = Uri.parse(line);
                 String server = uri.getQueryParameter("server");
                 if (TextUtils.isEmpty(server)) {
@@ -187,13 +172,16 @@ public class NovagramProxyHelper {
                 }
                 if (!TextUtils.isEmpty(server) && !TextUtils.isEmpty(portStr) && !TextUtils.isEmpty(secret)) {
                     server = server.trim();
-                    if (server.endsWith(".")) {
+                    while (server.endsWith(".")) {
                         server = server.substring(0, server.length() - 1);
                     }
                     int port = Integer.parseInt(portStr.trim());
-                    return new ProxyInfo(server, port, "", "", secret.trim());
+                    String s = secret.trim();
+                    if (!TextUtils.isEmpty(server) && isValidPort(port) && isValidMtprotoSecret(s)) {
+                        return new ProxyInfo(server, port, "", "", s);
+                    }
                 }
-            } else if (line.startsWith("tg://socks?") || line.startsWith("https://t.me/socks?") || line.startsWith("http://t.me/socks?")) {
+            } else if (lower.startsWith("tg://socks?") || lower.startsWith("https://t.me/socks?") || lower.startsWith("http://t.me/socks?")) {
                 Uri uri = Uri.parse(line);
                 String server = uri.getQueryParameter("server");
                 if (TextUtils.isEmpty(server)) {
@@ -204,16 +192,18 @@ public class NovagramProxyHelper {
                 String pass = uri.getQueryParameter("pass");
                 if (!TextUtils.isEmpty(server) && !TextUtils.isEmpty(portStr)) {
                     server = server.trim();
-                    if (server.endsWith(".")) {
+                    while (server.endsWith(".")) {
                         server = server.substring(0, server.length() - 1);
                     }
                     int port = Integer.parseInt(portStr.trim());
-                    return new ProxyInfo(server, port, user != null ? user : "", pass != null ? pass : "", "");
+                    if (!TextUtils.isEmpty(server) && isValidPort(port)) {
+                        return new ProxyInfo(server, port, user != null ? user : "", pass != null ? pass : "", "");
+                    }
                 }
-            } else if (line.startsWith("socks5://") || line.startsWith("socks://")) {
+            } else if (lower.startsWith("socks5://") || lower.startsWith("socks://")) {
                 Uri uri = Uri.parse(line);
                 String host = uri.getHost();
-                if (host != null && host.endsWith(".")) {
+                while (host != null && host.endsWith(".")) {
                     host = host.substring(0, host.length() - 1);
                 }
                 int port = uri.getPort();
@@ -227,7 +217,7 @@ public class NovagramProxyHelper {
                         pass = URLDecoder.decode(up[1], "UTF-8");
                     }
                 }
-                if (!TextUtils.isEmpty(host) && port > 0) {
+                if (!TextUtils.isEmpty(host) && isValidPort(port)) {
                     return new ProxyInfo(host, port, user, pass, "");
                 }
             } else {
@@ -235,30 +225,34 @@ public class NovagramProxyHelper {
                 String[] parts = line.split(":");
                 if (parts.length == 3) {
                     String host = parts[0].trim();
-                    if (host.endsWith(".")) {
+                    while (host.endsWith(".")) {
                         host = host.substring(0, host.length() - 1);
                     }
                     int port = Integer.parseInt(parts[1].trim());
                     String secret = parts[2].trim();
-                    if (!TextUtils.isEmpty(host) && port > 0 && isValidMtprotoSecret(secret)) {
+                    if (!TextUtils.isEmpty(host) && isValidPort(port) && isValidMtprotoSecret(secret)) {
                         return new ProxyInfo(host, port, "", "", secret);
                     }
                 } else if (parts.length == 2) {
                     String host = parts[0].trim();
-                    if (host.endsWith(".")) {
+                    while (host.endsWith(".")) {
                         host = host.substring(0, host.length() - 1);
                     }
                     int port = Integer.parseInt(parts[1].trim());
-                    return new ProxyInfo(host, port, "", "", "");
+                    if (!TextUtils.isEmpty(host) && isValidPort(port)) {
+                        return new ProxyInfo(host, port, "", "", "");
+                    }
                 } else if (parts.length == 4) {
                     String host = parts[0].trim();
-                    if (host.endsWith(".")) {
+                    while (host.endsWith(".")) {
                         host = host.substring(0, host.length() - 1);
                     }
                     int port = Integer.parseInt(parts[1].trim());
                     String user = parts[2].trim();
                     String pass = parts[3].trim();
-                    return new ProxyInfo(host, port, user, pass, "");
+                    if (!TextUtils.isEmpty(host) && isValidPort(port)) {
+                        return new ProxyInfo(host, port, user, pass, "");
+                    }
                 }
             }
         } catch (Exception ignored) {
@@ -296,11 +290,12 @@ public class NovagramProxyHelper {
         if (p == null || TextUtils.isEmpty(p.settings.getAddress())) {
             return "";
         }
-        String addr = p.settings.getAddress().trim().toLowerCase();
+        String addr = p.settings.getAddress().trim().toLowerCase(java.util.Locale.ROOT);
         while (addr.endsWith(".")) {
             addr = addr.substring(0, addr.length() - 1);
         }
-        return addr + ":" + p.settings.getPort();
+        String type = p.settings.getType() != null ? p.settings.getType().name() : "";
+        return addr + ":" + p.settings.getPort() + ":" + type;
     }
 
     public static int deduplicateProxies() {
@@ -316,7 +311,7 @@ public class NovagramProxyHelper {
         ProxyInfo newCurrent = SharedConfig.currentProxy;
 
         for (ProxyInfo p : SharedConfig.proxyList) {
-            if (p == null || TextUtils.isEmpty(p.settings.getAddress()) || p.settings.getPort() <= 0) {
+            if (p == null || TextUtils.isEmpty(p.settings.getAddress()) || !isValidPort(p.settings.getPort())) {
                 removed++;
                 modified = true;
                 continue;
@@ -409,10 +404,6 @@ public class NovagramProxyHelper {
         SharedConfig.saveConfig();
     }
 
-    public static int deleteUnavailableProxies() {
-        return deleteUnavailableProxies(DELETE_MODE_ANY);
-    }
-
     public static int deleteUnavailableProxies(int mode) {
         List<ProxyInfo> toRemove = new ArrayList<>();
         boolean wifi = isWifi();
@@ -444,10 +435,6 @@ public class NovagramProxyHelper {
         return toRemove.size();
     }
 
-    public static ProxyInfo findBestProxy() {
-        return findBestProxyForNetwork(isWifi());
-    }
-
     public static ProxyInfo findBestProxyForNetwork(boolean isWifi) {
         ProxyInfo best = null;
         long bestPing = Long.MAX_VALUE;
@@ -473,16 +460,29 @@ public class NovagramProxyHelper {
         boolean wifi = isWifi();
         ProxyInfo current = SharedConfig.currentProxy;
         if (current != null) {
-            boolean currentAlive = wifi ? (current.availableWifi || current.pingWifi > 0) : (current.availableMobile || current.pingMobile > 0);
-            if (!currentAlive && (wifi ? current.pingWifi <= 0 : current.pingMobile <= 0)) {
-                ProxyInfo best = findBestProxyForNetwork(wifi);
-                if (best != null && best != current) {
-                    SharedConfig.currentProxy = best;
-                    ConnectionsManager.setProxySettings(true, best.settings);
-                    SharedConfig.saveProxyList();
-                    return best;
-                }
+            if (current.pinned) {
+                return null;
             }
+            // Per-network availability is not persisted in proxy_list, so after a restart
+            // availableWifi/pingWifi are always zero. Do not treat that as "dead" and replace
+            // the user's working proxy with a random low-ping entry from an old scan.
+            boolean currentAlive = wifi
+                    ? (current.availableWifi || current.pingWifi > 0 || current.available || current.ping > 0)
+                    : (current.availableMobile || current.pingMobile > 0 || current.available || current.ping > 0);
+            if (currentAlive) {
+                return null;
+            }
+        }
+        ProxyInfo best = findBestProxyForNetwork(wifi);
+        if (best != null && best != current) {
+            SharedConfig.currentProxy = best;
+            android.content.SharedPreferences.Editor editor = org.telegram.messenger.MessagesController.getGlobalMainSettings().edit();
+            editor.putBoolean("proxy_enabled", true);
+            best.settings.toSharedPreferences(editor);
+            editor.apply();
+            ConnectionsManager.setProxySettings(true, best.settings);
+            SharedConfig.saveProxyList();
+            return best;
         }
         return null;
     }

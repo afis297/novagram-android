@@ -1,8 +1,5 @@
 package org.telegram.novagram;
 
-import android.content.Intent;
-import android.content.IntentFilter;
-
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
@@ -21,6 +18,7 @@ import org.telegram.tgnet.TLRPC;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,22 +32,25 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class NovagramOfflinePreloader {
 
     private static final int MAX_BACKGROUND_DIALOGS = 40;
-    private static final long BACKGROUND_SYNC_COOLDOWN_MS = 60_000L;
-    /** Same pass, but on battery: downloads are what drains the phone, so give it more slack. */
-    private static final long BACKGROUND_SYNC_COOLDOWN_BATTERY_MS = 10 * 60_000L;
-    /**
-     * Minimum number of cached messages for a chat to count as fully synced. A chat holding only a
-     * handful of messages (e.g. the one or two that arrived live) must still be preloaded.
-     */
+    private static final long BACKGROUND_SYNC_INTERVAL_MIN_MS = 60_000L;
     private static final long REQUEST_TIMEOUT_SECONDS = 45;
     private static final int MAX_CONSECUTIVE_TIMEOUTS = 3;
-    private static final int MIN_SYNCED_HISTORY_DEPTH = 30;
     /**
      * Upper bound for photos queued per chat. Each photo is ~100 KB, so an uncapped run over a
      * 10000-message chat would queue thousands of downloads with PRIORITY_LOW and starve the queue.
      * Kept at 2000 so a chat with ~2000 unread still gets all of its recent photos.
      */
     private static final int MAX_PHOTOS_PER_CHAT = 2000;
+    /**
+     * Background preloads are capped lower than manual ones so one automatic pass cannot fill the
+     * whole cache, but high enough to cover a typical media-heavy chat (was 80, which left almost
+     * all photos undownloaded offline).
+     */
+    private static final int MAX_BACKGROUND_PHOTOS_PER_CHAT = 400;
+    /** Upper bound for chat/sender avatars queued per preload run so one huge chat cannot flood FileLoader. */
+    private static final int MAX_AVATARS_PER_RUN = 250;
+    /** Tracking map cap (each media is stored under its attach name and location key). */
+    private static final int MAX_PENDING_PHOTO_ENTRIES = 40000;
     /**
      * Read history kept behind the unread block. The user asked for "no more than 100 read
      * messages": everything unread is downloaded, and only this many already-read messages sit
@@ -68,12 +69,39 @@ public class NovagramOfflinePreloader {
         return instance;
     }
 
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    // User-triggered preloads must not sit behind background sync for dozens of chats.
-    private final ExecutorService manualExecutor = Executors.newSingleThreadExecutor();
-    private final ConcurrentHashMap<Long, PreloadTask> activeTasks = new ConcurrentHashMap<>();
-    private final AtomicBoolean backgroundSyncScheduled = new AtomicBoolean(false);
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "NovagramOfflineBackground");
+        t.setDaemon(true);
+        return t;
+    });
+    // User-triggered preloads must not sit behind background sync for dozens of chats. The pool has
+    // one thread per configurable parallel slot; acquireManualSlot() gates how many run at once.
+    private final ExecutorService manualExecutor = Executors.newFixedThreadPool(
+            NovagramOfflineCache.MANUAL_PARALLEL_CHATS_UPPER_BOUND, r -> {
+                Thread t = new Thread(r, "NovagramOfflineManual");
+                t.setDaemon(true);
+                return t;
+            });
+    private final Object manualGate = new Object();
+    private int manualActiveCount;
+    private final Set<String> preloadedAvatars = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, PreloadTask> activeTasks = new ConcurrentHashMap<>();
+    private final Set<Integer> backgroundSyncAccounts = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<Integer, Integer> emptyDialogRetries = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Long> lastBackgroundSyncTime = new ConcurrentHashMap<>();
+    private final Set<Integer> backgroundSyncScheduled = ConcurrentHashMap.newKeySet();
+
+    private static String taskKey(int account, long dialogId) {
+        return account + "_" + dialogId;
+    }
+
+    private static boolean isE2eeDialog(int account, long dialogId) {
+        if (dialogId <= 0) {
+            return false;
+        }
+        long ownerId = UserConfig.getInstance(account).getClientUserId();
+        return org.telegram.novagram.NovagramE2EE.isE2EEActive(ownerId, dialogId);
+    }
 
     /**
      * Photos are downloaded asynchronously, so their path is unknown while the snapshot is written.
@@ -89,19 +117,39 @@ public class NovagramOfflinePreloader {
         final int w;
         final int h;
         final boolean isDoc;
+        final String primaryKey;
+        final String altKey;
+        final TLRPC.PhotoSize photoSize;
+        final TLRPC.Document document;
 
-        PendingPhoto(int account, long dialogId, int messageId, int w, int h) {
-            this(account, dialogId, messageId, w, h, false);
-        }
-
-        PendingPhoto(int account, long dialogId, int messageId, int w, int h, boolean isDoc) {
+        PendingPhoto(int account, long dialogId, int messageId, int w, int h, boolean isDoc, String primaryKey, String altKey, TLRPC.PhotoSize photoSize, TLRPC.Document document) {
             this.account = account;
             this.dialogId = dialogId;
             this.messageId = messageId;
             this.w = w;
             this.h = h;
             this.isDoc = isDoc;
+            this.primaryKey = primaryKey;
+            this.altKey = altKey;
+            this.photoSize = photoSize;
+            this.document = document;
         }
+    }
+
+    private PendingPhoto takePendingPhoto(String fileName) {
+        if (fileName == null) return null;
+        PendingPhoto pending = pendingPhotos.remove(fileName);
+        if (pending == null) {
+            String unscoped = stripServerScope(fileName);
+            if (unscoped != null) {
+                pending = pendingPhotos.remove(unscoped);
+            }
+        }
+        if (pending != null) {
+            if (pending.primaryKey != null) pendingPhotos.remove(pending.primaryKey, pending);
+            if (pending.altKey != null) pendingPhotos.remove(pending.altKey, pending);
+        }
+        return pending;
     }
 
     /**
@@ -114,54 +162,51 @@ public class NovagramOfflinePreloader {
         if (!photoListenerAccounts.add(account)) {
             return;
         }
-        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(account).addObserver(new NotificationCenter.NotificationCenterDelegate() {
-            @Override
-            public void didReceivedNotification(int id, int notifyingAccount, Object... args) {
-                if (id != NotificationCenter.fileLoaded || args == null || args.length < 2) {
-                    return;
-                }
-                if (!(args[0] instanceof String)) {
-                    return;
-                }
-                String fileName = (String) args[0];
-                PendingPhoto pending = pendingPhotos.remove(fileName);
-                if (pending == null) {
-                    // FileLoader downloads photo locations under a per-server scoped name
-                    // ("<volume>_<local>_s<hash>.jpg", see scopedFileLocationName), while the
-                    // preloader queued the plain "<volume>_<local>.jpg". Without this fallback the
-                    // path of every freshly downloaded photo was dropped and offline bubbles stayed
-                    // empty.
-                    String unscoped = stripServerScope(fileName);
-                    if (unscoped != null) {
-                        pending = pendingPhotos.remove(unscoped);
+        AndroidUtilities.runOnUIThread(() -> {
+            NotificationCenter.NotificationCenterDelegate delegate = new NotificationCenter.NotificationCenterDelegate() {
+                @Override
+                public void didReceivedNotification(int id, int notifyingAccount, Object... args) {
+                    if (args == null || args.length == 0 || !(args[0] instanceof String)) {
+                        return;
+                    }
+                    String fileName = (String) args[0];
+                    if (id == NotificationCenter.fileLoadFailed) {
+                        takePendingPhoto(fileName);
+                        return;
+                    }
+                    if (id != NotificationCenter.fileLoaded || args.length < 2) {
+                        return;
+                    }
+                    PendingPhoto pending = takePendingPhoto(fileName);
+                    if (pending == null) {
+                        return;
+                    }
+                    File file = null;
+                    if (args[1] instanceof File) {
+                        file = (File) args[1];
+                    } else if (args[1] instanceof String) {
+                        file = new File((String) args[1]);
+                    }
+                    if (file == null || !file.exists()) {
+                        return;
+                    }
+                    if (BuildVars.LOGS_ENABLED) {
+                        FileLog.d("NovagramOffline: fileLoaded dialog=" + pending.dialogId + " msg=" + pending.messageId + " isDoc=" + pending.isDoc + " path=" + file.getAbsolutePath());
+                    }
+                    if (pending.isDoc) {
+                        NovagramOfflineCache.getInstance().updateDocPathAsync(
+                                pending.account, pending.dialogId, pending.messageId,
+                                file.getAbsolutePath(), pending.w, pending.h);
+                    } else {
+                        NovagramOfflineCache.getInstance().updatePhotoPathAsync(
+                                pending.account, pending.dialogId, pending.messageId,
+                                file.getAbsolutePath(), pending.w, pending.h);
                     }
                 }
-                if (pending == null) {
-                    return;
-                }
-                File file = null;
-                if (args[1] instanceof File) {
-                    file = (File) args[1];
-                } else if (args[1] instanceof String) {
-                    file = new File((String) args[1]);
-                }
-                if (file == null || !file.exists()) {
-                    return;
-                }
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("NovagramOffline: fileLoaded dialog=" + pending.dialogId + " msg=" + pending.messageId + " isDoc=" + pending.isDoc + " path=" + file.getAbsolutePath());
-                }
-                if (pending.isDoc) {
-                    NovagramOfflineCache.getInstance().updateDocPathAsync(
-                            pending.account, pending.dialogId, pending.messageId,
-                            file.getAbsolutePath(), pending.w, pending.h);
-                } else {
-                    NovagramOfflineCache.getInstance().updatePhotoPathAsync(
-                            pending.account, pending.dialogId, pending.messageId,
-                            file.getAbsolutePath(), pending.w, pending.h);
-                }
-            }
-        }, NotificationCenter.fileLoaded));
+            };
+            NotificationCenter.getInstance(account).addObserver(delegate, NotificationCenter.fileLoaded);
+            NotificationCenter.getInstance(account).addObserver(delegate, NotificationCenter.fileLoadFailed);
+        });
     }
 
     /**
@@ -197,17 +242,138 @@ public class NovagramOfflinePreloader {
      * snapshot once FileLoader finishes. Used by the live cache path (NovagramOfflineCache), which
      * used to queue downloads without ever recording their paths.
      */
-    public void trackMediaDownload(int account, long dialogId, int messageId, String attachFileName, String locationKey, boolean isDoc, int w, int h) {
+    public void trackMediaDownload(int account, long dialogId, int messageId, String attachFileName, String locationKey, boolean isDoc, int w, int h, TLRPC.PhotoSize photoSize, TLRPC.Document document) {
         if (messageId <= 0) {
             return;
         }
         ensurePhotoListener(account);
-        PendingPhoto pending = new PendingPhoto(account, dialogId, messageId, w, h, isDoc);
-        if (attachFileName != null && !attachFileName.isEmpty()) {
-            pendingPhotos.put(attachFileName, pending);
+        if (pendingPhotos.size() > MAX_PENDING_PHOTO_ENTRIES) {
+            // Do not cancel queued downloads when the tracking map grows: one manual preload queues
+            // up to 2000 media (two keys each), and the old size>2000 cancel aborted the whole batch.
+            // Evict tracking entries instead; the files keep downloading, only their late path patch
+            // is skipped for the evicted entries.
+            int remove = pendingPhotos.size() - MAX_PENDING_PHOTO_ENTRIES / 2;
+            for (Map.Entry<String, PendingPhoto> entry : pendingPhotos.entrySet()) {
+                if (remove-- <= 0) {
+                    break;
+                }
+                pendingPhotos.remove(entry.getKey(), entry.getValue());
+            }
         }
-        if (locationKey != null && !locationKey.isEmpty()) {
-            pendingPhotos.put(locationKey, pending);
+        String pKey = (attachFileName != null && !attachFileName.isEmpty()) ? attachFileName : null;
+        String aKey = (locationKey != null && !locationKey.isEmpty()) ? locationKey : null;
+        if (pKey == null && aKey == null) {
+            return;
+        }
+        PendingPhoto pending = new PendingPhoto(account, dialogId, messageId, w, h, isDoc, pKey, aKey, photoSize, document);
+        if (pKey != null) {
+            pendingPhotos.put(pKey, pending);
+        }
+        if (aKey != null) {
+            pendingPhotos.put(aKey, pending);
+        }
+    }
+
+    /** Stops all queued offline-cache media downloads (photo/GIF/sticker). */
+    public void cancelPendingMediaDownloads() {
+        cancelPendingMediaDownloads(false);
+    }
+
+    private void cancelPendingMediaDownloads(boolean keepManual) {
+        if (pendingPhotos.isEmpty()) {
+            return;
+        }
+        final List<PendingPhoto> unique = new ArrayList<>(new HashSet<>(pendingPhotos.values()));
+        for (PendingPhoto pending : unique) {
+            if (keepManual) {
+                PreloadTask active = activeTasks.get(taskKey(pending.account, pending.dialogId));
+                if (active != null && active.manual && !active.cancelled.get()) {
+                    continue;
+                }
+            }
+            if (pending.primaryKey != null) {
+                pendingPhotos.remove(pending.primaryKey, pending);
+            }
+            if (pending.altKey != null) {
+                pendingPhotos.remove(pending.altKey, pending);
+            }
+            try {
+                final FileLoader loader = FileLoader.getInstance(pending.account);
+                if (pending.document != null) {
+                    loader.cancelLoadFile(pending.document);
+                }
+                if (pending.photoSize != null) {
+                    loader.cancelLoadFile(pending.photoSize);
+                }
+                if (pending.primaryKey != null) {
+                    loader.cancelLoadFile(pending.primaryKey);
+                }
+                if (pending.altKey != null) {
+                    loader.cancelLoadFile(pending.altKey);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * Cancels automatic background preloads when the app leaves the foreground (the local proxy
+     * is stopped at the same time), so no requests stay queued while the app is not in use.
+     * User-triggered manual preloads are left alone.
+     */
+    public void cancelBackgroundPreloads() {
+        final List<String> keys = new ArrayList<>(activeTasks.keySet());
+        for (String key : keys) {
+            PreloadTask task = activeTasks.get(key);
+            if (task == null || task.manual) {
+                continue;
+            }
+            activeTasks.remove(key, task);
+            task.cancelled.set(true);
+            int token = task.requestToken;
+            if (token != 0) {
+                try {
+                    ConnectionsManager.getInstance(task.account).cancelRequest(token, true);
+                } catch (Throwable ignored) {
+                }
+            }
+            Thread worker = task.workerThread;
+            if (worker != null) {
+                worker.interrupt();
+            }
+        }
+        backgroundSyncAccounts.clear();
+        // Keep media queued by user-requested manual preloads: only background work was cancelled.
+        cancelPendingMediaDownloads(true);
+        NovagramOfflineCache.getInstance().flushPendingWritesAsync();
+    }
+
+    public void onScreenOff() {
+        // Background offline preloads are controlled by the user-selected frequency setting,
+        // not by the charging or screen state.
+    }
+
+    /** Acquires a manual parallel slot. Returns false when the task was cancelled while waiting. */
+    private boolean acquireManualSlot(PreloadTask task) throws InterruptedException {
+        synchronized (manualGate) {
+            while (!task.cancelled.get()) {
+                int max = NovagramOfflineCache.getInstance().getManualParallelChats();
+                if (manualActiveCount < max) {
+                    manualActiveCount++;
+                    return true;
+                }
+                manualGate.wait(500);
+            }
+            return false;
+        }
+    }
+
+    private void releaseManualSlot() {
+        synchronized (manualGate) {
+            if (manualActiveCount > 0) {
+                manualActiveCount--;
+            }
+            manualGate.notifyAll();
         }
     }
 
@@ -230,6 +396,8 @@ public class NovagramOfflinePreloader {
         public final int stopAtMsgId;
         public final AtomicBoolean cancelled = new AtomicBoolean(false);
         public volatile int requestToken = 0;
+        public volatile Thread workerThread = null;
+        public volatile boolean started = false;
         /** True for user-requested preloads: those must not be paused by battery-saving guards. */
         public final boolean manual;
 
@@ -251,12 +419,20 @@ public class NovagramOfflinePreloader {
     }
 
     public boolean isPreloading(long dialogId) {
-        PreloadTask task = activeTasks.get(dialogId);
+        return isPreloading(UserConfig.selectedAccount, dialogId);
+    }
+
+    public boolean isPreloading(int account, long dialogId) {
+        PreloadTask task = activeTasks.get(taskKey(account, dialogId));
         return task != null && !task.cancelled.get();
     }
 
     public String getStatus(long dialogId) {
-        PreloadTask task = activeTasks.get(dialogId);
+        return getStatus(UserConfig.selectedAccount, dialogId);
+    }
+
+    public String getStatus(int account, long dialogId) {
+        PreloadTask task = activeTasks.get(taskKey(account, dialogId));
         if (task != null && !task.cancelled.get()) {
             return task.loadedCount + " / " + task.targetCount;
         }
@@ -278,28 +454,52 @@ public class NovagramOfflinePreloader {
         }
     }
 
-    /** Currently running preloads, newest state first order is not guaranteed. */
+    /** Currently running preloads, running tasks first, then queued ones. */
     public ArrayList<TaskSnapshot> getActiveTasksSnapshot() {
-        ArrayList<TaskSnapshot> result = new ArrayList<>();
-        for (Map.Entry<Long, PreloadTask> entry : activeTasks.entrySet()) {
+        ArrayList<PreloadTask> tasks = new ArrayList<>();
+        for (Map.Entry<String, PreloadTask> entry : activeTasks.entrySet()) {
             PreloadTask task = entry.getValue();
             if (task == null || task.cancelled.get()) {
                 continue;
             }
+            tasks.add(task);
+        }
+        Collections.sort(tasks, (a, b) -> {
+            if (a.started != b.started) {
+                return a.started ? -1 : 1;
+            }
+            int byLoaded = Integer.compare(b.loadedCount, a.loadedCount);
+            if (byLoaded != 0) {
+                return byLoaded;
+            }
+            return Long.compare(a.dialogId, b.dialogId);
+        });
+        ArrayList<TaskSnapshot> result = new ArrayList<>(tasks.size());
+        for (int i = 0; i < tasks.size(); i++) {
+            PreloadTask task = tasks.get(i);
             result.add(new TaskSnapshot(task.dialogId, task.account, task.loadedCount, task.targetCount));
         }
         return result;
     }
 
     public void cancelPreload(long dialogId) {
-        PreloadTask task = activeTasks.get(dialogId);
+        cancelPreload(UserConfig.selectedAccount, dialogId);
+    }
+
+    public void cancelPreload(int account, long dialogId) {
+        String key = taskKey(account, dialogId);
+        PreloadTask task = activeTasks.get(key);
         if (task != null) {
             task.cancelled.set(true);
             int requestToken = task.requestToken;
             if (requestToken != 0) {
                 ConnectionsManager.getInstance(task.account).cancelRequest(requestToken, true);
             }
-            activeTasks.remove(dialogId, task);
+            Thread t = task.workerThread;
+            if (t != null) {
+                t.interrupt();
+            }
+            activeTasks.remove(key, task);
         }
     }
 
@@ -329,7 +529,9 @@ public class NovagramOfflinePreloader {
     }
 
     public void startPreload(long dialogId, int account) {
-        if (isPreloading(dialogId)) {
+        NovagramOfflineCache cache = NovagramOfflineCache.getInstance();
+        if (dialogId == 0 || !cache.isChatOptedIn(dialogId)
+                || isPreloading(account, dialogId) || isE2eeDialog(account, dialogId)) {
             return;
         }
         TLRPC.Dialog dialog = MessagesController.getInstance(account).dialogs_dict.get(dialogId);
@@ -338,17 +540,43 @@ public class NovagramOfflinePreloader {
         // Starting at 0 (the newest message) and walking back gives exactly the unread messages plus
         // READ_TAIL_MESSAGES read ones, which is what the user asked for.
         int unread = effectiveUnreadCount(account, dialog);
-        final int chatLimit = NovagramOfflineCache.getInstance().getLimitMessagesPerChat();
-        int keepRead = NovagramOfflineCache.getInstance().getKeepReadMessages();
+        final int chatLimit = cache.getLimitMessagesPerChat();
+        int keepRead = cache.getKeepReadMessages();
         int target = unread + (keepRead > 0 ? keepRead : READ_TAIL_MESSAGES);
         // Never fetch more history than the cache will actually keep: saveMessages() truncates the
         // snapshot to the per-chat message limit, so a larger target only wasted traffic.
         target = Math.min(target, chatLimit);
 
         PreloadTask task = new PreloadTask(dialogId, account, target, 0, true);
-        activeTasks.put(dialogId, task);
+        final String key = taskKey(account, dialogId);
+        PreloadTask existing = activeTasks.putIfAbsent(key, task);
+        if (existing != null) {
+            if (!existing.cancelled.get() || !activeTasks.replace(key, existing, task)) {
+                return;
+            }
+        }
 
-        manualExecutor.execute(() -> runPreload(task));
+        manualExecutor.execute(() -> {
+            boolean acquired = false;
+            try {
+                try {
+                    acquired = acquireManualSlot(task);
+                } catch (InterruptedException e) {
+                    task.cancelled.set(true);
+                    Thread.interrupted();
+                }
+                if (!acquired) {
+                    activeTasks.remove(key, task);
+                    notifyComplete(dialogId, task.loadedCount);
+                    return;
+                }
+                runPreload(task);
+            } finally {
+                if (acquired) {
+                    releaseManualSlot();
+                }
+            }
+        });
     }
 
     public void startPreloadAll(int account) {
@@ -376,8 +604,9 @@ public class NovagramOfflinePreloader {
                 if (queued >= MAX_PRELOAD_ALL_DIALOGS) {
                     break;
                 }
-                if (dialog != null && dialog.id != 0 && !DialogObject.isEncryptedDialog(dialog.id) && cache.isChatOptedIn(dialog.id)) {
-                    if (isPreloading(dialog.id)) {
+                if (dialog != null && dialog.id != 0 && !DialogObject.isEncryptedDialog(dialog.id)
+                        && !isE2eeDialog(account, dialog.id) && cache.isChatOptedIn(dialog.id)) {
+                    if (isPreloading(account, dialog.id)) {
                         continue;
                     }
                     startPreload(dialog.id, account);
@@ -408,6 +637,16 @@ public class NovagramOfflinePreloader {
         }, 5000);
     }
 
+    private void scheduleBackgroundSyncAt(int account, long delayMs) {
+        if (delayMs <= 0 || !backgroundSyncScheduled.add(account)) {
+            return;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            backgroundSyncScheduled.remove(account);
+            scheduleBackgroundSync(account);
+        }, delayMs);
+    }
+
     public void scheduleBackgroundSync(int account) {
         if (!UserConfig.getInstance(account).isClientActivated()) {
             return;
@@ -419,22 +658,23 @@ public class NovagramOfflinePreloader {
         if (cache.isOnlyWifi() && !NovagramProxyHelper.isWifi()) {
             return;
         }
-        // Preloading is pure background work: with the screen off and the phone unplugged it only
-        // burns battery and mobile traffic, and the user cannot see any of the result. The sync is
-        // retried on the next trigger (screen on, charger, new message, reconnect).
-        if (isScreenOffAndDischarging()) {
+        // Frequency is user-configurable in offline settings; 0 means manual-only mode.
+        final int intervalMinutes = cache.getBackgroundSyncIntervalMinutes();
+        if (intervalMinutes <= 0) {
             return;
         }
+        final long intervalMs = Math.max(
+                BACKGROUND_SYNC_INTERVAL_MIN_MS,
+                intervalMinutes * 60_000L);
         Long lastTime = lastBackgroundSyncTime.get(account);
-        long cooldown = BACKGROUND_SYNC_COOLDOWN_MS;
-        if (!isCharging()) {
-            // On battery the pass is much cheaper: the download itself is what drains the phone.
-            cooldown = BACKGROUND_SYNC_COOLDOWN_BATTERY_MS;
+        if (lastTime != null) {
+            final long elapsed = System.currentTimeMillis() - lastTime;
+            if (elapsed < intervalMs) {
+                scheduleBackgroundSyncAt(account, intervalMs - elapsed);
+                return;
+            }
         }
-        if (lastTime != null && System.currentTimeMillis() - lastTime < cooldown) {
-            return;
-        }
-        if (!backgroundSyncScheduled.compareAndSet(false, true)) {
+        if (!backgroundSyncAccounts.add(account)) {
             return;
         }
 
@@ -442,12 +682,14 @@ public class NovagramOfflinePreloader {
             try {
                 ArrayList<TLRPC.Dialog> allDialogs = MessagesController.getInstance(account).getAllDialogs();
                 if (allDialogs == null || allDialogs.isEmpty()) {
-                    backgroundSyncScheduled.set(false);
-                    // The app can request sync before dialogs finish loading during startup. Retry
-                    // once later rather than silently leaving the offline cache empty for the session.
-                    AndroidUtilities.runOnUIThread(() -> scheduleBackgroundSync(account), 5000);
+                    backgroundSyncAccounts.remove(account);
+                    int retries = emptyDialogRetries.merge(account, 1, Integer::sum);
+                    if (retries <= 5) {
+                        AndroidUtilities.runOnUIThread(() -> scheduleBackgroundSync(account), 5000L * retries);
+                    }
                     return;
                 }
+                emptyDialogRetries.remove(account);
                 final List<TLRPC.Dialog> snapshot = new ArrayList<>(allDialogs);
                 executor.execute(() -> runBackgroundSync(account, snapshot));
                 // Trim read tails on every sync pass: chats that are already "fully synced" skip
@@ -457,42 +699,10 @@ public class NovagramOfflinePreloader {
                 // read marker had not moved since the last pass.
                 NovagramOfflineCache.getInstance().trimReadTailsThrottled(account);
             } catch (Throwable t) {
-                backgroundSyncScheduled.set(false);
+                backgroundSyncAccounts.remove(account);
                 FileLog.e(t);
             }
         });
-    }
-
-    private static volatile boolean cachedCharging = false;
-    private static volatile long cachedChargingTime;
-
-    /** Charging state, cached for a minute: reading it costs a sticky-broadcast binder call. */
-    static boolean isCharging() {
-        long now = System.currentTimeMillis();
-        if (now - cachedChargingTime < 60_000L) {
-            return cachedCharging;
-        }
-        boolean charging = false;
-        try {
-            Intent status = ApplicationLoader.applicationContext.registerReceiver(
-                    null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (status != null) {
-                int plugged = status.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
-                int level = status.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
-                int scale = status.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
-                // Treat "practically full" as charging: preloading then costs nothing.
-                charging = plugged != 0 || (level > 0 && scale > 0 && level >= scale * 0.95f);
-            }
-        } catch (Throwable ignore) {
-        }
-        cachedCharging = charging;
-        cachedChargingTime = now;
-        return charging;
-    }
-
-    /** True when the screen is off and the phone is on battery, i.e. background work is wasted. */
-    private static boolean isScreenOffAndDischarging() {
-        return !ApplicationLoader.isScreenOn && !isCharging();
     }
 
     private void runBackgroundSync(int account, List<TLRPC.Dialog> dialogs) {
@@ -500,7 +710,8 @@ public class NovagramOfflinePreloader {
             NovagramOfflineCache cache = NovagramOfflineCache.getInstance();
             List<TLRPC.Dialog> prioritized = new ArrayList<>();
             for (TLRPC.Dialog d : dialogs) {
-                if (d == null || d.id == 0 || DialogObject.isEncryptedDialog(d.id) || !cache.isChatOptedIn(d.id)) {
+                if (d == null || d.id == 0 || DialogObject.isEncryptedDialog(d.id)
+                        || isE2eeDialog(account, d.id) || !cache.isChatOptedIn(d.id)) {
                     continue;
                 }
                 if (d.unread_count > 0) {
@@ -508,7 +719,8 @@ public class NovagramOfflinePreloader {
                 }
             }
             for (TLRPC.Dialog d : dialogs) {
-                if (d == null || d.id == 0 || DialogObject.isEncryptedDialog(d.id) || !cache.isChatOptedIn(d.id)) {
+                if (d == null || d.id == 0 || DialogObject.isEncryptedDialog(d.id)
+                        || isE2eeDialog(account, d.id) || !cache.isChatOptedIn(d.id)) {
                     continue;
                 }
                 if (d.unread_count <= 0) {
@@ -527,12 +739,11 @@ public class NovagramOfflinePreloader {
                 if (cache.isOnlyWifi() && !NovagramProxyHelper.isWifi()) {
                     break;
                 }
-                // Stop mid-pass if the screen went off on battery: the user sees nothing, and the
-                // remaining dialogs will be picked up on the next trigger.
-                if (isScreenOffAndDischarging()) {
+                if (cache.getBackgroundSyncIntervalMinutes() <= 0) {
+                    // Switched to manual-only while this pass was running.
                     break;
                 }
-                if (isPreloading(dialog.id)) {
+                if (isPreloading(account, dialog.id)) {
                     continue;
                 }
 
@@ -541,10 +752,8 @@ public class NovagramOfflinePreloader {
                 int target = effectiveUnread + (keepRead > 0 ? keepRead : READ_TAIL_MESSAGES);
                 target = Math.min(target, cache.getLimitMessagesPerChat());
 
-                int lastSynced = cache.getLastSyncedMessageId(account, dialog.id);
-                int neededDepth = Math.max(MIN_SYNCED_HISTORY_DEPTH, Math.min(effectiveUnread, cache.getLimitMessagesPerChat()));
-                if (dialog.top_message > 0 && lastSynced >= dialog.top_message
-                        && cache.getCachedMessageCount(account, dialog.id) >= neededDepth) {
+                int lastSynced = cache.getSyncedTopMessageId(account, dialog.id);
+                if (dialog.top_message > 0 && lastSynced >= dialog.top_message) {
                     continue;
                 }
                 // stopAtMsgId is intentionally 0: history is always fetched newest-first from
@@ -553,17 +762,26 @@ public class NovagramOfflinePreloader {
                 // roughly one page of history instead of the requested depth). The loop already
                 // terminates on targetCount, an empty response or the network going away.
                 PreloadTask task = new PreloadTask(dialog.id, account, target, 0);
-                activeTasks.put(dialog.id, task);
+                final String key = taskKey(account, dialog.id);
+                PreloadTask existing = activeTasks.putIfAbsent(key, task);
+                if (existing != null && (!existing.cancelled.get() || !activeTasks.replace(key, existing, task))) {
+                    continue;
+                }
                 runPreload(task);
                 syncedCount++;
-                Thread.sleep(250);
+                final int intervalMin = cache.getBackgroundSyncIntervalMinutes();
+                Thread.sleep(intervalMin >= 180 ? 1500L : (intervalMin >= 60 ? 1000L : 600L));
             }
             lastBackgroundSyncTime.put(account, System.currentTimeMillis());
         } catch (InterruptedException ignored) {
         } catch (Throwable t) {
             FileLog.e(t);
         } finally {
-            backgroundSyncScheduled.set(false);
+            backgroundSyncAccounts.remove(account);
+            final int intervalMin = NovagramOfflineCache.getInstance().getBackgroundSyncIntervalMinutes();
+            if (intervalMin > 0) {
+                scheduleBackgroundSyncAt(account, Math.max(BACKGROUND_SYNC_INTERVAL_MIN_MS, intervalMin * 60_000L));
+            }
         }
     }
 
@@ -597,6 +815,54 @@ public class NovagramOfflinePreloader {
         return peer;
     }
 
+    /**
+     * Queues a small chat/user avatar download into FileLoader's cache dir. The avatar renderer
+     * (ImageLoader) resolves avatars from the same MEDIA_DIR_CACHE/<key>.jpg file, so once downloaded
+     * here the chat list/header rows show real avatars offline instead of the placeholder.
+     */
+    private boolean preloadAvatar(int account, org.telegram.tgnet.TLObject peer) {
+        if (peer == null) {
+            return false;
+        }
+        long peerId;
+        if (peer instanceof TLRPC.User) {
+            peerId = ((TLRPC.User) peer).id;
+        } else if (peer instanceof TLRPC.Chat) {
+            peerId = -((TLRPC.Chat) peer).id;
+        } else {
+            return false;
+        }
+        if (peerId == 0) {
+            return false;
+        }
+        String key = account + "_" + peerId;
+        if (preloadedAvatars.size() > 4000) {
+            preloadedAvatars.clear();
+        }
+        if (!preloadedAvatars.add(key)) {
+            return false;
+        }
+        try {
+            ImageLocation location = ImageLocation.getForUserOrChat(account, peer, ImageLocation.TYPE_SMALL);
+            if (location == null) {
+                return false;
+            }
+            String name = location.getKey(peer, null, true, account);
+            if (name != null) {
+                File cached = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), name + ".jpg");
+                if (cached.exists() && cached.length() > 0) {
+                    return false;
+                }
+            }
+            FileLoader.getInstance(account).loadFile(location, peer, null, FileLoader.PRIORITY_LOW, 1);
+            return true;
+        } catch (Throwable t) {
+            // Do not remember a peer whose avatar load could not even be queued; retry next pass.
+            preloadedAvatars.remove(key);
+            return false;
+        }
+    }
+
     private void runPreload(PreloadTask task) {
         long dialogId = task.dialogId;
         int account = task.account;
@@ -604,19 +870,47 @@ public class NovagramOfflinePreloader {
         final int limit = 100;
         int consecutiveErrors = 0;
         int queuedPhotos = 0;
+        int queuedAvatars = 0;
+        int topFetchedId = 0;
+        long runStart = System.currentTimeMillis();
 
+        task.workerThread = Thread.currentThread();
+        task.started = true;
         try {
             NovagramOfflineCache cache = NovagramOfflineCache.getInstance();
             boolean loadPhotos = cache.isLoadPhotos();
             boolean wifiCheck = !cache.isOnlyWifi() || NovagramProxyHelper.isWifi();
+            final boolean diag = cache.isDiagnosticLogging();
+            final int mediaCap = task.manual
+                    ? MAX_PHOTOS_PER_CHAT
+                    : MAX_BACKGROUND_PHOTOS_PER_CHAT;
 
-            while (!task.cancelled.get() && task.loadedCount < task.targetCount) {
-                if (!ApplicationLoader.isNetworkOnline()) {
-                    break;
+            if (loadPhotos && wifiCheck && cache.isChatOptedIn(dialogId)) {
+                try {
+                    org.telegram.tgnet.TLObject peerObject = null;
+                    if (dialogId > 0) {
+                        TLRPC.User u = MessagesController.getInstance(account).getUser(dialogId);
+                        if (u == null) {
+                            u = MessagesStorage.getInstance(account).getUserSync(dialogId);
+                        }
+                        peerObject = u;
+                    } else if (dialogId < 0) {
+                        TLRPC.Chat c = MessagesController.getInstance(account).getChat(-dialogId);
+                        if (c == null) {
+                            c = MessagesStorage.getInstance(account).getChatSync(-dialogId);
+                        }
+                        peerObject = c;
+                    }
+                    if (peerObject != null && preloadAvatar(account, peerObject)) {
+                        queuedAvatars++;
+                    }
+                } catch (Throwable ignored) {
                 }
-                // Only background passes yield to the battery: a manual preload was asked for by the
-                // user and must run to completion even if they turned the screen off.
-                if (!task.manual && isScreenOffAndDischarging()) {
+            }
+
+            while (!task.cancelled.get() && task.loadedCount < task.targetCount
+                    && cache.isChatOptedIn(dialogId)) {
+                if (!ApplicationLoader.isNetworkOnline()) {
                     break;
                 }
 
@@ -660,7 +954,7 @@ public class NovagramOfflinePreloader {
                     }
                     consecutiveErrors++;
                     FileLog.e("Preloader timeout for dialogId=" + dialogId + " offset=" + offsetId + " attempt=" + consecutiveErrors);
-                    if (consecutiveErrors >= 3) break;
+                    if (consecutiveErrors >= MAX_CONSECUTIVE_TIMEOUTS) break;
                     continue;
                 }
 
@@ -672,7 +966,16 @@ public class NovagramOfflinePreloader {
                         try {
                             waitSec = Integer.parseInt(errText.replaceAll("\\D+", ""));
                         } catch (Exception ignored) {}
-                        Thread.sleep((waitSec + 2) * 1000L);
+                        if (waitSec > 120) {
+                            FileLog.e("Preloader bailout on long FLOOD_WAIT_" + waitSec);
+                            break;
+                        }
+                        long deadline = System.currentTimeMillis() + (waitSec + 2) * 1000L;
+                        while (!task.cancelled.get()) {
+                            long rem = deadline - System.currentTimeMillis();
+                            if (rem <= 0) break;
+                            Thread.sleep(Math.min(rem, 500L));
+                        }
                         continue;
                     } else {
                         FileLog.e("Preloader error: " + errText);
@@ -682,6 +985,9 @@ public class NovagramOfflinePreloader {
 
                 TLRPC.messages_Messages res = resHolder[0];
                 if (res == null || res.messages.isEmpty()) {
+                    if (!task.cancelled.get() && topFetchedId > 0) {
+                        cache.setSyncedTopMessageId(account, dialogId, topFetchedId);
+                    }
                     break;
                 }
 
@@ -695,6 +1001,7 @@ public class NovagramOfflinePreloader {
                     FileLog.e("Preloader SQLite write failed for dialogId=" + dialogId, storageError);
                 }
 
+                long batchStart = System.currentTimeMillis();
                 java.util.HashMap<Long, String> senderNameMap = new java.util.HashMap<>();
                 if (res.users != null) {
                     for (TLRPC.User u : res.users) {
@@ -703,13 +1010,21 @@ public class NovagramOfflinePreloader {
                             if (name != null && !name.isEmpty()) {
                                 senderNameMap.put(u.id, name);
                             }
+                            if (loadPhotos && wifiCheck && queuedAvatars < MAX_AVATARS_PER_RUN && preloadAvatar(account, u)) {
+                                queuedAvatars++;
+                            }
                         }
                     }
                 }
                 if (res.chats != null) {
                     for (TLRPC.Chat c : res.chats) {
-                        if (c != null && c.id != 0 && c.title != null && !c.title.isEmpty()) {
-                            senderNameMap.put(-c.id, c.title);
+                        if (c != null && c.id != 0) {
+                            if (c.title != null && !c.title.isEmpty()) {
+                                senderNameMap.put(-c.id, c.title);
+                            }
+                            if (loadPhotos && wifiCheck && queuedAvatars < MAX_AVATARS_PER_RUN && preloadAvatar(account, c)) {
+                                queuedAvatars++;
+                            }
                         }
                     }
                 }
@@ -720,6 +1035,9 @@ public class NovagramOfflinePreloader {
                 for (TLRPC.Message msg : res.messages) {
                     if (msg.id > maxFetchedId) {
                         maxFetchedId = msg.id;
+                    }
+                    if (org.telegram.novagram.NovagramE2EE.isEncrypted(msg.message)) {
+                        continue;
                     }
                     if (task.stopAtMsgId > 0 && msg.id <= task.stopAtMsgId) {
                         reachedStopId = true;
@@ -789,74 +1107,55 @@ public class NovagramOfflinePreloader {
                                 cm.photoH = photoSize.h;
                             }
                             if ((cm.photoPath == null || cm.photoPath.isEmpty())
-                                    && loadPhotos && wifiCheck && queuedPhotos < MAX_PHOTOS_PER_CHAT) {
-                                ensurePhotoListener(account);
+                                    && loadPhotos && wifiCheck && queuedPhotos < mediaCap) {
                                 ImageLocation imgLoc = ImageLocation.getForPhoto(photoSize, photo);
-                                PendingPhoto pp = new PendingPhoto(account, dialogId, msg.id, photoSize.w, photoSize.h, false);
-                                pendingPhotos.put(fileName, pp);
-                                if (imgLoc != null) {
-                                    String locKey = imgLoc.getKey(mo, null, false);
-                                    if (locKey != null && !locKey.isEmpty()) {
-                                        pendingPhotos.put(locKey, pp);
-                                    }
-                                }
+                                String locKey = imgLoc != null ? imgLoc.getKey(mo, null, false) : null;
+                                trackMediaDownload(account, dialogId, msg.id, fileName, locKey, false, photoSize.w, photoSize.h, photoSize, null);
                                 FileLoader.getInstance(account).loadFile(imgLoc, mo, null, FileLoader.PRIORITY_LOW, 1);
                                 queuedPhotos++;
                             }
                         }
                     } else if (msg.media != null && msg.media.document != null) {
                         TLRPC.Document doc = msg.media.document;
-                        boolean isSticker = MessageObject.isStickerDocument(doc) || MessageObject.isAnimatedStickerDocument(doc, true);
-                        boolean isGif = MessageObject.isGifDocument(doc);
-                        if (isSticker || isGif) {
-                            cm.isSticker = isSticker;
-                            cm.isGif = isGif;
-                            cm.docId = doc.id;
-                            cm.docAccessHash = doc.access_hash;
-                            cm.docDc = doc.dc_id;
-                            cm.docSize = doc.size;
-                            cm.docMime = doc.mime_type;
-                            cm.docFileName = FileLoader.getAttachFileName(doc);
-                            if (doc.file_reference != null) {
-                                cm.docReference = doc.file_reference;
-                            }
-                            for (int ai = 0; ai < doc.attributes.size(); ai++) {
-                                TLRPC.DocumentAttribute attr = doc.attributes.get(ai);
-                                if (attr instanceof TLRPC.TL_documentAttributeImageSize || attr instanceof TLRPC.TL_documentAttributeVideo) {
-                                    if (attr.w > 0 && attr.h > 0) {
-                                        cm.docW = attr.w;
-                                        cm.docH = attr.h;
-                                    }
-                                } else if (attr instanceof TLRPC.TL_documentAttributeSticker && attr.alt != null) {
-                                    cm.stickerEmoji = attr.alt;
-                                }
-                            }
+                        if (NovagramOfflineCache.fillDocumentMeta(cm, doc)) {
                             File docFile = FileLoader.getInstance(account).getPathToMessage(msg);
                             if ((docFile == null || !docFile.exists()) && doc != null) {
                                 docFile = FileLoader.getInstance(account).getPathToAttach(doc, true);
                             }
                             if (docFile != null && docFile.exists() && docFile.length() > 0) {
                                 cm.docPath = docFile.getAbsolutePath();
-                            } else if (loadPhotos && wifiCheck && queuedPhotos < MAX_PHOTOS_PER_CHAT && cm.docFileName != null && !cm.docFileName.isEmpty()) {
-                                ensurePhotoListener(account);
-                                pendingPhotos.put(cm.docFileName, new PendingPhoto(account, dialogId, msg.id, cm.docW, cm.docH, true));
-                                FileLoader.getInstance(account).loadFile(doc, mo, FileLoader.PRIORITY_LOW, 1);
-                                queuedPhotos++;
+                            } else if (loadPhotos && wifiCheck && queuedPhotos < mediaCap
+                                    && cm.docFileName != null && !cm.docFileName.isEmpty()) {
+                                if (cm.isVideo && !cache.shouldCacheVideo(doc.size)) {
+                                    if (diag) {
+                                        FileLog.d("NovagramOfflineDiag: skip large video dialog=" + dialogId + " msg=" + msg.id + " size=" + doc.size + " capMb=" + cache.getVideoMaxSizeMb());
+                                    }
+                                } else {
+                                    trackMediaDownload(account, dialogId, msg.id, cm.docFileName, null, true, cm.docW, cm.docH, null, doc);
+                                    FileLoader.getInstance(account).loadFile(doc, mo, FileLoader.PRIORITY_LOW, 1);
+                                    queuedPhotos++;
+                                }
                             }
                         }
                     }
                     batchList.add(cm);
                 }
+                if (maxFetchedId > topFetchedId) {
+                    topFetchedId = maxFetchedId;
+                }
 
                 // Batch-save all messages in memory with a single disk write
                 cache.saveMessages(account, dialogId, batchList);
-                if (maxFetchedId > 0) {
-                    cache.setLastSyncedMessageId(account, dialogId, maxFetchedId);
-                }
-
                 task.loadedCount += res.messages.size();
+                if (!task.cancelled.get() && task.loadedCount >= task.targetCount && topFetchedId > 0) {
+                    cache.setSyncedTopMessageId(account, dialogId, topFetchedId);
+                }
                 if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("NovagramOffline: preload batch dialog=" + dialogId + " loaded=" + task.loadedCount + "/" + task.targetCount + " queuedMedia=" + queuedPhotos + " loadPhotos=" + loadPhotos + " wifi=" + wifiCheck);
+                    FileLog.d("NovagramOffline: preload batch dialog=" + dialogId + " loaded=" + task.loadedCount + "/" + task.targetCount + " queuedMedia=" + queuedPhotos + " queuedAvatars=" + queuedAvatars + " loadPhotos=" + loadPhotos + " wifi=" + wifiCheck);
+                }
+                if (diag) {
+                    FileLog.d("NovagramOfflineDiag: preload batch dialog=" + dialogId + " messages=" + res.messages.size()
+                            + " saveQueue=" + (System.currentTimeMillis() - batchStart) + "ms");
                 }
                 offsetId = res.messages.get(res.messages.size() - 1).id;
 
@@ -866,14 +1165,28 @@ public class NovagramOfflinePreloader {
                     break;
                 }
 
-                // Anti-flood rate limit
-                Thread.sleep(300);
+                // Anti-flood rate limit: background passes pause longer to keep CPU and proxy load low.
+                if (task.manual) {
+                    Thread.sleep(300);
+                } else {
+                    final int intervalMin = NovagramOfflineCache.getInstance().getBackgroundSyncIntervalMinutes();
+                    Thread.sleep(intervalMin >= 180 ? 2000L : (intervalMin >= 60 ? 1200L : 800L));
+                }
             }
         } catch (InterruptedException ignored) {
         } catch (Throwable t) {
             FileLog.e(t);
         } finally {
-            activeTasks.remove(dialogId);
+            task.workerThread = null;
+            Thread.interrupted();
+            activeTasks.remove(taskKey(account, dialogId), task);
+            // Flush this task's coalesced batch writes before finishing so no scheduled batch is lost
+            // when the task stops or is cancelled; then trim the read tail.
+            try {
+                NovagramOfflineCache.getInstance().flushPendingWrites(account, dialogId);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
             // Keep only unread + READ_TAIL_MESSAGES: fetching history always walks backwards from the
             // newest message, so a chat with a few unread would otherwise grow to the per-chat limit.
             try {
@@ -885,6 +1198,10 @@ public class NovagramOfflinePreloader {
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
+            }
+            if (NovagramOfflineCache.getInstance().isDiagnosticLogging()) {
+                FileLog.d("NovagramOfflineDiag: preload done dialog=" + dialogId + " loaded=" + task.loadedCount
+                        + "/" + task.targetCount + " manual=" + task.manual + " time=" + (System.currentTimeMillis() - runStart) + "ms");
             }
             notifyComplete(dialogId, task.loadedCount);
         }

@@ -664,7 +664,11 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
     }
 
     private void checkSnowflake(Canvas canvas) {
-        if (backgroundView != null && Theme.canStartHolidayAnimation() && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BACKGROUND)) {
+        final int decoration = org.telegram.novagram.NovagramConfig.headerDecoration;
+        if (decoration == 2) {
+            return;
+        }
+        if (backgroundView != null && (decoration == 1 || Theme.canStartHolidayAnimation()) && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BACKGROUND)) {
             if (snowflakesEffect == null) {
                 snowflakesEffect = new SnowflakesEffect(1);
                 snowflakesEffect.setForcedColor(0xFFFFFFFF);

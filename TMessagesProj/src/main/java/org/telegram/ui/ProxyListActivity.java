@@ -61,7 +61,6 @@ import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.SimpleActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -431,9 +430,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         if (parentLayout != null && parentLayout.isLayersLayout()) {
             simpleActionBar.setOccupyStatusBar(false);
         }
-        actionBar.setAllowOverlayTitle(false);
-
-        ActionBarMenu menu = actionBar.createMenu();
+        SimpleActionBarMenu menu = simpleActionBar.createMenu();
         ActionBarMenuItem headerItem = menu.addItem(10, R.drawable.ic_ab_other);
         headerItem.addSubItem(11, R.drawable.msg_download, LocaleController.getString(R.string.NovagramImportProxies));
         headerItem.addSubItem(17, R.drawable.msg_retry, LocaleController.getString(R.string.NovagramRecheckAll));
@@ -647,7 +644,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                         SharedConfig.saveProxyList();
                         listAdapter.clearSelected();
                         updateRows(true);
-                        BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.drawable.msg_pin, hasUnpinned ? LocaleController.getString(R.string.DialogPin) : LocaleController.getString(R.string.DialogUnpin)).show();
+                        BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(hasUnpinned ? R.raw.ic_pin : R.raw.ic_unpin, hasUnpinned ? LocaleController.getString(R.string.DialogPin) : LocaleController.getString(R.string.DialogUnpin)).show();
                         break;
                     case MENU_DELETE:
                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
@@ -1030,7 +1027,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         builder.setNegativeButton("Очистить устаревшие", (dialog, which) -> {
             int pruned = org.telegram.novagram.NovagramScanner.pruneOldScannerProxies();
             updateRows(true);
-            BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.drawable.msg_delete, "Удалено устаревших прокси: " + pruned).show();
+            BulletinFactory.of(ProxyListActivity.this).createSimpleBulletin(R.raw.ic_delete, "Удалено устаревших прокси: " + pruned).show();
         });
         AlertDialog dialog = builder.create();
         dialog.setOnShowListener(d -> refreshScannerDialog(dialog, scanner, total, user, found, stale, status, spinner, footer, log, logLines));

@@ -347,6 +347,95 @@ public class FilePathDatabase {
         putPathInternal(id, dc, type, flags, path, true);
     }
 
+    /** One row for {@link #putPathsKeep(List)}. */
+    public static class PathRecord {
+        public final long id;
+        public final int dc;
+        public final int type;
+        public final int flags;
+        public final String path;
+
+        public PathRecord(long id, int dc, int type, int flags, String path) {
+            this.id = id;
+            this.dc = dc;
+            this.type = type;
+            this.flags = flags;
+            this.path = path;
+        }
+    }
+
+    /**
+     * Upserts many keep-existing path rows in a single DB transaction posted as one runnable to the
+     * database queue. Used for bulk registration of offline-cached media (one chat can have thousands
+     * of photos); posting one transaction instead of thousands of individual queries keeps the queue
+     * from stalling for seconds. Safe to call from any thread.
+     */
+    public void putPathsKeep(List<PathRecord> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        final List<PathRecord> batch = new ArrayList<>(records);
+        postRunnable(() -> {
+            ensureDatabaseCreated();
+            if (database == null) {
+                return;
+            }
+            SQLitePreparedStatement state = null;
+            boolean transactionStarted = false;
+            boolean committed = false;
+            final List<PathRecord> applied = new ArrayList<>(batch.size());
+            try {
+                database.beginTransaction();
+                transactionStarted = true;
+                state = database.executeFast("REPLACE INTO paths VALUES(?, ?, ?, ?, ?)");
+                for (int i = 0; i < batch.size(); i++) {
+                    PathRecord record = batch.get(i);
+                    if (record == null || record.path == null) {
+                        continue;
+                    }
+                    if (BuildVars.DEBUG_VERSION) {
+                        FileLog.d("put file path id=" + record.id + " dc=" + record.dc + " type=" + record.type + " path=" + record.path);
+                    }
+                    state.requery();
+                    state.bindLong(1, record.id);
+                    state.bindInteger(2, record.dc);
+                    state.bindInteger(3, record.type);
+                    state.bindString(4, record.path);
+                    state.bindInteger(5, record.flags);
+                    state.step();
+                    applied.add(record);
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            } finally {
+                if (state != null) {
+                    try {
+                        state.dispose();
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
+                }
+            }
+            if (transactionStarted) {
+                try {
+                    database.commitTransaction();
+                    committed = true;
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+            if (committed) {
+                // Update the in-memory lookup only after the transaction committed, otherwise a
+                // failed write leaves getPath() serving entries that are not in SQLite.
+                for (int i = 0; i < applied.size(); i++) {
+                    PathRecord record = applied.get(i);
+                    cache.put(record.id + "_" + record.dc + "_" + record.type, record.path);
+                    invalidateDirCache(record.path);
+                }
+            }
+        });
+    }
+
     /** Blocks until all queued path writes have been applied. Used so a just-registered cached
      *  photo is visible to the media-existence check that runs a few lines later. */
     public void flushWrites() {

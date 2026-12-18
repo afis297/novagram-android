@@ -688,6 +688,11 @@ public class TranscribeButton {
                 AndroidUtilities.runOnUIThread(() -> {
                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject, null, null, (Boolean) true, (Boolean) true);
                 });
+            } else if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 1) {
+                transcribeOffline(messageObject);
+            } else if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 2
+                    && !TextUtils.isEmpty(org.telegram.novagram.NovagramConfig.sttApiUrl)) {
+                transcribeOnline(messageObject);
             } else if (useLocal(messageObject)) {
                 // [DICTATION] the model isn't here and won't download by itself (auto-download off for this network):
                 // nothing would transcribe — the speech settings instead, where it's downloaded by hand
@@ -1175,9 +1180,209 @@ public class TranscribeButton {
         NotificationCenter.getInstance(messageObject.currentAccount).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject);
     }
 
+    public static void transcribeOffline(MessageObject messageObject) {
+        if (messageObject == null || messageObject.messageOwner == null || !messageObject.isSent()) {
+            return;
+        }
+        transcribeLocally(messageObject, null);
+    }
+
+    public static void transcribeOnline(MessageObject messageObject) {
+        if (messageObject == null || messageObject.messageOwner == null || !messageObject.isSent()) {
+            return;
+        }
+        final int account = messageObject.currentAccount;
+        final String endpoint = org.telegram.novagram.NovagramConfig.sttApiUrl != null
+                ? org.telegram.novagram.NovagramConfig.sttApiUrl.trim() : "";
+        if (TextUtils.isEmpty(endpoint)) {
+            return;
+        }
+        java.io.File locFile = null;
+        if (!TextUtils.isEmpty(messageObject.messageOwner.attachPath)) {
+            java.io.File f = new java.io.File(messageObject.messageOwner.attachPath);
+            if (f.exists()) locFile = f;
+        }
+        if (locFile == null) {
+            java.io.File f = org.telegram.messenger.FileLoader.getInstance(account).getPathToMessage(messageObject.messageOwner);
+            if (f != null && f.exists()) locFile = f;
+        }
+        if (locFile == null || !locFile.exists()) {
+            return;
+        }
+        final java.io.File audioFile = locFile;
+        final long dialogId = messageObject.getDialogId();
+        final int messageId = messageObject.getId();
+        final Integer cloudKey = reqInfoHash(messageObject);
+        if (transcribeOperationsByDialogPosition == null) {
+            transcribeOperationsByDialogPosition = new HashMap<>();
+        }
+        transcribeOperationsByDialogPosition.put(cloudKey, messageObject);
+        messageObject.messageOwner.voiceTranscriptionOpen = true;
+        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject, null, null, (Boolean) true, (Boolean) false);
+
+        org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+            String resultText = null;
+            String errorText = null;
+            try {
+                String boundary = "----NovagramStt" + System.currentTimeMillis();
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(endpoint).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+                String apiKey = org.telegram.novagram.NovagramConfig.sttApiKey != null
+                        ? org.telegram.novagram.NovagramConfig.sttApiKey.trim() : "";
+                if (!TextUtils.isEmpty(apiKey)) {
+                    conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+                }
+                try (java.io.DataOutputStream out = new java.io.DataOutputStream(conn.getOutputStream())) {
+                    String model = org.telegram.novagram.NovagramConfig.sttModel != null
+                            ? org.telegram.novagram.NovagramConfig.sttModel.trim() : "";
+                    if (!TextUtils.isEmpty(model)) {
+                        out.writeBytes("--" + boundary + "\r\n");
+                        out.writeBytes("Content-Disposition: form-data; name=\"model\"\r\n\r\n");
+                        out.write(model.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        out.writeBytes("\r\n");
+                    }
+                    String fname = messageObject.isRoundVideo() ? "round.mp4" : "voice.ogg";
+                    String mime = messageObject.isRoundVideo() ? "video/mp4" : "audio/ogg";
+                    out.writeBytes("--" + boundary + "\r\n");
+                    out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"" + fname + "\"\r\n");
+                    out.writeBytes("Content-Type: " + mime + "\r\n\r\n");
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(audioFile)) {
+                        byte[] buf = new byte[8192];
+                        int r;
+                        while ((r = fis.read(buf)) != -1) {
+                            out.write(buf, 0, r);
+                        }
+                    }
+                    out.writeBytes("\r\n--" + boundary + "--\r\n");
+                }
+                int code = conn.getResponseCode();
+                java.io.InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (is != null) {
+                    try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                }
+                String raw = sb.toString().trim();
+                if (code < 200 || code >= 300) {
+                    errorText = formatSttError(code, raw, endpoint);
+                } else if (raw.startsWith("{")) {
+                    org.json.JSONObject json = new org.json.JSONObject(raw);
+                    resultText = json.optString("text", "").trim();
+                    if (TextUtils.isEmpty(resultText) && json.has("error")) {
+                        errorText = formatSttError(code, raw, endpoint);
+                    } else if (TextUtils.isEmpty(resultText)) {
+                        errorText = "STT: сервер вернул пустой ответ (HTTP " + code + ").";
+                    }
+                } else if (TextUtils.isEmpty(raw)) {
+                    errorText = "STT: сервер вернул пустой ответ (HTTP " + code + ").";
+                } else {
+                    errorText = formatSttError(code, raw, endpoint);
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+                String detail = e.getMessage();
+                errorText = "STT: ошибка сети или запроса" + (TextUtils.isEmpty(detail) ? " (" + e.getClass().getSimpleName() + ")" : ": " + detail);
+            }
+            final String finalText = resultText == null ? "" : resultText;
+            final String finalError = errorText;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (transcribeOperationsByDialogPosition != null) {
+                    transcribeOperationsByDialogPosition.remove(cloudKey);
+                }
+                if (finalError != null) {
+                    messageObject.messageOwner.voiceTranscriptionOpen = false;
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject, null, null, (Boolean) false, (Boolean) false);
+                    final org.telegram.ui.ActionBar.BaseFragment fragment = org.telegram.ui.LaunchActivity.getSafeLastFragment();
+                    if (fragment != null && fragment.getContext() != null) {
+                        BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, finalError).show();
+                    } else {
+                        android.widget.Toast.makeText(org.telegram.messenger.ApplicationLoader.applicationContext, finalError, android.widget.Toast.LENGTH_LONG).show();
+                    }
+                    return;
+                }
+                messageObject.messageOwner.voiceTranscription = finalText;
+                messageObject.messageOwner.voiceTranscriptionFinal = true;
+                messageObject.messageOwner.voiceTranscriptionOpen = true;
+                messageObject.messageOwner.voiceTranscriptionLocal = false;
+                MessagesStorage.getInstance(account).updateMessageVoiceTranscription(dialogId, messageId, finalText, messageObject.messageOwner);
+                NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject, 0L, finalText, (Boolean) true, (Boolean) true);
+            });
+        });
+    }
+
+    private static String formatSttError(int code, String raw, String endpoint) {
+        String msg = "";
+        String errCode = "";
+        String errType = "";
+        if (!TextUtils.isEmpty(raw) && raw.trim().startsWith("{")) {
+            try {
+                org.json.JSONObject json = new org.json.JSONObject(raw);
+                Object errObj = json.opt("error");
+                if (errObj instanceof org.json.JSONObject) {
+                    org.json.JSONObject err = (org.json.JSONObject) errObj;
+                    msg = err.optString("message", "");
+                    errCode = err.optString("code", "");
+                    errType = err.optString("type", "");
+                } else if (errObj != null) {
+                    msg = String.valueOf(errObj);
+                }
+            } catch (Exception ignore) {
+            }
+        }
+        if (TextUtils.isEmpty(msg)) {
+            msg = raw == null ? "" : raw.replaceAll("(?s)<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+        }
+        if (msg.length() > 260) {
+            msg = msg.substring(0, 260) + "…";
+        }
+        final String lower = (msg + " " + errCode + " " + errType).toLowerCase();
+        final boolean groq = endpoint != null && endpoint.toLowerCase().contains("api.groq.com");
+        final boolean geoBlock = lower.contains("unsupported_country")
+                || lower.contains("country")
+                || lower.contains("region")
+                || lower.contains("territory")
+                || lower.contains("location")
+                || lower.contains("not available in your")
+                || lower.contains("not supported in your")
+                || lower.contains("geo");
+        String status = code > 0 ? "HTTP " + code : "сеть";
+        String detail = "";
+        if (!TextUtils.isEmpty(msg)) {
+            detail = " Детали: " + msg;
+            if (!TextUtils.isEmpty(errCode)) detail += " [код: " + errCode + "]";
+        } else if (!TextUtils.isEmpty(errCode)) {
+            detail = " [код: " + errCode + "]";
+        }
+        if (code == 401 || lower.contains("invalid_api_key") || lower.contains("authentication")) {
+            return "STT: неверный или отсутствующий API-ключ (" + status + ")." + detail;
+        }
+        if (geoBlock) {
+            return "STT: запрос заблокирован по стране/региону (" + status + ")." + detail;
+        }
+        if (groq && (code == 403 || code == 451)) {
+            return "STT: Groq отклонил запрос (HTTP " + code + "), возможно ограничение по стране/региону." + detail;
+        }
+        if (code == 429 || lower.contains("rate_limit")) {
+            return "STT: превышен лимит запросов (" + status + ")." + detail;
+        }
+        if (code >= 400) {
+            return "STT: ошибка API (" + status + ")." + detail;
+        }
+        return "STT: ошибка запроса (" + status + ")." + detail;
+    }
+
     public static boolean canTranscribeTrial(MessageObject messageObject) {
         if (messageObject == null || messageObject.messageOwner == null) {
             return false;
+        }
+        if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode != 0) {
+            return true;
         }
         ConnectionsManager cc = ConnectionsManager.getInstance(messageObject.currentAccount);
         MessagesController mc = MessagesController.getInstance(messageObject.currentAccount);
@@ -1214,7 +1419,8 @@ public class TranscribeButton {
         if (messageObject == null || messageObject.messageOwner == null) {
             return false;
         }
-        if (isFreeTranscribeInChat(messageObject) || useLocal(messageObject)) {
+        if (isFreeTranscribeInChat(messageObject) || useLocal(messageObject)
+                || org.telegram.novagram.NovagramConfig.voiceTranscribeMode != 0) {
             return false;
         }
         if (!TextUtils.isEmpty(messageObject.messageOwner.voiceTranscription)) {

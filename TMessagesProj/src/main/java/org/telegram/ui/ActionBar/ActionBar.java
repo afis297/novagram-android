@@ -30,6 +30,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.VectorDrawable;
@@ -225,6 +226,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
     public void setupGlass(BlurredBackgroundDrawableViewFactory factory,
                            BlurredBackgroundColorProvider colorProvider,
                            boolean isForum) {
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
         setBackground(null);
         setClipChildren(false);
         glassMode = true;
@@ -232,35 +234,38 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         glassFactory = factory;
         glassColorProvider = colorProvider;
 
+        final int glassRadius = flat ? 0 : 23;
+        final int glassPadding = flat ? 0 : 6;
+
         glassDrawable = factory.create(this)
                 .setColorProvider(colorProvider)
-                .setPadding(dp(6));
-        if (isForum) {
+                .setPadding(dp(glassPadding));
+        if (isForum && !flat) {
             glassDrawable.setRadius(dp(18.33f), dp(23), dp(23), dp(18.33f));
         } else {
-            glassDrawable.setRadius(dp(23));
+            glassDrawable.setRadius(dp(glassRadius));
         }
 
 
-        glassDrawableBack = factory.create(this)
+        glassDrawableBack = flat ? null : factory.create(this)
                 .setColorProvider(colorProvider)
-                .setRadius(dp(23))
-                .setPadding(dp(6));
+                .setRadius(dp(glassRadius))
+                .setPadding(dp(glassPadding));
 
-        glassDrawableMenu = factory.create(this)
+        glassDrawableMenu = flat ? null : factory.create(this)
                 .setColorProvider(colorProvider)
-                .setRadius(dp(23))
-                .setPadding(dp(6));
+                .setRadius(dp(glassRadius))
+                .setPadding(dp(glassPadding));
 
         if (menu != null) {
-            menu.setTranslationX(-dp(10));
-            menu.setGlassMode(true);
+            menu.setTranslationX(flat ? 0 : -dp(10));
+            menu.setGlassMode(!flat);
         }
         if (actionMode != null) {
-            actionMode.setTranslationX(-dp(10));
-            actionMode.setGlassMode(true);
+            actionMode.setTranslationX(flat ? 0 : -dp(10));
+            actionMode.setGlassMode(!flat);
         }
-        if (backButtonImageView != null) {
+        if (backButtonImageView != null && !flat) {
             backButtonImageView.setTranslationX(dp(2));
         }
     }
@@ -641,6 +646,9 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
     }
 
     public void setSubtitle(CharSequence value) {
+        if (org.telegram.novagram.NovagramConfig.hideActionBarStatus) {
+            value = null;
+        }
         if (value != null && subtitleTextView == null) {
             createSubtitleTextView();
         }
@@ -660,7 +668,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
             return;
         }
         titleTextView[i] = new SimpleTextView(getContext());
-        titleTextView[i].setGravity(isCenterTitle || centerTitleAndGlass ? Gravity.CENTER : Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        titleTextView[i].setGravity(isCenterTitleEnabled() ? Gravity.CENTER : Gravity.LEFT | Gravity.CENTER_VERTICAL);
         if (titleColorToSet != 0) {
             titleTextView[i].setTextColor(titleColorToSet);
         } else {
@@ -679,6 +687,18 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
     }
 
     private boolean isCenterTitle;
+
+    private boolean isCenterTitleEnabled() {
+        return isCenterTitle || centerTitleAndGlass || org.telegram.novagram.NovagramConfig.centerActionBarTitle;
+    }
+
+    public void setTitleTypeface(Typeface typeface) {
+        for (int a = 0; a < titleTextView.length; a++) {
+            if (titleTextView[a] != null) {
+                titleTextView[a].setTypeface(typeface);
+            }
+        }
+    }
 
     public void centerTitle() {
         isCenterTitle = true;
@@ -1606,17 +1626,21 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
 
         }
 
+        final boolean centerTitle = isCenterTitleEnabled();
         for (int i = 0; i < 2; i++) {
-            if (titleTextView[0] != null && titleTextView[0].getVisibility() != GONE || subtitleTextView != null && subtitleTextView.getVisibility() != GONE) {
+            if (titleTextView[0] != null && titleTextView[0].getVisibility() != GONE || titleTextView[1] != null && titleTextView[1].getVisibility() != GONE || subtitleTextView != null && subtitleTextView.getVisibility() != GONE) {
                 int menuWidth = menu != null ? menu.getMeasuredWidth() : 0;
                 int availableWidth;
-                if (centerTitleAndGlass) {
+                if (centerTitleAndGlass || org.telegram.novagram.NovagramConfig.centerActionBarTitle) {
                     int sideInset = Math.max(textLeft, menuWidth + dp(16) + titleRightMargin);
                     availableWidth = width - sideInset * 2;
                 } else {
                     availableWidth = width - menuWidth - dp(16) - textLeft - titleRightMargin;
                 }
                 availableWidth = Math.max(availableWidth, 0);
+                if (titleTextView[i] != null) {
+                    titleTextView[i].setGravity(centerTitle ? Gravity.CENTER : Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                }
 
                 if (((fromBottom && i == 0) || (!fromBottom && i == 1)) && overlayTitleAnimation && titleAnimationRunning) {
                     titleTextView[i].setTextSize(glassMode ? 17 : !AndroidUtilities.isTablet() && getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE ? 18 : 20);
@@ -1722,23 +1746,25 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
                         textTop = (getCurrentActionBarHeight() - titleTextView[i].getTextHeight()) / 2;
                     }
                 }
-                int titleLeft = centerTitleAndGlass ? (getMeasuredWidth() - titleTextView[i].getMeasuredWidth()) / 2 : textLeft;
+                int titleLeft = isCenterTitleEnabled() ? (getMeasuredWidth() - titleTextView[i].getMeasuredWidth()) / 2 : textLeft;
                 titleTextView[i].layout(titleLeft, additionalTop + textTop - titleTextView[i].getPaddingTop(), titleLeft + titleTextView[i].getMeasuredWidth(), additionalTop + textTop + titleTextView[i].getTextHeight() - titleTextView[i].getPaddingTop() + titleTextView[i].getPaddingBottom());
             }
         }
         if (additionalSubTitleOverlayContainer != null) {
             int textTop = getCurrentActionBarHeight() / 2 + (getCurrentActionBarHeight() / 2 - additionalSubTitleOverlayContainer.getMeasuredHeight()) / 2 - dp(2);
-            additionalSubTitleOverlayContainer.layout(textLeft, additionalTop + textTop, textLeft + additionalSubTitleOverlayContainer.getMeasuredWidth(), additionalTop + textTop + additionalSubTitleOverlayContainer.getMeasuredHeight());
+            int titleLeft = isCenterTitleEnabled() ? (getMeasuredWidth() - additionalSubTitleOverlayContainer.getMeasuredWidth()) / 2 : textLeft;
+            additionalSubTitleOverlayContainer.layout(titleLeft, additionalTop + textTop, titleLeft + additionalSubTitleOverlayContainer.getMeasuredWidth(), additionalTop + textTop + additionalSubTitleOverlayContainer.getMeasuredHeight());
         }
         if (subtitleTextView != null && subtitleTextView.getVisibility() != GONE) {
             int textTop = getCurrentActionBarHeight() / 2 + (getCurrentActionBarHeight() / 2 - subtitleTextView.getTextHeight()) / 2 - dp(2);
-            int titleLeft = centerTitleAndGlass ? (getMeasuredWidth() - subtitleTextView.getMeasuredWidth()) / 2 : textLeft;
+            int titleLeft = isCenterTitleEnabled() ? (getMeasuredWidth() - subtitleTextView.getMeasuredWidth()) / 2 : textLeft;
             subtitleTextView.layout(titleLeft, additionalTop + textTop, titleLeft + subtitleTextView.getMeasuredWidth(), additionalTop + textTop + subtitleTextView.getTextHeight());
         }
 
         if (additionalSubtitleTextView != null && additionalSubtitleTextView.getVisibility() != GONE) {
             int textTop = getCurrentActionBarHeight() / 2 + (getCurrentActionBarHeight() / 2 - additionalSubtitleTextView.getTextHeight()) / 2 - dp(!AndroidUtilities.isTablet() && getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE ? 1 : 1);
-            additionalSubtitleTextView.layout(textLeft, additionalTop + textTop, textLeft + additionalSubtitleTextView.getMeasuredWidth(), additionalTop + textTop + additionalSubtitleTextView.getTextHeight());
+            int titleLeft = isCenterTitleEnabled() ? (getMeasuredWidth() - additionalSubtitleTextView.getMeasuredWidth()) / 2 : textLeft;
+            additionalSubtitleTextView.layout(titleLeft, additionalTop + textTop, titleLeft + additionalSubtitleTextView.getMeasuredWidth(), additionalTop + textTop + additionalSubtitleTextView.getTextHeight());
         }
 
         if (avatarSearchImageView != null) {
@@ -2057,7 +2083,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
     }
 
     public boolean getCastShadows() {
-        return castShadows;
+        return castShadows && !org.telegram.novagram.NovagramConfig.flatDesign;
     }
 
     @Override
@@ -2495,7 +2521,12 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         final int b = t + s + p * 2;
 
         if (glassDrawable != null && !glassOnlyBack && drawGlassTitle) {
-            if (centerTitleAndGlass && titleTextView[0] != null && titleTextView[0].getVisibility() == View.VISIBLE) {
+            if (org.telegram.novagram.NovagramConfig.flatDesign) {
+                glassDrawable.setBounds(0, 0, getWidth(), getHeight() - extraHeight);
+                if (!doNotDrawCenterGlass) {
+                    glassDrawable.draw(canvas);
+                }
+            } else if (centerTitleAndGlass && titleTextView[0] != null && titleTextView[0].getVisibility() == View.VISIBLE) {
                 int titleWidth = (int) Math.ceil(titleTextView[0].getTextWidth()) + p * 2 + dp(48);
                 int titleLeft = (getWidth() - titleWidth) / 2 + Math.round(titleTextView[0].getTranslationX());
                 glassDrawable.setBounds(titleLeft, t, titleLeft + titleWidth, b);

@@ -43,6 +43,7 @@ public class UItem extends AdapterWithDiffUtils.Item {
     public CharSequence animatedText;
     public String[] texts;
     public boolean accent, red, transparent, locked;
+    public boolean wrapText;
     public int spanCount = MAX_SPAN_COUNT;
     public int parentSpanCount;
 
@@ -797,6 +798,7 @@ public class UItem extends AdapterWithDiffUtils.Item {
             transparent == item.transparent &&
             red == item.red &&
             locked == item.locked &&
+            wrapText == item.wrapText &&
             accent == item.accent &&
             view == item.view &&
             TextUtils.equals(text, item.text) &&

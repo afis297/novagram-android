@@ -847,6 +847,9 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
             @Override
             public String onFullscreenRequested(boolean fullscreen, boolean blur) {
+                if (fullscreen && org.telegram.novagram.NovagramConfig.disableWebAppFullscreen) {
+                    return "UNSUPPORTED";
+                }
                 if (BotWebViewSheet.this.fullscreen == fullscreen) {
                     if (BotWebViewSheet.this.fullscreen)
                         return "ALREADY_FULLSCREEN";
@@ -1432,6 +1435,13 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     }
 
     public void requestWebView(BaseFragment fragment, WebViewRequestProps props) {
+        if (org.telegram.novagram.NovagramConfig.blockBotWebApps) {
+            try {
+                android.widget.Toast.makeText(getContext(), "Мини-приложения ботов заблокированы в настройках NovaGram", android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
         this.requestProps = props;
         this.currentAccount = props.currentAccount;
         this.peerId = props.peerId;
@@ -2068,6 +2078,10 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     @Override
     public void show() {
+        if (org.telegram.novagram.NovagramConfig.blockBotWebApps) {
+            dismiss();
+            return;
+        }
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
         setOpen(true);
         windowView.setAlpha(0f);
@@ -2340,6 +2354,12 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         setFullscreen(fullscreen, animated, fullscreenBlur);
     }
     public void setFullscreen(boolean fullscreen, boolean animated, boolean blur) {
+        if (fullscreen && org.telegram.novagram.NovagramConfig.disableWebAppFullscreen) {
+            if (this.fullscreen) {
+                setFullscreen(false, animated, blur);
+            }
+            return;
+        }
         if (this.fullscreen == fullscreen) return;
         this.fullscreen = fullscreen;
         this.fullscreenBlur = blur && !MessagesController.getInstance(currentAccount).config.disableBotFullscreenBlur.get() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH;

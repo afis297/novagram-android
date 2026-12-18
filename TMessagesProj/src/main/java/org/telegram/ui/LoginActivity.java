@@ -9344,7 +9344,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             proxyDrawable.setConnected(true, connected, animated);
             showProxyButtonDelayed();
         } else {
-            showProxyButton(false, animated);
+            // Keep the proxy entry point available before login: a blocked network is
+            // exactly when a proxy has to be added, and hiding the icon until then
+            // leaves no way in.
+            proxyDrawable.setConnected(false, false, animated);
+            showProxyButton(true, animated);
         }
     }
     

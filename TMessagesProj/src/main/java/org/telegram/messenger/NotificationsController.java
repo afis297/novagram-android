@@ -43,6 +43,7 @@ import android.media.AudioManager;
 import android.media.SoundPool;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -179,7 +180,14 @@ public class NotificationsController extends BaseController implements Notificat
         if (Build.VERSION.SDK_INT >= 26 && ApplicationLoader.applicationContext != null) {
             notificationManager = NotificationManagerCompat.from(ApplicationLoader.applicationContext);
             systemNotificationManager = (NotificationManager) ApplicationLoader.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE);
-            checkOtherNotificationsChannel();
+            // May be triggered from the storage queue on a fresh install, before the main
+            // thread has created LocaleController. Creating it off the main thread crashes
+            // in NotificationCenter.addObserver, so defer the channel setup in that case.
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                checkOtherNotificationsChannel();
+            } else {
+                AndroidUtilities.runOnUIThread(NotificationsController::checkOtherNotificationsChannel);
+            }
         }
         audioManager = (AudioManager) ApplicationLoader.applicationContext.getSystemService(Context.AUDIO_SERVICE);
     }
@@ -3758,7 +3766,7 @@ public class NotificationsController extends BaseController implements Notificat
             } else {
                 icon = IconCompat.createWithResource(ApplicationLoader.applicationContext, R.drawable.book_group);
             }
-            if (supportsBubble) {
+            if (supportsBubble && !org.telegram.novagram.NovagramConfig.disableNotificationBubbles) {
                 NotificationCompat.BubbleMetadata.Builder bubbleBuilder =
                         new NotificationCompat.BubbleMetadata.Builder(
                                 PendingIntent.getActivity(ApplicationLoader.applicationContext, 0, intent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT),

@@ -248,7 +248,7 @@ public class StoriesController {
     }
 
     public boolean hasStories(long dialogId) {
-        if (dialogId == 0) {
+        if (dialogId == 0 || org.telegram.novagram.NovagramConfig.disableStories) {
             return false;
         }
         if (hasUploadingStories(dialogId)) {
@@ -281,6 +281,9 @@ public class StoriesController {
     }
 
     public boolean hasStories() {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            return false;
+        }
         return (dialogListStories != null && dialogListStories.size() > 0) || hasSelfStories();
     }
 
@@ -1384,6 +1387,9 @@ public class StoriesController {
     }
 
     public boolean hasUnreadStories(long dialogId) {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            return false;
+        }
         TL_stories.PeerStories userStories = allStoriesMap.get(dialogId);
         if (userStories == null) {
             userStories = getStoriesFromFullPeer(dialogId);
@@ -1410,6 +1416,9 @@ public class StoriesController {
     }
 
     public int hasUnreadStoriesLive(long dialogId) {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            return 0;
+        }
         TL_stories.PeerStories userStories = allStoriesMap.get(dialogId);
         if (userStories == null) {
             userStories = getStoriesFromFullPeer(dialogId);
@@ -1436,6 +1445,9 @@ public class StoriesController {
     }
 
     public boolean hasLiveStory(long dialogId) {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            return false;
+        }
         TL_stories.PeerStories userStories = allStoriesMap.get(dialogId);
         if (userStories == null) {
             userStories = getStoriesFromFullPeer(dialogId);
@@ -1739,6 +1751,9 @@ public class StoriesController {
     }
 
     public int getTotalStoriesCount(boolean hidden) {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            return 0;
+        }
         if (hidden) {
             return hasMoreHidden ? Math.max(1, totalStoriesCountHidden) : hiddenListStories.size();
         } else {
@@ -1796,7 +1811,7 @@ public class StoriesController {
     }
 
     public boolean hasHiddenStories() {
-        return !hiddenListStories.isEmpty();
+        return !hiddenListStories.isEmpty() && !org.telegram.novagram.NovagramConfig.disableStories && !org.telegram.novagram.NovagramConfig.hideStoriesInArchive;
     }
 
     public void checkExpiredStories() {
@@ -4325,6 +4340,9 @@ public class StoriesController {
     }
 
     public boolean hasOnlySelfStories() {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            return false;
+        }
         return hasSelfStories() && (getDialogListStories().isEmpty() || (getDialogListStories().size() == 1 && DialogObject.getPeerDialogId(getDialogListStories().get(0).peer) == UserConfig.getInstance(currentAccount).clientUserId));
     }
 

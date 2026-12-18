@@ -1002,6 +1002,13 @@ public class BotWebViewAttachedSheet implements NotificationCenter.NotificationC
     Drawable verifiedDrawable;
 
     public void requestWebView(BaseFragment fragment, WebViewRequestProps props) {
+        if (org.telegram.novagram.NovagramConfig.blockBotWebApps) {
+            try {
+                android.widget.Toast.makeText(getContext(), "Мини-приложения ботов заблокированы в настройках NovaGram", android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
         this.requestProps = props;
         this.currentAccount = props.currentAccount;
         this.peerId = props.peerId;
@@ -1424,6 +1431,10 @@ public class BotWebViewAttachedSheet implements NotificationCenter.NotificationC
         show(lowBounce, false);
     }
     public void show(boolean lowBounce, boolean instant) {
+        if (org.telegram.novagram.NovagramConfig.blockBotWebApps) {
+            dismiss(true, null);
+            return;
+        }
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
 
         windowView.setAlpha(0f);

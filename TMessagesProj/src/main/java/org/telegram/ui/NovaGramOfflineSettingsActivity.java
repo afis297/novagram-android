@@ -35,6 +35,10 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
     private static final int BUTTON_REFRESH = 8;
     private static final int BUTTON_PENDING_READS = 9;
     private static final int BUTTON_KEEP_READ = 10;
+    private static final int BUTTON_SYNC_FREQUENCY = 11;
+    private static final int BUTTON_VIDEO_MAX_SIZE = 12;
+    private static final int BUTTON_MANUAL_PARALLEL = 13;
+    private static final int BUTTON_DOWNLOAD_MANAGER = 14;
     /** Chat rows use reserved id ranges so they never collide with the buttons above. */
     private static final int RUNNING_ROW_ID_BASE = 100000;
     private static final int CHAT_ROW_ID_BASE = 200000;
@@ -75,6 +79,8 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
     public void onPause() {
         resumed = false;
         cancelRefresh();
+        // Flush any coalesced offline-cache snapshot writes off the UI thread.
+        NovagramOfflineCache.getInstance().flushPendingWritesAsync();
         super.onPause();
     }
 
@@ -150,6 +156,19 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
         return mb + " MB";
     }
 
+    private String syncFrequencyText(int minutes) {
+        if (minutes <= 0) {
+            return LocaleController.getString(R.string.NovagramOffSyncManual);
+        }
+        if (minutes < 60) {
+            return LocaleController.formatString(R.string.NovagramOffMinShort, minutes);
+        }
+        if (minutes % 60 == 0) {
+            return LocaleController.formatString(R.string.NovagramOffHourShort, minutes / 60);
+        }
+        return LocaleController.formatString(R.string.NovagramOffMinShort, minutes);
+    }
+
     private String progressText(NovagramOfflinePreloader.TaskSnapshot task) {
         final int percent = task.target > 0
                 ? Math.min(100, (int) (task.loaded * 100L / task.target))
@@ -189,11 +208,34 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.NovagramOffDownload)));
 
+        items.add(UItem.asButton(
+                BUTTON_DOWNLOAD_MANAGER,
+                LocaleController.getString(R.string.NovagramDlOpenManager),
+                LocaleController.getString(R.string.NovagramDlOpenManagerSubtitle)));
+
         items.add(UItem.asCheck(BUTTON_ONLY_WIFI, LocaleController.getString(R.string.NovagramOffOnlyWifi))
                 .setChecked(cache.isOnlyWifi()));
 
         items.add(UItem.asCheck(BUTTON_LOAD_PHOTOS, LocaleController.getString(R.string.NovagramOffLoadPhotos))
                 .setChecked(cache.isLoadPhotos()));
+
+        items.add(UItem.asButton(
+                BUTTON_VIDEO_MAX_SIZE,
+                LocaleController.getString(R.string.NovagramOffVideoLimit),
+                cache.getVideoMaxSizeMb() + " MB"));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.NovagramOffVideoLimitInfo)));
+
+        items.add(UItem.asButton(
+                BUTTON_MANUAL_PARALLEL,
+                LocaleController.getString(R.string.NovagramOffManualParallel),
+                String.valueOf(cache.getManualParallelChats())));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.NovagramOffManualParallelInfo)));
+
+        items.add(UItem.asButton(
+                BUTTON_SYNC_FREQUENCY,
+                LocaleController.getString(R.string.NovagramOffSyncFrequency),
+                syncFrequencyText(cache.getBackgroundSyncIntervalMinutes())));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.NovagramOffSyncFrequencyInfo)));
 
         final int activeCount = runningTasks.size();
         items.add(UItem.asButton(
@@ -332,6 +374,10 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
         }
 
         switch (item.id) {
+            case BUTTON_DOWNLOAD_MANAGER:
+                presentFragment(new NovagramDownloadsActivity());
+                break;
+
             case BUTTON_LIMIT_MESSAGES:
                 showNumberPicker(
                         LocaleController.getString(R.string.NovagramOffMsgsPerChat),
@@ -368,6 +414,48 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
                 cache.setLoadPhotos(!cache.isLoadPhotos());
                 updateList();
                 break;
+
+            case BUTTON_VIDEO_MAX_SIZE:
+                showNumberPicker(
+                        LocaleController.getString(R.string.NovagramOffVideoLimit),
+                        cache.getVideoMaxSizeMb(),
+                        NovagramOfflineCache.DEFAULT_VIDEO_MAX_SIZE_MB,
+                        cache::setVideoMaxSizeMb,
+                        new int[]{5, 10, 25, 50, 100, 250});
+                break;
+
+            case BUTTON_MANUAL_PARALLEL:
+                showNumberPicker(
+                        LocaleController.getString(R.string.NovagramOffManualParallel),
+                        cache.getManualParallelChats(),
+                        NovagramOfflineCache.DEFAULT_MANUAL_PARALLEL_CHATS,
+                        cache::setManualParallelChats,
+                        new int[]{1, 2, 3, 4, 6, 8});
+                break;
+
+            case BUTTON_SYNC_FREQUENCY: {
+                final int[] presets = new int[]{5, 15, 30, 60, 180, 360, 0};
+                final int current = cache.getBackgroundSyncIntervalMinutes();
+                final String[] labels = new String[presets.length];
+                for (int i = 0; i < presets.length; i++) {
+                    labels[i] = syncFrequencyText(presets[i]) + (presets[i] == current ? " \u2713" : "");
+                }
+                AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                builder.setTitle(LocaleController.getString(R.string.NovagramOffSyncFrequency));
+                builder.setItems(labels, (dialog, which) -> {
+                    cache.setBackgroundSyncIntervalMinutes(presets[which]);
+                    if (presets[which] > 0) {
+                        // Without a new trigger a switched-on schedule would otherwise wait for the
+                        // next reconnect/message event before the first background sync.
+                        NovagramOfflinePreloader.getInstance().scheduleBackgroundSync(UserConfig.selectedAccount);
+                    }
+                    updateList();
+                    AndroidUtilities.runOnUIThread(this::refreshStats, 300);
+                });
+                builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+                showDialog(builder.create());
+                break;
+            }
 
             case BUTTON_KEEP_READ:
                 // 0 is "keep everything": trimming read history was what dropped the messages the
@@ -440,7 +528,7 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
         final String name = chatName(target.account, target.dialogId);
 
         CharSequence[] options = new CharSequence[]{
-                preloader.isPreloading(target.dialogId)
+                preloader.isPreloading(target.account, target.dialogId)
                         ? LocaleController.getString(R.string.NovagramOffStopDownload)
                         : LocaleController.getString(R.string.NovagramOffDownloadAgain),
                 optedIn
@@ -453,13 +541,18 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
         builder.setTitle(name);
         builder.setItems(options, (dialog, which) -> {
             if (which == 0) {
-                if (preloader.isPreloading(target.dialogId)) {
-                    preloader.cancelPreload(target.dialogId);
+                if (preloader.isPreloading(target.account, target.dialogId)) {
+                    preloader.cancelPreload(target.account, target.dialogId);
                 } else {
                     cache.setChatOptedIn(target.dialogId, true);
                     preloader.startPreload(target.dialogId, target.account);
                 }
             } else if (which == 1) {
+                if (optedIn) {
+                    // Stop the running preload before deleting the snapshot so it cannot keep
+                    // downloading or rewrite the chat after access is disabled.
+                    preloader.cancelPreload(target.account, target.dialogId);
+                }
                 cache.setChatOptedIn(target.dialogId, !optedIn);
             } else if (which == 2) {
                 cache.clearChatCacheAsync(target.account, target.dialogId);
@@ -478,7 +571,7 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
         builder.setTitle(name);
         builder.setMessage(LocaleController.formatString(R.string.NovagramOffDownloaded, progressText(task)));
         builder.setPositiveButton(LocaleController.getString(R.string.NovagramOffStop), (dialog, which) -> {
-            NovagramOfflinePreloader.getInstance().cancelPreload(task.dialogId);
+            NovagramOfflinePreloader.getInstance().cancelPreload(task.account, task.dialogId);
             AndroidUtilities.runOnUIThread(this::refreshStats, 300);
         });
         builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);

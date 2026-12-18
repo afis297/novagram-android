@@ -159,7 +159,8 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
     public View createView(Context context) {
         // Page 1 title is plain text again; the Novagram logo is shown as the big
         // intro image (introLogoView) instead of the Telegram GL animation.
-        titles[0] = LocaleController.getString(R.string.Page1Title);
+        // Brand name is not taken from the server language pack: it still says "Telegram".
+        titles[0] = "NovaGram";
 
 
         actionBar.setAddToContainer(false);

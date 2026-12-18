@@ -616,7 +616,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
     }
 
     public boolean createDrawingObject(String emoji, int viewId, TLRPC.Document viewDocument, @Nullable MessageObject messageObject, int animation, boolean sendTap, boolean sendSeen, float imageW, float imageH, boolean isOutOwner) {
-        boolean isPremiumSticker = messageObject != null && messageObject.isPremiumSticker();
+        boolean isPremiumSticker = !(org.telegram.novagram.NovagramConfig.disablePremiumStickersAnimation || org.telegram.novagram.NovagramConfig.disableAnimations) && messageObject != null && messageObject.isPremiumSticker();
         boolean isMessageEffect = messageObject != null && messageObject.getEffect() != null;
         if (isMessageEffect || isPremiumSticker || supportedEmoji.contains(emoji)) {
             ArrayList<TLRPC.Document> arrayList = emojiInteractionsStickersMap.get(emoji);

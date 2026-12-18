@@ -3037,6 +3037,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         aiButton.setContentDescription(getString(R.string.AIEditor));
         ScaleStateListAnimator.apply(aiButton);
         aiButton.setOnClickListener(v -> {
+            if (org.telegram.novagram.NovagramConfig.disableAiEditor) return;
             if (commentTextView == null) return;
             MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
             new AIEditorAlert(getContext(), resourcesProvider)
@@ -3475,6 +3476,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         topAiButton.setContentDescription(getString(R.string.AIEditor));
         ScaleStateListAnimator.apply(topAiButton);
         topAiButton.setOnClickListener(v -> {
+            if (org.telegram.novagram.NovagramConfig.disableAiEditor) return;
             if (topCommentTextView == null) return;
             MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
             new AIEditorAlert(getContext(), resourcesProvider)
@@ -8234,7 +8236,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
 
     private boolean shownAiButton;
     private void showAiButton(boolean show_) {
-        final boolean show = show_ && (baseFragment instanceof ChatActivity && !((ChatActivity) baseFragment).isSecretChat());
+        final boolean show = show_ && !org.telegram.novagram.NovagramConfig.disableAiEditor
+                && (baseFragment instanceof ChatActivity && !((ChatActivity) baseFragment).isSecretChat());
 
         if (shownAiButton == show) return;
         if (show) {

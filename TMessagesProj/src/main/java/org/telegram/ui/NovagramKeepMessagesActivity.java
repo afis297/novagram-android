@@ -258,7 +258,7 @@ public class NovagramKeepMessagesActivity extends UniversalFragment {
     }
 
     private void runSync(String host, int port, String secret) {
-        NovagramKeepConfig.syncWithPeer(host, port, secret, new NovagramKeepConfig.SyncCallback() {
+        org.telegram.novagram.NovagramTags.syncAllWithDesktop(host, port, secret, new org.telegram.novagram.NovagramTags.SyncCallback() {
             @Override
             public void onSuccess(int changedChats) {
                 if (listView != null && listView.adapter != null) {

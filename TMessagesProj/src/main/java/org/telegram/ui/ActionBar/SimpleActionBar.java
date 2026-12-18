@@ -169,6 +169,12 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
     }
 
     private void createButtonsGlass() {
+        if (org.telegram.novagram.NovagramConfig.flatDesign) {
+            glassBack = glassMenu = glassDone = glassSearchClose = glassTitle = null;
+            glassMenuRadius = -1;
+            invalidate();
+            return;
+        }
         final BlurredBackgroundDrawableViewFactory factory = buttonsGlassFactory != null ? buttonsGlassFactory : glassFactory;
         if (factory == null) {
             return;
@@ -504,9 +510,24 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
         return false;
     }
 
+    private final Paint flatBarPaint = new Paint();
+
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
         animationsAllowed = attached;
+
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+        if (flat) {
+            int color = getButtonsGlassBackgroundColor();
+            if (android.graphics.Color.alpha(color) == 0) {
+                color = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+            }
+            flatBarPaint.setColor(android.graphics.Color.argb(255,
+                    android.graphics.Color.red(color),
+                    android.graphics.Color.green(color),
+                    android.graphics.Color.blue(color)));
+            canvas.drawRect(0, 0, getWidth(), getHeight(), flatBarPaint);
+        }
 
         final int p = dp(6);
 

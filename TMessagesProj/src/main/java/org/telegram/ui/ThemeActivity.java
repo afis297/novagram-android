@@ -442,7 +442,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
         private SeekBarView sizeBar;
         private int startRadius = 0;
-        private int endRadius = 17;
+        private int endRadius = 100;
 
         private TextPaint textPaint;
 
@@ -456,7 +456,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
             sizeBar = new SeekBarView(context);
             sizeBar.setReportChanges(true);
-            sizeBar.setSeparatorsCount(endRadius - startRadius + 1);
+            sizeBar.setSeparatorsCount(0);
             sizeBar.setDelegate(new SeekBarView.SeekBarViewDelegate() {
                 @Override
                 public void onSeekBarDrag(boolean stop, float progress) {
@@ -821,10 +821,6 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             }
             sendByEnterRow = rowCount++;
             distanceRow = rowCount++;
-            stickerSizeRow = rowCount++;
-            gifSizeRow = rowCount++;
-            showSecondsRow = rowCount++;
-            confirmSendMediaRow = rowCount++;
             otherSectionRow = rowCount++;
         } else {
             nightDisabledRow = rowCount++;  // TYPE_THEME_TYPE

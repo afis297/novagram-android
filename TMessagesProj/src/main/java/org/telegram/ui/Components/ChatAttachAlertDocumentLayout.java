@@ -1016,7 +1016,7 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
-            } else {
+            } else if (!org.telegram.novagram.NovagramConfig.disableRecentFiles) {
                 checkDirectory(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
                 sortRecentItems();
             }

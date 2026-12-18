@@ -97,6 +97,10 @@ public class StoriesUtilities {
     private final static RectF rectTmp = new RectF();
 
     public static void drawAvatarWithStory(long dialogId, Canvas canvas, ImageReceiver avatarImage, AvatarStoryParams params) {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            drawAvatarWithStory(dialogId, canvas, avatarImage, false, params);
+            return;
+        }
         StoriesController storiesController = MessagesController.getInstance(UserConfig.selectedAccount).getStoriesController();
         boolean hasStories = storiesController.hasStories(dialogId);
         drawAvatarWithStory(dialogId, canvas, avatarImage, UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId() != dialogId && hasStories, params);
@@ -120,6 +124,22 @@ public class StoriesUtilities {
     };
 
     public static void drawAvatarWithStory(long dialogId, Canvas canvas, ImageReceiver avatarImage, boolean hasStories, AvatarStoryParams params) {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            if (params.dialogId != dialogId) {
+                params.dialogId = dialogId;
+                params.reset();
+            }
+            params.currentState = STATE_EMPTY;
+            params.prevState = STATE_EMPTY;
+            params.progressToSate = 1f;
+            params.showProgress = false;
+            params.unreadState = 0;
+            avatarImage.setImageCoords(params.originalAvatarRect);
+            canvas.save();
+            avatarImage.draw(canvas);
+            canvas.restore();
+            return;
+        }
         StoriesController storiesController = MessagesController.getInstance(UserConfig.selectedAccount).getStoriesController();
         boolean animated = params.animate;
         if (params.dialogId != dialogId) {
@@ -557,7 +577,7 @@ public class StoriesUtilities {
     }
 
     public static int getPredictiveUnreadState(StoriesController storiesController, long dialogId) {
-        if (dialogId == 0) {
+        if (dialogId == 0 || org.telegram.novagram.NovagramConfig.disableStories) {
             return STATE_EMPTY;
         }
         if (dialogId > 0) {
@@ -670,6 +690,15 @@ public class StoriesUtilities {
             canvas.drawRoundRect(forumRect, dp(18), dp(18), paint);
             return;
         }
+        if (org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+            final float r = org.telegram.novagram.NovagramAvatarCorners.radius(rectTmp.height());
+            if (params.progressToArc == 0) {
+                canvas.drawRoundRect(rectTmp, r, r, paint);
+            } else {
+                drawRoundRectSegment(canvas, rectTmp, r, paint, params.progressToArc / 2f, 360f - params.progressToArc / 2f);
+            }
+            return;
+        }
         if (params.progressToArc == 0) {
             canvas.drawCircle(rectTmp.centerX(), rectTmp.centerY(), rectTmp.width() / 2f, paint);
         } else {
@@ -682,27 +711,82 @@ public class StoriesUtilities {
     private static final PathMeasure forumRoundRectPathMeasure = new PathMeasure();
     private static final Path forumSegmentPath = new Path();
 
-    private static void drawSegment(Canvas canvas, RectF rectTmp, Paint paint, float startAngle, float endAngle, AvatarStoryParams params, boolean isForum) {
-        if (isForum) {
-            float r = rectTmp.height() * 0.32f;
-            float rotateAngle = (((int)(startAngle)) / 90) * 90 + 90;
+    private static void drawRoundRectSegment(Canvas canvas, RectF rect, float r, Paint paint, float startAngle, float endAngle) {
+        for (float s = startAngle; s < endAngle; s += 90f) {
+            float e = Math.min(endAngle, s + 90f);
+            if (e <= s) continue;
+            float rotateAngle = (((int) s) / 90) * 90 + 90;
             float pathAngleStart = -199 + rotateAngle;
-            float percentFrom = (startAngle - pathAngleStart) / 360;
-            float percentTo = (endAngle - pathAngleStart) / 360;
+            float percentFrom = (s - pathAngleStart) / 360f;
+            float percentTo = (e - pathAngleStart) / 360f;
             forumRoundRectPath.rewind();
-            forumRoundRectPath.addRoundRect(rectTmp, r, r, Path.Direction.CW);
-
+            forumRoundRectPath.addRoundRect(rect, r, r, Path.Direction.CW);
             forumRoundRectMatrix.reset();
-            forumRoundRectMatrix.postRotate(rotateAngle, rectTmp.centerX(), rectTmp.centerY());
+            forumRoundRectMatrix.postRotate(rotateAngle, rect.centerX(), rect.centerY());
             forumRoundRectPath.transform(forumRoundRectMatrix);
-
             forumRoundRectPathMeasure.setPath(forumRoundRectPath, false);
             float length = forumRoundRectPathMeasure.getLength();
-
             forumSegmentPath.reset();
             forumRoundRectPathMeasure.getSegment(length * percentFrom, length * percentTo, forumSegmentPath, true);
             forumSegmentPath.rLineTo(0, 0);
             canvas.drawPath(forumSegmentPath, paint);
+        }
+    }
+
+    private static void drawRoundRectExcludeArc(Canvas canvas, RectF rect, float r, Paint paint, float startAngle, float endAngle, float excludeStartAngle, float excludeEndAngle) {
+        float len = endAngle - startAngle;
+        float originalStart = startAngle;
+        float originalEnd = endAngle;
+        boolean drawn = false;
+        if (startAngle < excludeStartAngle && endAngle < excludeStartAngle + len) {
+            float endAngle2 = Math.min(endAngle, excludeStartAngle);
+            drawn = true;
+            drawRoundRectSegment(canvas, rect, r, paint, startAngle, endAngle2);
+        }
+        startAngle = Math.max(startAngle, excludeEndAngle);
+        endAngle = Math.min(endAngle, 360 + excludeStartAngle);
+        if (endAngle < startAngle) {
+            if (!drawn && !(originalStart > excludeStartAngle && originalEnd < excludeEndAngle)) {
+                drawRoundRectSegment(canvas, rect, r, paint, originalStart, originalEnd);
+            }
+            return;
+        }
+        drawRoundRectSegment(canvas, rect, r, paint, startAngle, endAngle);
+    }
+
+    private static void drawSegment(Canvas canvas, RectF rectTmp, Paint paint, float startAngle, float endAngle, AvatarStoryParams params, boolean isForum) {
+        final boolean customCorners = !isForum && org.telegram.novagram.NovagramAvatarCorners.isCustom();
+        if (isForum || customCorners) {
+            float r = isForum
+                    ? rectTmp.height() * 0.32f
+                    : org.telegram.novagram.NovagramAvatarCorners.radius(rectTmp.height());
+            if (!params.useArcProgress && (isForum || !customCorners || params.progressToArc == 0)) {
+                drawRoundRectSegment(canvas, rectTmp, r, paint, startAngle, endAngle);
+                return;
+            }
+            if (params.useArcProgress) {
+                if (!params.isFirst && !params.isLast) {
+                    if (startAngle < 90) {
+                        drawRoundRectExcludeArc(canvas, rectTmp, r, paint, startAngle, endAngle, -params.progressToArc / 2, params.progressToArc / 2);
+                    } else {
+                        drawRoundRectExcludeArc(canvas, rectTmp, r, paint, startAngle, endAngle, -params.progressToArc / 2 + 180, params.progressToArc / 2 + 180);
+                    }
+                } else if (params.isLast) {
+                    drawRoundRectExcludeArc(canvas, rectTmp, r, paint, startAngle, endAngle, -params.progressToArc / 2 + 180, params.progressToArc / 2 + 180);
+                } else if (params.isFirst) {
+                    drawRoundRectExcludeArc(canvas, rectTmp, r, paint, startAngle, endAngle, -params.progressToArc / 2, params.progressToArc / 2);
+                } else {
+                    drawRoundRectSegment(canvas, rectTmp, r, paint, startAngle, endAngle);
+                }
+            } else {
+                if (params.isLast) {
+                    drawRoundRectExcludeArc(canvas, rectTmp, r, paint, startAngle, endAngle, -params.progressToArc / 2 + 180, params.progressToArc / 2 + 180);
+                } else if (startAngle < 90) {
+                    drawRoundRectExcludeArc(canvas, rectTmp, r, paint, startAngle, endAngle, params.rightTopAngleToExclude, params.rightBottomAngleToExclude);
+                } else {
+                    drawRoundRectExcludeArc(canvas, rectTmp, r, paint, startAngle, endAngle, -params.leftTopAngleToExclude, params.leftBottomAngleToExclude);
+                }
+            }
             return;
         }
         if (params.useArcProgress) {
@@ -1293,6 +1377,9 @@ public class StoriesUtilities {
 
         public boolean checkOnTouchEvent(MotionEvent event, View view) {
             child = view;
+            if (org.telegram.novagram.NovagramConfig.disableStories) {
+                return false;
+            }
             StoriesController storiesController = MessagesController.getInstance(UserConfig.selectedAccount).getStoriesController();
             if (event.getAction() == MotionEvent.ACTION_DOWN && originalAvatarRect.contains(event.getX(), event.getY())) {
                 TLRPC.User user = null;

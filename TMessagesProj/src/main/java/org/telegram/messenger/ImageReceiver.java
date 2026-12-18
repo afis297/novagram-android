@@ -324,6 +324,9 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
     private boolean forceCrossfade;
     private boolean useRoundRadius = true;
     private final int[] roundRadius = new int[4];
+    private final int[] requestedRoundRadius = new int[4];
+    private final int[] avatarRoundRadius = new int[4];
+    private boolean circleAvatar;
     private int[] emptyRoundRadius;
     private boolean isRoundRect = true;
     private Object mark;
@@ -590,6 +593,8 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
         if (ignoreImageSet) {
             return;
         }
+        setCircleAvatar(org.telegram.novagram.NovagramAvatarCorners.isCircleAvatar(
+                currentAccount, parentObject, thumb, mediaLocation, imageLocation, thumbLocation));
         if (crossfadeWithOldImage && setImageBackup != null && setImageBackup.isWebfileSet()) {
             setBackupImage();
         }
@@ -879,6 +884,8 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
 
     public void setImageBitmap(Drawable bitmap) {
         ImageLoader.getInstance().cancelLoadingForImageReceiver(this, true);
+        setCircleAvatar(org.telegram.novagram.NovagramAvatarCorners.isCircleAvatar(
+                currentAccount, null, bitmap, null, null, null));
 
         if (crossfadeWithOldImage) {
             if (currentImageDrawable != null) {
@@ -1881,6 +1888,11 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
 
     public boolean draw(Canvas canvas, BackgroundThreadDrawHolder backgroundThreadDrawHolder) {
         boolean result = false;
+        if (circleAvatar && backgroundThreadDrawHolder == null
+                && org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+            // The corner cap depends on the image size, which callers may change before every draw.
+            setRoundRadius(requestedRoundRadius);
+        }
         if (gradientBitmap != null && currentImageKey != null) {
             canvas.save();
             canvas.clipRect(imageX, imageY, imageX + imageW, imageY + imageH);
@@ -2544,6 +2556,18 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
     }
 
     public void setRoundRadius(int[] value) {
+        System.arraycopy(value, 0, requestedRoundRadius, 0, requestedRoundRadius.length);
+        if (circleAvatar && org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+            // Capping keeps a getRoundRadius() -> setRoundRadius() round trip stable.
+            final int cap = imageW > 0 && imageH > 0
+                    ? Math.round(org.telegram.novagram.NovagramAvatarCorners.radius(Math.min(imageW, imageH)))
+                    : Integer.MAX_VALUE;
+            for (int a = 0; a < avatarRoundRadius.length; a++) {
+                avatarRoundRadius[a] = Math.min(
+                        org.telegram.novagram.NovagramAvatarCorners.scale(value[a]), cap);
+            }
+            value = avatarRoundRadius;
+        }
         boolean changed = false;
         int firstValue = value[0];
         isRoundRect = true;
@@ -2569,6 +2593,13 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
             if (staticThumbDrawable != null) {
                 updateDrawableRadius(staticThumbDrawable);
             }
+        }
+    }
+
+    private void setCircleAvatar(boolean value) {
+        if (circleAvatar != value) {
+            circleAvatar = value;
+            setRoundRadius(requestedRoundRadius);
         }
     }
 

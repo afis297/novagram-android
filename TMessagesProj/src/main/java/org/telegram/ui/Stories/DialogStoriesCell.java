@@ -168,6 +168,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
     private float collapsedProgress2;
     BaseFragment fragment;
     private CharSequence currentTitle;
+    private boolean showingCustomTitle;
     private boolean hasOverlayText;
     private int overlayTextId;
     private SpannableStringBuilder uploadingString;
@@ -334,7 +335,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         telegramLogoView = new ImageView(context);
-        telegramLogoView.setContentDescription(getString(R.string.AppName));
+        telegramLogoView.setContentDescription("NovaGram");
         telegramLogoView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         telegramLogoView.setImageResource(R.drawable.telegram_logo_2);
         telegramLogoView.setColorFilter(getTextLogoColor(), PorterDuff.Mode.MULTIPLY);
@@ -581,6 +582,14 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
     }
 
     public void updateItems(boolean animated, boolean force) {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            oldItems.clear();
+            oldMiniItems.clear();
+            items.clear();
+            miniItems.clear();
+            setVisibility(View.GONE);
+            return;
+        }
         if ((currentState == TRANSITION_STATE || overscrollProgress != 0) && !force) {
             updateOnIdleState = true;
             return;
@@ -610,6 +619,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         totalCount = Math.max(1, Math.max(storiesController.getTotalStoriesCount(hidden), size));
 
         currentTitle = null;
+        showingCustomTitle = false;
         if (storiesController.hasOnlySelfStories()) {
             if (storiesController.hasUploadingStories(UserConfig.getInstance(currentAccount).getClientUserId())) {
                 String str = LocaleController.getString(R.string.UploadingStory);
@@ -626,20 +636,25 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
                 } else {
                     currentTitle = str;
                 }
+            } else if (menuItemsOffset < dp(50)) {
+                currentTitle = getCustomHeaderTitle();
+                showingCustomTitle = true;
             } else {
-                currentTitle = menuItemsOffset < dp(50) ? null :
-                    LocaleController.getString(R.string.MyStory);
+                currentTitle = LocaleController.getString(R.string.MyStory);
             }
+        } else if (menuItemsOffset < dp(50)) {
+            currentTitle = getCustomHeaderTitle();
+            showingCustomTitle = true;
         } else {
-            currentTitle = menuItemsOffset < dp(50) ? null :
-                LocaleController.formatPluralString("Stories", totalCount);
+            currentTitle = LocaleController.formatPluralString("Stories", totalCount);
         }
 
+        applyTitleTypeface();
         if (!hasOverlayText) {
             titleView.setText(currentTitle, animated && !LocaleController.isRTL);
         }
 
-        animatorHasTitleText.setValue(!TextUtils.isEmpty(currentTitle) || hasOverlayText, animated);
+        animatorHasTitleText.setValue(!showingCustomTitle || hasOverlayText, animated);
 
         miniItems.clear();
         for (int i = 0; i < items.size(); i++) {
@@ -940,13 +955,22 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             titleView.setTranslationY(bottomY - barOffset + dp(14) - offset + dp(FAKE_TOP_PADDING) - dp(6) * subtitleOverlayContainer.getTotalVisibility());
             int cellWidth = dp(72);
             lastViewRight += -cellWidth + getAvatarRight(cellWidth, collapsedProgress) + dp(12);
-            titleView.setTranslationX(lastViewRight);
-            titleView.getDrawable().setRightPadding(lastViewRight - dp(12) + actionBar.menu.getVisibleItemsMeasuredWidthWithAlpha() * progress);
+            float titleTextWidth = titleView.getDrawable().getCurrentWidth() * titleView.getScaleX();
+            float titleX = lastViewRight;
+            if (org.telegram.novagram.NovagramConfig.centerActionBarTitle && showingCustomTitle && !hasOverlayText) {
+                float emojiWidth = (emojiStatusView != null && emojiStatusView.getVisibility() == VISIBLE) ? dp(26) : 0f;
+                float groupWidth = titleTextWidth + emojiWidth;
+                float maxRight = getWidth() - actionBar.menu.getVisibleItemsMeasuredWidthWithAlpha() * progress - dp(8);
+                float centeredX = (getWidth() - groupWidth) / 2f;
+                titleX = Math.max(lastViewRight, Math.min(centeredX, maxRight - groupWidth));
+            }
+            titleView.setTranslationX(titleX);
+            titleView.getDrawable().setRightPadding(titleX - dp(12) + actionBar.menu.getVisibleItemsMeasuredWidthWithAlpha() * progress);
 
             telegramLogoView.setTranslationX(titleView.getTranslationX() + dp(1));
             telegramLogoView.setTranslationY(bottomY - barOffset + dp(14 + FAKE_TOP_PADDING + 4.333f) + translationOffset /*titleView.getTranslationY() + dpf2(37.33f)*/);
 
-            emojiStatusView.setTranslationX(titleView.getTranslationX() - dpf2(3.33f) + telegramLogoView.getMeasuredWidth());
+            emojiStatusView.setTranslationX(titleView.getTranslationX() + titleTextWidth - dp(3));
             emojiStatusView.setTranslationY(bottomY - barOffset + dp(14 - 11 + FAKE_TOP_PADDING + 4.333f) + translationOffset);
 
             subtitleOverlayContainer.setTranslationX(titleView.getTranslationX());
@@ -1262,6 +1286,13 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             }
         }
         if (cell == null) {
+            // The stories row can be hidden when there are no stories at all; the menu entry must still work.
+            if (fragment != null && fragment.getParentActivity() != null) {
+                StoryRecorder.getInstance(fragment.getParentActivity(), currentAccount)
+                        .selectedPeerId(UserConfig.getInstance(currentAccount).getClientUserId())
+                        .canChangePeer(false)
+                        .open(null);
+            }
             return;
         }
         final StoryCell finalCell = cell;
@@ -1318,7 +1349,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             titleView.setText(currentTitle, !LocaleController.isRTL);
         }
 
-        animatorHasTitleText.setValue(hasOverlayText, true);
+        animatorHasTitleText.setValue(!showingCustomTitle || hasOverlayText, true);
         if (hasEllipsizedText) {
             ellipsizeSpanAnimator.addView(titleView);
         } else {
@@ -1352,6 +1383,14 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             if (stories != null) {
                 storiesController.preloadUserStories(stories);
             }
+        }
+        if (showingCustomTitle) {
+            currentTitle = getCustomHeaderTitle();
+            applyTitleTypeface();
+            if (!hasOverlayText && titleView != null) {
+                titleView.setText(currentTitle, false);
+            }
+            invalidate();
         }
     }
 
@@ -1703,7 +1742,14 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
                 backgroundPaint.setColor(getThemedColor(Theme.key_actionBarDefaultArchived));
             }
             if (progressToCollapsed != 0) {
-                canvas.drawCircle(cx, cy, radius + dpf2(1.5f), backgroundPaint);
+                if (org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+                    final float bgSize = finalSize + dpf2(3f);
+                    AndroidUtilities.rectTmp.set(cx - bgSize / 2f, cy - bgSize / 2f, cx + bgSize / 2f, cy + bgSize / 2f);
+                    final float bgR = org.telegram.novagram.NovagramAvatarCorners.radius(bgSize);
+                    canvas.drawRoundRect(AndroidUtilities.rectTmp, bgR, bgR, backgroundPaint);
+                } else {
+                    canvas.drawCircle(cx, cy, radius + dpf2(1.5f), backgroundPaint);
+                }
             }
 
             canvas.save();
@@ -1807,7 +1853,14 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
                         final Paint paint = StoriesUtilities.getErrorPaint(avatarImage);
                         paint.setStrokeWidth(dp(2));
                         paint.setAlpha((int) (0xFF * failT));
-                        canvas.drawCircle(x + finalSize / 2, y + finalSize / 2, (finalSize / 2 + dp(4)) * params.getScale(), paint);
+                        if (org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+                            final float errSize = (finalSize + dp(8)) * params.getScale();
+                            AndroidUtilities.rectTmp.set(cx - errSize / 2f, cy - errSize / 2f, cx + errSize / 2f, cy + errSize / 2f);
+                            final float errR = org.telegram.novagram.NovagramAvatarCorners.radius(errSize);
+                            canvas.drawRoundRect(AndroidUtilities.rectTmp, errR, errR, paint);
+                        } else {
+                            canvas.drawCircle(x + finalSize / 2, y + finalSize / 2, (finalSize / 2 + dp(4)) * params.getScale(), paint);
+                        }
                     }
                 }
                 progressWasDrawn = false;
@@ -2221,11 +2274,31 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         }
     }
 
+    private String getCustomHeaderTitle() {
+        String customTitle = org.telegram.novagram.NovagramConfig.customDialogsTitle;
+        String headerTitle = !TextUtils.isEmpty(customTitle) ? customTitle : "NovaGram";
+        if (org.telegram.novagram.NovagramConfig.customTitleUserName) {
+            TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
+            if (self != null && !TextUtils.isEmpty(self.first_name)) {
+                headerTitle = self.first_name;
+            }
+        }
+        return headerTitle;
+    }
+
+    private void applyTitleTypeface() {
+        if (titleView != null) {
+            titleView.setTypeface(org.telegram.novagram.NovagramConfig.useSystemFontInTitle
+                    ? android.graphics.Typeface.DEFAULT_BOLD
+                    : AndroidUtilities.bold());
+        }
+    }
+
     private void checkUi_titleVisibility() {
         final float progress = MathUtils.clamp(Math.min(collapsedProgress, collapsedProgress2), 0, 1);
         final float titleVisibility = animatorHasTitleText.getFloatValue();
         final float logoVisibility = 1f - titleVisibility;
-        final float titleAlpha = titleVisibility * progress;
+        final float titleAlpha = progress;
         final float logoAlpha = logoVisibility * progress;
 
         if (titleView != null) {
@@ -2233,8 +2306,9 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             titleView.setVisibility(titleAlpha > 0 ? VISIBLE : GONE);
         }
         if (telegramLogoView != null) {
-            telegramLogoView.setAlpha(logoAlpha);
-            telegramLogoView.setVisibility(logoAlpha > 0 ? VISIBLE : GONE);
+            // NovaGram does not use the Telegram wordmark in the stories header.
+            telegramLogoView.setAlpha(0f);
+            telegramLogoView.setVisibility(GONE);
         }
         if (emojiStatusView != null) {
             emojiStatusView.setAlpha(logoAlpha);

@@ -22,6 +22,7 @@ import androidx.collection.LongSparseArray;
 
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.SQLite.SQLitePreparedStatement;
+import org.telegram.novagram.NovagramDownloadManager;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
@@ -1451,6 +1452,7 @@ public class DownloadController extends BaseController implements NotificationCe
             if (parentDocument == null) {
                 return;
             }
+            NovagramDownloadManager.getInstance().onDownloadQueued(currentAccount, parentObject);
             boolean contains = false;
 
             for (int i = 0; i < recentDownloadingFiles.size(); i++) {
@@ -1510,6 +1512,7 @@ public class DownloadController extends BaseController implements NotificationCe
         }
         TLRPC.Document document = parentObject.getDocument();
         AndroidUtilities.runOnUIThread(() -> {
+            NovagramDownloadManager.getInstance().onDownloadCompletedFromMessage(currentAccount, parentObject);
             boolean removed = false;
             for (int i = 0; i < downloadingFiles.size(); i++) {
                 if (downloadingFiles.get(i).getDocument() != null && downloadingFiles.get(i).getDocument().id == document.id) {
@@ -1553,6 +1556,7 @@ public class DownloadController extends BaseController implements NotificationCe
         }
 
         AndroidUtilities.runOnUIThread(() -> {
+            NovagramDownloadManager.getInstance().onDownloadFailedFromMessage(currentAccount, parentObject, reason);
             boolean removed = false;
             TLRPC.Document parentDocument = parentObject.getDocument();
             for (int i = 0; i < downloadingFiles.size(); i++) {

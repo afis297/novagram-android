@@ -1,11 +1,14 @@
 package org.telegram.novagram;
 
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.os.Build;
+import android.os.PersistableBundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.EditText;
@@ -22,7 +25,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
-import org.telegram.messenger.TelegramQRCodeWriter;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -38,18 +40,32 @@ public class NovagramE2EEUI {
         Context context = fragment.getParentActivity() != null ? fragment.getParentActivity() : fragment.getContext();
         if (context == null) return;
 
+        if (!NovagramE2EE.isSupported()) {
+            AlertDialog.Builder unsupported = new AlertDialog.Builder(context);
+            unsupported.setTitle("Сквозное шифрование (E2EE)");
+            unsupported.setMessage("E2EE требует Android 6.0 (API 23) или новее: на более старых версиях невозможно надёжно сохранить ключи.");
+            unsupported.setNegativeButton(LocaleController.getString(R.string.Close), null);
+            fragment.showDialog(unsupported.create());
+            return;
+        }
+
         long ownerId = UserConfig.getInstance(fragment.getCurrentAccount()).getClientUserId();
         boolean active = NovagramE2EE.isE2EEActive(ownerId, peerId);
-        boolean enabled = active && NovagramE2EE.isE2EEEnabled(ownerId, peerId);
+        boolean verified = active && NovagramE2EE.isE2EEVerified(ownerId, peerId);
+        boolean enabled = active && verified && NovagramE2EE.isE2EEEnabled(ownerId, peerId);
         NovagramE2EE.PairRecord record = NovagramE2EE.getRecord(ownerId, peerId);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        builder.setTitle(active ? (enabled ? "E2EE: включено" : "E2EE: отключено") : "Сквозное шифрование (E2EE)");
+        builder.setTitle(active
+                ? (!verified ? "E2EE: проверьте отпечаток" : (enabled ? "E2EE: включено" : "E2EE: отключено"))
+                : "Сквозное шифрование (E2EE)");
 
         StringBuilder message = new StringBuilder();
         if (active) {
             message.append("Собеседник: ").append(peerName != null ? peerName : ("ID " + peerId)).append("\n\n");
-            if (enabled) {
+            if (!verified) {
+                message.append("Сравните отпечаток с собеседником по другому каналу связи. Пока отпечаток не подтверждён, сообщения не шифруются.\n\n");
+            } else if (enabled) {
                 message.append("Шифрование включено. Сообщения шифруются на устройстве, серверы Telegram видят только шифротекст.\n\n");
             } else {
                 message.append("Шифрование отключено. Сообщения отправляются обычным текстом, включить можно в любой момент.\n\n");
@@ -59,12 +75,20 @@ public class NovagramE2EEUI {
                 message.append("Отпечаток ключа:\n").append(fp);
             }
             builder.setMessage(message.toString());
-            builder.setPositiveButton(enabled ? "Отключить шифрование" : "Включить шифрование", (dialog, which) -> {
-                NovagramE2EE.setE2EEEnabled(ownerId, peerId, !enabled);
-                BulletinFactory.of(fragment).createSimpleBulletin(
-                        enabled ? R.raw.ic_ban : R.raw.contact_check,
-                        enabled ? "Шифрование отключено" : "Шифрование включено").show();
-            });
+            if (!verified) {
+                builder.setPositiveButton("Подтвердить отпечаток", (dialog, which) -> {
+                    NovagramE2EE.setE2EEVerified(ownerId, peerId, true);
+                    BulletinFactory.of(fragment).createSimpleBulletin(
+                            R.raw.contact_check, "Отпечаток подтверждён").show();
+                });
+            } else {
+                builder.setPositiveButton(enabled ? "Отключить шифрование" : "Включить шифрование", (dialog, which) -> {
+                    NovagramE2EE.setE2EEEnabled(ownerId, peerId, !enabled);
+                    BulletinFactory.of(fragment).createSimpleBulletin(
+                            enabled ? R.raw.ic_ban : R.raw.contact_check,
+                            enabled ? "Шифрование отключено" : "Шифрование включено").show();
+                });
+            }
             builder.setNeutralButton("Сбросить ключи", (dialog, which) -> {
                 AlertDialog.Builder confirm = new AlertDialog.Builder(context);
                 confirm.setTitle("Сброс E2EE");
@@ -126,7 +150,7 @@ public class NovagramE2EEUI {
         if (reply == null) {
             BulletinFactory.of(fragment).createSimpleBulletin(R.raw.ic_delete, "Неверный или повреждённый код").show();
         } else if (reply.isEmpty()) {
-            BulletinFactory.of(fragment).createSimpleBulletin(R.raw.contact_check, "E2EE включено").show();
+            BulletinFactory.of(fragment).createSimpleBulletin(R.raw.contact_check, "Код принят. Подтвердите отпечаток в меню E2EE").show();
         } else {
             copyToClipboard(context, reply);
             showCodeDialog(fragment, "Ответный код",
@@ -275,6 +299,11 @@ public class NovagramE2EEUI {
             ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
             if (clipboard != null) {
                 ClipData clip = ClipData.newPlainText("E2EE Code", text);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    PersistableBundle extras = new PersistableBundle();
+                    extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+                    clip.getDescription().setExtras(extras);
+                }
                 clipboard.setPrimaryClip(clip);
             }
         } catch (Exception ignored) {

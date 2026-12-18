@@ -232,11 +232,6 @@ public class ConnectionsManager extends BaseController {
             deviceModel = Build.MANUFACTURER + Build.MODEL;
             PackageInfo pInfo = ApplicationLoader.applicationContext.getPackageManager().getPackageInfo(ApplicationLoader.applicationContext.getPackageName(), 0);
             appVersion = pInfo.versionName + " (" + pInfo.versionCode + ")";
-            if (BuildVars.DEBUG_PRIVATE_VERSION) {
-                appVersion += " pbeta";
-            } else if (BuildVars.DEBUG_VERSION) {
-                appVersion += " beta";
-            }
             systemVersion = "SDK " + Build.VERSION.SDK_INT;
         } catch (Exception e) {
             systemLangCode = "en";
@@ -724,10 +719,16 @@ public class ConnectionsManager extends BaseController {
         return org.telegram.messenger.AppGlobalConfig.mtprotoEngineAtStart(account);
     }
 
+    public static boolean isInitialized(int account) {
+        return account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT && Instance[account] != null;
+    }
+
     public static void setLangCode(String langCode) {
         langCode = langCode.replace('_', '-').toLowerCase();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setLangCode(a, langCode);
+            if (Instance[a] != null) {
+                native_setLangCode(a, langCode);
+            }
         }
     }
 
@@ -744,14 +745,18 @@ public class ConnectionsManager extends BaseController {
             pushString = SharedConfig.pushStringStatus = "__" + tag + "_GENERATING_SINCE_" + getInstance(0).getCurrentTime() + "__";
         }
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setRegId(a, pushString);
+            if (Instance[a] != null) {
+                native_setRegId(a, pushString);
+            }
         }
     }
 
     public static void setSystemLangCode(String langCode) {
         langCode = langCode.replace('_', '-').toLowerCase();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setSystemLangCode(a, langCode);
+            if (Instance[a] != null) {
+                native_setSystemLangCode(a, langCode);
+            }
         }
     }
 
@@ -879,7 +884,7 @@ public class ConnectionsManager extends BaseController {
                 // Report reads made while offline, then trim each snapshot to unread + read tail so
                 // the cache stops holding the whole per-chat limit of already-read messages.
                 AccountInstance.getInstance(currentAccount).getMessagesController().flushPendingOfflineReads();
-                org.telegram.novagram.NovagramOfflineCache.getInstance().trimReadTailsAsync(currentAccount);
+                org.telegram.novagram.NovagramOfflineCache.getInstance().trimReadTailsThrottled(currentAccount);
                 // Snapshots written before the sender name was persisted carry no author and render
                 // as "DELETED". With the connection back the users are in memory, so fill them in.
                 org.telegram.novagram.NovagramOfflineCache.getInstance().backfillSenderNamesAsync(currentAccount);
@@ -1030,10 +1035,12 @@ public class ConnectionsManager extends BaseController {
         }
 
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (enabled && settings != null && settings.isValid()) {
-                native_setProxySettings(a, address, port, username, password, secret);
-            } else {
-                native_setProxySettings(a, "", 1080, "", "", "");
+            if (Instance[a] != null) {
+                if (enabled && settings != null && settings.isValid()) {
+                    native_setProxySettings(a, address, port, username, password, secret);
+                } else {
+                    native_setProxySettings(a, "", 1080, "", "", "");
+                }
             }
             AccountInstance accountInstance = AccountInstance.getInstance(a);
             if (accountInstance.getUserConfig().isClientActivated()) {
@@ -1113,6 +1120,10 @@ public class ConnectionsManager extends BaseController {
     protected byte getIpStrategy() {
         if (Build.VERSION.SDK_INT < 19) {
             return USE_IPV4_ONLY;
+        }
+        final int custom = org.telegram.novagram.NovagramConfig.ipStrategy;
+        if (custom > 0) {
+            return (byte) (custom - 1);
         }
         if (BuildVars.LOGS_ENABLED) {
             try {
@@ -1211,14 +1222,29 @@ public class ConnectionsManager extends BaseController {
         }
 
         protected ResolvedDomain doInBackground(Void... voids) {
+            if (org.telegram.novagram.NovagramConfig.useSystemDns) {
+                try {
+                    InetAddress address = InetAddress.getByName(currentHostName);
+                    ArrayList<String> addresses = new ArrayList<>(1);
+                    addresses.add(address.getHostAddress());
+                    return new ResolvedDomain(addresses, SystemClock.elapsedRealtime());
+                } catch (Exception e) {
+                    FileLog.e(e, false);
+                    return null;
+                }
+            }
             ByteArrayOutputStream outbuf = null;
             InputStream httpConnectionStream = null;
             boolean done = false;
             try {
-                URL downloadUrl = new URL("https://www.google.com/resolve?name=" + currentHostName + "&type=A");
+                String base = org.telegram.novagram.NovagramConfig.customDoh;
+                if (TextUtils.isEmpty(base)) {
+                    base = "https://www.google.com/resolve";
+                }
+                URL downloadUrl = new URL(base + (base.contains("?") ? "&" : "?") + "name=" + currentHostName + "&type=A");
                 URLConnection httpConnection = downloadUrl.openConnection();
                 httpConnection.addRequestProperty("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 10_0 like Mac OS X) AppleWebKit/602.1.38 (KHTML, like Gecko) Version/10.0 Mobile/14A5297c Safari/602.1");
-                httpConnection.addRequestProperty("Host", "dns.google.com");
+                httpConnection.addRequestProperty("Accept", "application/dns-json");
                 httpConnection.setConnectTimeout(1000);
                 httpConnection.setReadTimeout(2000);
                 httpConnection.connect();

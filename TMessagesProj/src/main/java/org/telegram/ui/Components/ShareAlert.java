@@ -1729,7 +1729,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         writeButton.setCirclePadding(dp(1), dp(6));
         writeButton.newCounterPos = true;
         writeButtonContainer.addView(writeButton, LayoutHelper.createFrameMatchParent());
-        writeButton.setOnClickListener(v -> sendInternal(true));
+        writeButton.setOnClickListener(v -> sendInternal(!org.telegram.novagram.NovagramConfig.shareWithoutSound));
         writeButton.setOnLongClickListener(v -> {
             return onSendLongClick(writeButton);
         });

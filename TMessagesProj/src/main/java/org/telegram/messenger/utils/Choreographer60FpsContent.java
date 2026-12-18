@@ -62,6 +62,9 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
     private final ReferenceList<Drawable> mDrawablesToInvalidate30fps = new ReferenceList<>();
     private final ReferenceList<View>     mViewsToInvalidate          = new ReferenceList<>();
 
+    /** Whether the Choreographer callback is currently posted. */
+    private boolean mFramePosted;
+
     /** Nanoseconds accumulated since the last dispatched 60fps frame. */
     private long mAccumulatedNs;
 
@@ -86,16 +89,19 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
     public void postInvalidateDrawable(Drawable drawable) {
         checkMainThread();
         mDrawablesToInvalidate.add(drawable);
+        scheduleFrame();
     }
 
     public void postInvalidateDrawable30fps(Drawable drawable) {
         checkMainThread();
         mDrawablesToInvalidate30fps.add(drawable);
+        scheduleFrame();
     }
 
     public void postInvalidateView(View view) {
         checkMainThread();
         mViewsToInvalidate.add(view);
+        scheduleFrame();
     }
 
     /**
@@ -124,6 +130,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
             group.runnableCallbacksOnce = new ReferenceList<>();
         }
         group.runnableCallbacksOnce.add(callback);
+        scheduleFrame();
     }
 
 
@@ -172,6 +179,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
         for (int i = 0; i < mGroups.size(); i++) {
             CallbackGroup group = mGroups.valueAt(i);
             if (group.runnableCallbacks.remove(callback)) {
+                stopIfIdle();
                 return;
             }
         }
@@ -185,6 +193,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
         for (int i = 0; i < mGroups.size(); i++) {
             CallbackGroup group = mGroups.valueAt(i);
             if (group.runnableCallbacksOnce != null && group.runnableCallbacksOnce.remove(callback)) {
+                stopIfIdle();
                 return;
             }
         }
@@ -202,6 +211,7 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
         for (int i = 0; i < mGroups.size(); i++) {
             CallbackGroup group = mGroups.valueAt(i);
             if (group.callbacks.remove(callback)) {
+                stopIfIdle();
                 return;
             }
         }
@@ -210,11 +220,41 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
     // ── Private implementation ────────────────────────────────────────────────
 
     private Choreographer60FpsContent() {
-        mChoreographer.postFrameCallback(this);
+    }
+
+    private void scheduleFrame() {
+        if (!mFramePosted) {
+            mFramePosted = true;
+            mChoreographer.postFrameCallback(this);
+        }
+    }
+
+    private void stopIfIdle() {
+        if (mFramePosted && !hasPendingWork()) {
+            mFramePosted = false;
+            mChoreographer.removeFrameCallback(this);
+            mLastVsyncNs = 0;
+            mAccumulatedNs = 0;
+        }
+    }
+
+    private boolean hasPendingWork() {
+        if (!mViewsToInvalidate.isEmpty() || !mDrawablesToInvalidate.isEmpty() || !mDrawablesToInvalidate30fps.isEmpty()) {
+            return true;
+        }
+        for (int i = 0; i < mGroups.size(); i++) {
+            CallbackGroup group = mGroups.valueAt(i);
+            if (!group.callbacks.isEmpty() || !group.runnableCallbacks.isEmpty()
+                    || group.runnableCallbacksOnce != null && !group.runnableCallbacksOnce.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
     public void doFrame(long frameTimeNanos) {
+        mFramePosted = false;
         if (mLastVsyncNs == 0) {
             mLastVsyncNs = frameTimeNanos;
         } else {
@@ -227,7 +267,12 @@ public final class Choreographer60FpsContent implements Choreographer.FrameCallb
             }
         }
 
-        mChoreographer.postFrameCallback(this);
+        if (hasPendingWork()) {
+            scheduleFrame();
+        } else {
+            mLastVsyncNs = 0;
+            mAccumulatedNs = 0;
+        }
     }
 
     private void dispatchFrame(long frameTimeNanos) {

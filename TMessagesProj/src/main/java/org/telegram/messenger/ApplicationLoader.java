@@ -216,8 +216,14 @@ public class ApplicationLoader extends Application {
 
                     boolean isSlow = isConnectionSlow();
                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        ConnectionsManager.getInstance(a).checkConnection();
-                        FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                        // Do not eagerly instantiate native engines/loaders for unused slots:
+                        // with MAX_ACCOUNT_COUNT = 50 that starts 50 network threads and DBs.
+                        if (ConnectionsManager.isInitialized(a)) {
+                            ConnectionsManager.getInstance(a).checkConnection();
+                        }
+                        if (FileLoader.isInitialized(a)) {
+                            FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                        }
                     }
                     org.telegram.novagram.NovagramProxyHelper.checkAndSwitchProxyOnNetworkChange();
                     if (isNetworkOnline()) {
@@ -254,17 +260,26 @@ public class ApplicationLoader extends Application {
 
         SharedConfig.loadConfig();
         org.telegram.novagram.NovagramConfig.loadConfig();
+        if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
+                && !org.telegram.novagram.NovagramConfig.tgWsStopInBg) {
+            org.telegram.novagram.NovagramTgWsProxy.getInstance().start();
+        }
         SharedPrefsHelper.init(applicationContext);
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
-            UserConfig.getInstance(a).loadConfig();
-            MessagesController.getInstance(a);
-            if (a == 0) {
-                SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
-            } else {
-                ConnectionsManager.getInstance(a);
+            UserConfig accountConfig = UserConfig.getInstance(a);
+            accountConfig.loadConfig();
+            // MAX_ACCOUNT_COUNT is 50, but only account 0 and logged-in accounts need
+            // controllers/native engines at startup; unused slots are created lazily on login.
+            if (a == 0 || accountConfig.isClientActivated()) {
+                MessagesController.getInstance(a);
+                if (a == 0) {
+                    SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
+                } else {
+                    ConnectionsManager.getInstance(a);
+                }
+                NovagramServers.applyStoredServerToAccount(a);
             }
-            NovagramServers.applyStoredServerToAccount(a);
-            TLRPC.User user = UserConfig.getInstance(a).getCurrentUser();
+            TLRPC.User user = accountConfig.getCurrentUser();
             if (user != null) {
                 MessagesController.getInstance(a).putUser(user, true);
                 SendMessagesHelper.getInstance(a).checkUnsentMessages();
@@ -275,14 +290,23 @@ public class ApplicationLoader extends Application {
         ApplicationLoader app = (ApplicationLoader) ApplicationLoader.applicationContext;
         app.initPushServices();
         ApplicationLoader.ensureBackgroundWorkEnabled();
+        Utilities.globalQueue.postRunnable(() -> {
+            org.telegram.novagram.NovagramDeletedMessages.preload();
+            org.telegram.novagram.NovagramEditHistory.preload();
+            org.telegram.novagram.NovagramTags.preload();
+            org.telegram.novagram.NovagramTags.startSyncListener();
+            org.telegram.novagram.NovagramTgWsProxy.autoEnableIfBlockedBeforeLogin();
+        });
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("app initied");
         }
 
         MediaController.getInstance();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
-            ContactsController.getInstance(a).checkAppAccount();
-            DownloadController.getInstance(a);
+            if (a == 0 || UserConfig.getInstance(a).isClientActivated()) {
+                ContactsController.getInstance(a).checkAppAccount();
+                DownloadController.getInstance(a);
+            }
         }
         BillingController.getInstance().startConnection();
         // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
@@ -312,6 +336,8 @@ public class ApplicationLoader extends Application {
         if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
             return;
         }
+
+        org.telegram.novagram.NovagramTags.scheduleHourlySync();
 
         // AndroidUtilities must be initialized before FileLog
         final String helloWorld = AndroidUtilities.getHelloWorld();
@@ -361,6 +387,16 @@ public class ApplicationLoader extends Application {
                 if (wasInBackground) {
                     ensureCurrentNetworkGet(true);
                     SimBindController.onAppForeground();
+                    if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled && org.telegram.novagram.NovagramConfig.tgWsStopInBg) {
+                        org.telegram.novagram.NovagramTgWsProxy.applyProxyToTelegram(true);
+                    } else {
+                        org.telegram.novagram.NovagramTgWsProxy.autoEnableIfBlockedBeforeLogin();
+                    }
+                } else if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
+                        && org.telegram.novagram.NovagramConfig.tgWsStopInBg
+                        && (!org.telegram.novagram.NovagramTgWsProxy.getInstance().isRunning()
+                            || !org.telegram.messenger.SharedConfig.isProxyEnabled())) {
+                    org.telegram.novagram.NovagramTgWsProxy.applyProxyToTelegram(true);
                 }
             }
 
@@ -370,6 +406,9 @@ public class ApplicationLoader extends Application {
                 super.onActivityStopped(activity);
                 if (!wasInBackground && isBackground()) {
                     SimBindController.onAppBackground();
+                    if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled && org.telegram.novagram.NovagramConfig.tgWsStopInBg) {
+                        org.telegram.novagram.NovagramTgWsProxy.stopForBackground();
+                    }
                 }
             }
         };

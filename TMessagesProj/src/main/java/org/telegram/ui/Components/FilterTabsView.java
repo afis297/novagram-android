@@ -90,6 +90,18 @@ public class FilterTabsView extends FrameLayout {
         return positionToStableId.get(selectedType, -1);
     }
 
+    public boolean selectTabImmediately(int id) {
+        int position = idToPosition.get(id, -1);
+        if (position < 0) {
+            return false;
+        }
+        currentPosition = position;
+        selectedTabId = id;
+        previousPosition = position;
+        previousId = id;
+        return true;
+    }
+
     public boolean selectTabWithStableId(int stableId) {
         for (int i = 0; i < tabs.size(); i++) {
             if (positionToStableId.get(i, -1) == stableId) {
@@ -1639,16 +1651,26 @@ public class FilterTabsView extends FrameLayout {
                 counterVisible = tabView.tabCounterVisible;
             }
         }
-        if (indicatorWidth != 0) {
+        if (indicatorWidth != 0 && org.telegram.novagram.NovagramConfig.tabStyle != 3) {
             canvas.save();
             canvas.translate(listView.getTranslationX(), 0);
             canvas.scale(listView.getScaleX(), 1f, listView.getPivotX() + listView.getX(), listView.getPivotY());
 
             final float add = additionalTabWidth / 2f;
-
-            final int y = listView.getTop() + listView.getMeasuredHeight() / 2 - dp(14);
-            selectorDrawable.setBounds((int) (indicatorX - dp(TAB_INTERNAL_PADDING) - add), y, (int) (indicatorX + indicatorWidth + dp(TAB_INTERNAL_PADDING) + add), y + dp(28));
-            selectorDrawable.setAlpha(31);
+            final int style = org.telegram.novagram.NovagramConfig.tabStyle;
+            if (style == 2) {
+                float rad = AndroidUtilities.dpf2(2);
+                selectorDrawable.setCornerRadii(new float[]{rad, rad, rad, rad, rad, rad, rad, rad});
+                final int bottom = listView.getBottom();
+                selectorDrawable.setBounds((int) (indicatorX - dp(4) - add), bottom - dp(3), (int) (indicatorX + indicatorWidth + dp(4) + add), bottom);
+                selectorDrawable.setAlpha(255);
+            } else {
+                float rad = AndroidUtilities.dpf2(style == 1 ? 8 : 14);
+                selectorDrawable.setCornerRadii(new float[]{rad, rad, rad, rad, rad, rad, rad, rad});
+                final int y = listView.getTop() + listView.getMeasuredHeight() / 2 - dp(14);
+                selectorDrawable.setBounds((int) (indicatorX - dp(TAB_INTERNAL_PADDING) - add), y, (int) (indicatorX + indicatorWidth + dp(TAB_INTERNAL_PADDING) + add), y + dp(28));
+                selectorDrawable.setAlpha(style == 1 ? 45 : 31);
+            }
             selectorDrawable.draw(canvas);
             canvas.restore();
         }
@@ -1847,20 +1869,26 @@ public class FilterTabsView extends FrameLayout {
         adapter.notifyDataSetChanged();
         invalidate();
         if (!isEditing && orderChanged) {
+            ArrayList<MessagesController.DialogFilter> filters = MessagesController.getInstance(UserConfig.selectedAccount).getDialogFilters();
+            org.telegram.novagram.NovagramLocalFolders.saveAllFromController(UserConfig.selectedAccount, filters);
             MessagesStorage.getInstance(UserConfig.selectedAccount).saveDialogFiltersOrder();
             TLRPC.TL_messages_updateDialogFiltersOrder req = new TLRPC.TL_messages_updateDialogFiltersOrder();
-            ArrayList<MessagesController.DialogFilter> filters = MessagesController.getInstance(UserConfig.selectedAccount).getDialogFilters();
+            boolean hasServerOrder = false;
             for (int a = 0, N = filters.size(); a < N; a++) {
                 MessagesController.DialogFilter filter = filters.get(a);
+                if (filter.localOnly) continue;
                 if (filter.isDefault()) {
                     req.order.add(0);
                 } else {
                     req.order.add(filter.id);
                 }
+                hasServerOrder = true;
             }
             MessagesController.getInstance(UserConfig.selectedAccount).lockFiltersInternal();
-            ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
-            });
+            if (hasServerOrder) {
+                ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
+                });
+            }
             orderChanged = false;
         }
     }
@@ -1977,19 +2005,26 @@ public class FilterTabsView extends FrameLayout {
                 return;
             }
             ArrayList<MessagesController.DialogFilter> filters = MessagesController.getInstance(UserConfig.selectedAccount).getDialogFilters();
-            MessagesController.DialogFilter filter1 = filters.get(idx1);
-            MessagesController.DialogFilter filter2 = filters.get(idx2);
-            int temp = filter1.order;
-            filter1.order = filter2.order;
-            filter2.order = temp;
-            filters.set(idx1, filter2);
-            filters.set(idx2, filter1);
-
             Tab tab1 = tabs.get(fromIndex);
             Tab tab2 = tabs.get(toIndex);
-            temp = tab1.id;
+            int fIdx1 = tab1.id;
+            int fIdx2 = tab2.id;
+            if (fIdx1 >= 0 && fIdx1 < filters.size() && fIdx2 >= 0 && fIdx2 < filters.size()) {
+                MessagesController.DialogFilter filter1 = filters.get(fIdx1);
+                MessagesController.DialogFilter filter2 = filters.get(fIdx2);
+                int tempOrder = filter1.order;
+                filter1.order = filter2.order;
+                filter2.order = tempOrder;
+                filters.set(fIdx1, filter2);
+                filters.set(fIdx2, filter1);
+            }
+            int temp = tab1.id;
             tab1.id = tab2.id;
             tab2.id = temp;
+            positionToId.put(fromIndex, tab1.id);
+            positionToId.put(toIndex, tab2.id);
+            idToPosition.put(tab1.id, fromIndex);
+            idToPosition.put(tab2.id, toIndex);
 
             int fromStableId = positionToStableId.get(fromIndex);
             int toStableId = positionToStableId.get(toIndex);
@@ -2025,39 +2060,61 @@ public class FilterTabsView extends FrameLayout {
             notifyItemMoved(fromIndex, toIndex);
         }
 
-        public void moveElementToStart(int theIndex) {
-            int count = tabs.size();
-            if (theIndex < 0 || theIndex >= count) {
+        public void moveElementToStart(int filterIndex) {
+            ArrayList<MessagesController.DialogFilter> filters = MessagesController.getInstance(UserConfig.selectedAccount).getDialogFilters();
+            if (filterIndex < 0 || filterIndex >= filters.size()) {
                 return;
             }
-            ArrayList<MessagesController.DialogFilter> filters = MessagesController.getInstance(UserConfig.selectedAccount).getDialogFilters();
-            int temp = positionToStableId.get(theIndex),
-                temp2 = tabs.get(theIndex).id;
-            for (int i = theIndex - 1; i >= 0; --i) {
-//                notifyItemMoved(i, i + 1);
+            int fromIndex = -1;
+            for (int i = 0; i < tabs.size(); i++) {
+                if (tabs.get(i).id == filterIndex) {
+                    fromIndex = i;
+                    break;
+                }
+            }
+            if (fromIndex < 0) {
+                return;
+            }
+            int movedStableId = positionToStableId.get(fromIndex);
+            int movedOldId = tabs.get(fromIndex).id;
+            for (int i = fromIndex - 1; i >= 0; --i) {
                 positionToStableId.put(i + 1, positionToStableId.get(i));
             }
-            MessagesController.DialogFilter filter = filters.remove(theIndex);
+            positionToStableId.put(0, movedStableId);
+            MessagesController.DialogFilter filter = filters.remove(filterIndex);
             filter.order = 0;
             filters.add(0, filter);
-            positionToStableId.put(0, temp);
-            tabs.add(0, tabs.remove(theIndex));
-            tabs.get(0).id = temp2;
-            for (int i = 0; i <= theIndex; ++i) {
-                tabs.get(i).id = i;
+            for (int i = 0; i <= filterIndex && i < filters.size(); ++i) {
                 filters.get(i).order = i;
             }
-            for (int i = 0; i <= theIndex; ++i) {
-                if (currentPosition == i) {
-                    currentPosition = selectedTabId = i == theIndex ? 0 : i + 1;
-                }
-                if (previousPosition == i) {
-                    previousPosition = previousId = i == theIndex ? 0 : i + 1;
+            for (int i = 0; i < tabs.size(); i++) {
+                int oldId = tabs.get(i).id;
+                if (oldId == filterIndex) {
+                    tabs.get(i).id = 0;
+                } else if (oldId >= 0 && oldId < filterIndex) {
+                    tabs.get(i).id = oldId + 1;
                 }
             }
-            notifyItemMoved(theIndex, 0);
+            tabs.add(0, tabs.remove(fromIndex));
+            positionToId.clear();
+            idToPosition.clear();
+            for (int i = 0; i < tabs.size(); i++) {
+                positionToId.put(i, tabs.get(i).id);
+                idToPosition.put(tabs.get(i).id, i);
+            }
+            for (int i = 0; i <= fromIndex; ++i) {
+                if (currentPosition == i) {
+                    currentPosition = i == fromIndex ? 0 : i + 1;
+                }
+                if (previousPosition == i) {
+                    previousPosition = i == fromIndex ? 0 : i + 1;
+                }
+            }
+            selectedTabId = tabs.get(currentPosition).id;
+            previousId = tabs.get(previousPosition).id;
+            notifyItemMoved(fromIndex, 0);
 
-            delegate.onPageReorder(tabs.get(theIndex).id, temp2);
+            delegate.onPageReorder(tabs.get(fromIndex).id, movedOldId);
 
             updateTabsWidths();
 

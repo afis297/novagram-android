@@ -967,7 +967,51 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         return null;
     }
 
+    public static Quality getDefaultSavedQualityInt(ArrayList<Quality> qualities, int maxHeight, int minHeight) {
+        for (Quality q : qualities) {
+            if (!q.original && q.height <= maxHeight && q.height >= minHeight) {
+                return q;
+            }
+        }
+        return null;
+    }
+
+    public static Quality getDefaultSavedQuality(ArrayList<Quality> qualities) {
+        switch (org.telegram.novagram.NovagramConfig.defaultVideoQuality) {
+            case 1:
+                for (Quality q : qualities) {
+                    if (q.original) return q;
+                }
+                break;
+            case 2: {
+                Quality q = getDefaultSavedQualityInt(qualities, Integer.MAX_VALUE, 1440);
+                if (q != null) return q;
+                break;
+            }
+            case 3: {
+                Quality q = getDefaultSavedQualityInt(qualities, 1440, 1000);
+                if (q != null) return q;
+                break;
+            }
+            case 4: {
+                Quality q = getDefaultSavedQualityInt(qualities, 1000, 700);
+                if (q != null) return q;
+                break;
+            }
+            case 5: {
+                Quality q = getDefaultSavedQualityInt(qualities, 700, 0);
+                if (q != null) return q;
+                break;
+            }
+        }
+        return null;
+    }
+
     public static VideoUri getQualityForPlayer(ArrayList<Quality> qualities) {
+        final Quality preferred = getDefaultSavedQuality(qualities);
+        if (preferred != null) {
+            return preferred.getDownloadUri();
+        }
         for (final Quality q : qualities) {
             for (final VideoUri v : q.uris) {
                 if (v.original && v.isCached())

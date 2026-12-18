@@ -917,7 +917,13 @@ public class MediaDataController extends BaseController {
         if (type == TYPE_PREMIUM_STICKERS) {
             return new ArrayList<>(recentStickers[type]);
         }
-        ArrayList<TLRPC.Document> result = new ArrayList<>(arrayList.subList(0, Math.min(arrayList.size(), 20)));
+        int limit;
+        if (type == TYPE_FAVE) {
+            limit = org.telegram.novagram.NovagramConfig.unlimitedFavStickers ? 10000 : 200;
+        } else {
+            limit = org.telegram.novagram.NovagramConfig.unlimitedRecentStickers ? 100 : 20;
+        }
+        ArrayList<TLRPC.Document> result = new ArrayList<>(arrayList.subList(0, Math.min(arrayList.size(), limit)));
         if (firstEmpty && !result.isEmpty() && !StickersAlert.DISABLE_STICKER_EDITOR) {
             result.add(0, new TLRPC.TL_documentEmpty());
         }
@@ -979,11 +985,12 @@ public class MediaDataController extends BaseController {
             recentStickers[type].add(0, document);
         }
         int maxCount;
+        final boolean unlimitedFav = type == TYPE_FAVE && org.telegram.novagram.NovagramConfig.unlimitedFavStickers;
         if (type == TYPE_FAVE) {
             if (remove) {
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_STICKER, document, StickerSetBulletinLayout.TYPE_REMOVED_FROM_FAVORITES);
             } else {
-                boolean replace = recentStickers[type].size() > getMessagesController().maxFaveStickersCount;
+                boolean replace = !unlimitedFav && recentStickers[type].size() > getMessagesController().maxFaveStickersCount;
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_STICKER, document, replace ? StickerSetBulletinLayout.TYPE_REPLACED_TO_FAVORITES : StickerSetBulletinLayout.TYPE_ADDED_TO_FAVORITES);
             }
             TLRPC.TL_messages_faveSticker req = new TLRPC.TL_messages_faveSticker();
@@ -998,11 +1005,11 @@ public class MediaDataController extends BaseController {
             getConnectionsManager().sendRequest(req, (response, error) -> {
                 if (error != null && FileRefController.isFileRefError(error.text) && parentObject != null) {
                     getFileRefController().requestReference(parentObject, req);
-                } else {
+                } else if (!unlimitedFav) {
                     AndroidUtilities.runOnUIThread(() -> getMediaDataController().loadRecents(MediaDataController.TYPE_FAVE, false, false, true));
                 }
             });
-            maxCount = getMessagesController().maxFaveStickersCount;
+            maxCount = unlimitedFav ? 10000 : getMessagesController().maxFaveStickersCount;
         } else {
             if (type == TYPE_IMAGE && remove) {
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_STICKER, document, StickerSetBulletinLayout.TYPE_REMOVED_FROM_RECENT);
@@ -1022,6 +1029,9 @@ public class MediaDataController extends BaseController {
                 });
             }
             maxCount = getMessagesController().maxRecentStickersCount;
+            if (org.telegram.novagram.NovagramConfig.unlimitedRecentStickers) {
+                maxCount = Math.max(maxCount, 100);
+            }
         }
         if (recentStickers[type].size() > maxCount || remove) {
             TLRPC.Document old = remove ? document : recentStickers[type].remove(recentStickers[type].size() - 1);
@@ -1051,6 +1061,44 @@ public class MediaDataController extends BaseController {
         if (type == TYPE_FAVE || type == TYPE_IMAGE && remove) {
             getNotificationCenter().postNotificationName(NotificationCenter.recentDocumentsDidLoad, false, type);
         }
+    }
+
+    public int addAllToFavorites(ArrayList<TLRPC.Document> documents, Object parentObject) {
+        if (documents == null || documents.isEmpty()) {
+            return 0;
+        }
+        ArrayList<TLRPC.Document> list = recentStickers[TYPE_FAVE];
+        if (list == null) {
+            return 0;
+        }
+        final boolean unlimitedFav = org.telegram.novagram.NovagramConfig.unlimitedFavStickers;
+        int limit = unlimitedFav ? 10000 : Math.max(getMessagesController().maxFaveStickersCount, 1);
+        int addedCount = 0;
+        for (int i = documents.size() - 1; i >= 0; i--) {
+            TLRPC.Document d = documents.get(i);
+            if (d == null || d.id == 0) {
+                continue;
+            }
+            if (!MessageObject.isStickerDocument(d) && !MessageObject.isAnimatedStickerDocument(d, true)) {
+                continue;
+            }
+            for (int a = list.size() - 1; a >= 0; a--) {
+                if (list.get(a).id == d.id) {
+                    list.remove(a);
+                }
+            }
+            if (list.size() < limit) {
+                list.add(0, d);
+                addedCount++;
+            }
+        }
+        while (list.size() > limit) {
+            list.remove(list.size() - 1);
+        }
+        if (addedCount > 0) {
+            processLoadedRecentDocumentsInternal(TYPE_FAVE, new ArrayList<>(list), false, 0, true);
+        }
+        return addedCount;
     }
 
     public ArrayList<TLRPC.Document> getRecentGifs() {
@@ -1116,7 +1164,8 @@ public class MediaDataController extends BaseController {
         if (!found) {
             recentGifs.add(0, document);
         }
-        if ((recentGifs.size() > getMessagesController().config.savedGifsLimitDefault.get() && !UserConfig.getInstance(currentAccount).isPremium()) || recentGifs.size() > getMessagesController().config.savedGifsLimitPremium.get()) {
+        boolean unlimitedGif = org.telegram.novagram.NovagramConfig.unlimitedSavedGifs;
+        if (!unlimitedGif && ((recentGifs.size() > getMessagesController().config.savedGifsLimitDefault.get() && !UserConfig.getInstance(currentAccount).isPremium()) || recentGifs.size() > getMessagesController().config.savedGifsLimitPremium.get())) {
             TLRPC.Document old = recentGifs.remove(recentGifs.size() - 1);
             getMessagesStorage().getStorageQueue().postRunnable(() -> {
                 try {
@@ -2082,19 +2131,57 @@ public class MediaDataController extends BaseController {
         return result;
     }
 
+    private boolean isUnlimitedRecentStore(int type, boolean gif) {
+        return gif ? org.telegram.novagram.NovagramConfig.unlimitedSavedGifs
+                : (type == TYPE_FAVE && org.telegram.novagram.NovagramConfig.unlimitedFavStickers);
+    }
+
     protected void processLoadedRecentDocuments(int type, ArrayList<TLRPC.Document> documents, boolean gif, int date, boolean replace) {
+        if (documents != null && replace && isUnlimitedRecentStore(type, gif)) {
+            final ArrayList<TLRPC.Document> incoming = documents;
+            AndroidUtilities.runOnUIThread(() -> {
+                ArrayList<TLRPC.Document> current = gif ? recentGifs : recentStickers[type];
+                ArrayList<TLRPC.Document> merged;
+                if (current != null && !current.isEmpty()) {
+                    merged = new ArrayList<>(current.size() + incoming.size());
+                    HashSet<Long> seen = new HashSet<>();
+                    for (TLRPC.Document d : current) {
+                        if (d != null && seen.add(d.id)) {
+                            merged.add(d);
+                        }
+                    }
+                    for (TLRPC.Document d : incoming) {
+                        if (d != null && seen.add(d.id)) {
+                            merged.add(d);
+                        }
+                    }
+                } else {
+                    merged = new ArrayList<>(incoming);
+                }
+                processLoadedRecentDocumentsInternal(type, merged, gif, date, replace);
+            });
+            return;
+        }
+        processLoadedRecentDocumentsInternal(type, documents, gif, date, replace);
+    }
+
+    private void processLoadedRecentDocumentsInternal(int type, ArrayList<TLRPC.Document> documents, boolean gif, int date, boolean replace) {
         if (documents != null) {
             getMessagesStorage().getStorageQueue().postRunnable(() -> {
                 try {
                     SQLiteDatabase database = getMessagesStorage().getDatabase();
                     int maxCount;
                     if (gif) {
-                        maxCount = getMessagesController().maxRecentGifsCount;
+                        maxCount = org.telegram.novagram.NovagramConfig.unlimitedSavedGifs ? 10000 : getMessagesController().maxRecentGifsCount;
                     } else {
-                        if (type == TYPE_GREETINGS || type == TYPE_PREMIUM_STICKERS) {
+                        if (type == TYPE_FAVE && org.telegram.novagram.NovagramConfig.unlimitedFavStickers) {
+                            maxCount = 10000;
+                        } else if (type == TYPE_GREETINGS || type == TYPE_PREMIUM_STICKERS) {
                             maxCount = 200;
                         } else if (type == TYPE_FAVE) {
                             maxCount = getMessagesController().maxFaveStickersCount;
+                        } else if (org.telegram.novagram.NovagramConfig.unlimitedRecentStickers) {
+                            maxCount = 1000;
                         } else {
                             maxCount = getMessagesController().maxRecentStickersCount;
                         }
@@ -3816,10 +3903,9 @@ public class MediaDataController extends BaseController {
     }
 
     public int getSearchCount() {
-        if (searchServerResultMessages.isEmpty()) {
-            return Math.max(Math.max(messagesSearchCount[0] + messagesSearchCount[1], messagesLocalSearchCount), searchServerResultMessages.size());
-        }
-        return Math.max(messagesSearchCount[0] + messagesSearchCount[1], searchServerResultMessages.size());
+        return Math.max(
+                Math.max(messagesSearchCount[0] + messagesSearchCount[1], messagesLocalSearchCount),
+                searchResultMessages.size());
     }
 
     public void setSearchedPosition(int index) {
@@ -4025,6 +4111,26 @@ public class MediaDataController extends BaseController {
                     getNotificationCenter().postNotificationName(NotificationCenter.chatSearchResultsAvailable, guid, 0, getMask(), dialogId, lastReturnedNum, getSearchCount(), true);
                 }
             }, true);
+        } else if (isSaved && reaction == null && firstQuery && !TextUtils.isEmpty(query)) {
+            final java.util.List<Integer> textTagIds = org.telegram.novagram.NovagramTags.searchMsgIdsByTag(query);
+            if (!textTagIds.isEmpty()) {
+                messagesLocalSearchCount = textTagIds.size();
+                loadingSearchLocal = true;
+                getMessagesStorage().loadSavedMessagesByIds(textTagIds, lastReplyMessageId, (messages, users, chats, emojis) -> {
+                    if (currentReqId == lastReqId) {
+                        loadingSearchLocal = false;
+                        getMessagesController().putUsers(users, true);
+                        getMessagesController().putChats(chats, true);
+                        AnimatedEmojiDrawable.getDocumentFetcher(currentAccount).processDocuments(emojis);
+                        searchLocalResultMessages = messages;
+                        updateSearchResults();
+                        if (!searchResultMessages.isEmpty()) {
+                            MessageObject first = searchResultMessages.get(0);
+                            getNotificationCenter().postNotificationName(NotificationCenter.chatSearchResultsAvailable, guid, first.getId(), getMask(), first.getDialogId(), lastReturnedNum, getSearchCount(), jumpToMessage);
+                        }
+                    }
+                });
+            }
         }
         if (lastReplyMessageId != 0) {
             if (queryWithDialog == getUserConfig().getClientUserId() || getMessagesController().isMonoForum(queryWithDialog)) {
@@ -4097,10 +4203,10 @@ public class MediaDataController extends BaseController {
                             updateSearchResults();
                             messagesSearchEndReached[queryWithDialogFinal == dialogId ? 0 : 1] = res.messages.size() < req.limit;
                             messagesSearchCount[queryWithDialogFinal == dialogId ? 0 : 1] = res instanceof TLRPC.TL_messages_messagesSlice || res instanceof TLRPC.TL_messages_channelMessages ? res.count : res.messages.size();
-                            if (searchServerResultMessages.isEmpty()) {
+                            if (searchResultMessages.isEmpty()) {
                                 getNotificationCenter().postNotificationName(NotificationCenter.chatSearchResultsAvailable, guid, 0, getMask(), (long) 0, 0, 0, jumpToMessage);
                             } else {
-                                if (added) {
+                                if (added || !searchLocalResultMessages.isEmpty()) {
                                     if (lastReturnedNum >= searchResultMessages.size()) {
                                         lastReturnedNum = searchResultMessages.size() - 1;
                                     }
@@ -4118,6 +4224,18 @@ public class MediaDataController extends BaseController {
                             loadReplyMessagesForMessages(messageObjects, dialogId, 0, lastReplyMessageId, done, guid, null);
                         } else {
                             done.run();
+                        }
+                    } else {
+                        messagesSearchEndReached[queryWithDialogFinal == dialogId ? 0 : 1] = true;
+                        updateSearchResults();
+                        if (!searchResultMessages.isEmpty()) {
+                            if (lastReturnedNum >= searchResultMessages.size()) {
+                                lastReturnedNum = 0;
+                            }
+                            MessageObject first = searchResultMessages.get(lastReturnedNum);
+                            getNotificationCenter().postNotificationName(NotificationCenter.chatSearchResultsAvailable, guid, first.getId(), getMask(), first.getDialogId(), lastReturnedNum, getSearchCount(), jumpToMessage);
+                        } else {
+                            getNotificationCenter().postNotificationName(NotificationCenter.chatSearchResultsAvailable, guid, 0, getMask(), (long) 0, 0, 0, jumpToMessage);
                         }
                     }
                 }
@@ -8153,7 +8271,7 @@ public class MediaDataController extends BaseController {
         saveDraft(dialogId, threadId, draftMessage, replyToMessage, false);
 
         if (threadId == 0 || ChatObject.isForum(chat) || ChatObject.isMonoForum(chat)) {
-            if (!DialogObject.isEncryptedDialog(dialogId)) {
+            if (!org.telegram.novagram.NovagramConfig.disableCloudDrafts && !DialogObject.isEncryptedDialog(dialogId)) {
                 TLRPC.TL_messages_saveDraft req = new TLRPC.TL_messages_saveDraft();
                 req.peer = getMessagesController().getInputPeer(dialogId);
                 if (req.peer == null) {

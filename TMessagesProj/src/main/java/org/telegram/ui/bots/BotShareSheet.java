@@ -88,7 +88,12 @@ public class BotShareSheet extends BottomSheetWithRecyclerListView {
                     if (!TextUtils.isEmpty(m.url)) {
                         final Runnable callback = loadWebPagePreview(currentAccount, m.url, webpage -> {
                             progressDialog.dismiss();
-                            new BotShareSheet(context, currentAccount, botId, result, null, webpage, resourcesProvider, whenOpened, whenDone).show();
+                            BotShareSheet sheet = new BotShareSheet(context, currentAccount, botId, result, null, webpage, resourcesProvider, whenOpened, whenDone);
+                            if (org.telegram.novagram.NovagramConfig.skipBotSharePopup) {
+                                sheet.openDialogsPicker();
+                            } else {
+                                sheet.show();
+                            }
                         });
                         progressDialog.setOnCancelListener(di -> callback.run());
                         return;
@@ -97,7 +102,12 @@ public class BotShareSheet extends BottomSheetWithRecyclerListView {
                 final File[] finalFile = new File[1];
                 final Runnable open = () -> {
                     progressDialog.dismiss();
-                    new BotShareSheet(context, currentAccount, botId, result, finalFile[0], null, resourcesProvider, whenOpened, whenDone).show();
+                    BotShareSheet sheet = new BotShareSheet(context, currentAccount, botId, result, finalFile[0], null, resourcesProvider, whenOpened, whenDone);
+                    if (org.telegram.novagram.NovagramConfig.skipBotSharePopup) {
+                        sheet.openDialogsPicker();
+                    } else {
+                        sheet.show();
+                    }
                 };
                 if (result != null && result.result.content != null && !TextUtils.isEmpty(result.result.content.url) && (
                     result.result.send_message instanceof TLRPC.TL_botInlineMessageMediaAuto ||
@@ -192,6 +202,7 @@ public class BotShareSheet extends BottomSheetWithRecyclerListView {
     private boolean openedDialogsActivity = false;
     private boolean sent = false;
     private final Utilities.Callback2<String, ArrayList<Long>> whenDone;
+    private final Runnable whenOpened;
 
     public BotShareSheet(
         Context context,
@@ -210,6 +221,7 @@ public class BotShareSheet extends BottomSheetWithRecyclerListView {
         this.botId = botId;
         this.botName = UserObject.getUserName(MessagesController.getInstance(currentAccount).getUser(botId));
         this.whenDone = whenDone;
+        this.whenOpened = whenOpened;
 
         setSlidingActionBar();
         headerPaddingTop = dp(4);
@@ -262,7 +274,20 @@ public class BotShareSheet extends BottomSheetWithRecyclerListView {
 
         button = new ButtonWithCounterView(context, resourcesProvider).setRound();
         button.setText(LocaleController.getString(R.string.BotShareMessageShare), false);
-        button.setOnClickListener(v -> {
+        button.setOnClickListener(v -> openDialogsPicker());
+        buttonContainer.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 10, 10, 10, 10));
+
+        containerView.addView(buttonContainer, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, backgroundPaddingLeft, 0, backgroundPaddingLeft, 0));
+        recyclerListView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, dp(10 + 48 + 10) + 1);
+        recyclerListView.setSections();
+
+        setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        fixNavigationBarKey(Theme.key_windowBackgroundGray);
+
+        adapter.update(false);
+    }
+
+    private void openDialogsPicker() {
             BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
             if (lastFragment == null) return;
 
@@ -358,17 +383,6 @@ public class BotShareSheet extends BottomSheetWithRecyclerListView {
             if (whenOpened != null) {
                 whenOpened.run();
             }
-        });
-        buttonContainer.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 10, 10, 10, 10));
-
-        containerView.addView(buttonContainer, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, backgroundPaddingLeft, 0, backgroundPaddingLeft, 0));
-        recyclerListView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, dp(10 + 48 + 10) + 1);
-        recyclerListView.setSections();
-
-        setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
-        fixNavigationBarKey(Theme.key_windowBackgroundGray);
-
-        adapter.update(false);
     }
 
     @Override

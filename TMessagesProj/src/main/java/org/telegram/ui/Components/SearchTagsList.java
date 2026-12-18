@@ -551,6 +551,9 @@ public class SearchTagsList extends FrameLayout implements NotificationCenter.No
     }
 
     public boolean hasFilters() {
+        if (org.telegram.novagram.NovagramConfig.hideSavedTags) {
+            return false;
+        }
         return !items.isEmpty() || shownPremiumLayout;
     }
 

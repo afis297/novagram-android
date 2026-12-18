@@ -754,6 +754,9 @@ public class ReactionsEffectOverlay {
         if (cell == null || visibleReaction == null || baseFragment == null || baseFragment.getParentActivity() == null) {
             return;
         }
+        if ((org.telegram.novagram.NovagramConfig.disableReactionsAnimation || org.telegram.novagram.NovagramConfig.disableAnimations)) {
+            return;
+        }
         boolean animationEnabled = MessagesController.getGlobalMainSettings().getBoolean("view_animations", true);
         if (!animationEnabled) {
             return;

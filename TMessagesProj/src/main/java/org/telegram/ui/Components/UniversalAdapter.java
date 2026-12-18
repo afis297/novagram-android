@@ -720,6 +720,12 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                 }
                 cell.setDrawLoading(item.locked, 45, true);
                 cell.setEnabled(item.enabled, true);
+                final int heightDp = item.subtext != null ? 64 : 50;
+                if (cell.heightDp != heightDp) {
+                    cell.heightDp = heightDp;
+                    cell.requestLayout();
+                }
+                cell.setSubtitle(item.subtext);
                 break;
             case VIEW_TYPE_CHECK:
             case VIEW_TYPE_CHECKRIPPLE:
@@ -728,7 +734,7 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                     checkCell.setChecked(item.checked);
                 }
                 checkCell.setEnabled(item.enabled, null);
-                checkCell.setTextAndCheck(item.text, item.checked, divider);
+                checkCell.setTextAndCheck(item.text, item.checked, divider, item.wrapText);
                 checkCell.itemId = item.id;
                 if (viewType == VIEW_TYPE_CHECKRIPPLE) {
                     ThemeBind.backgroundColor(holder.itemView, item.checked ? Theme.key_windowBackgroundChecked : Theme.key_windowBackgroundUnchecked);

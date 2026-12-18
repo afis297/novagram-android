@@ -29,10 +29,13 @@ import org.telegram.novagram.NovagramServers;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.ProxyDrawable;
 import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
 import org.telegram.ui.Components.RecyclerListView;
 
@@ -131,6 +134,12 @@ public class ServerSelectFragment extends BaseFragment {
         actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
         actionBar.setTitle("Choose a server");
         actionBar.setSubtitle("Pick where to sign in");
+        // Proxy entry point before login: a blocked network is exactly the case where
+        // the user cannot get past this screen without configuring a proxy first.
+        ActionBarMenu menu = actionBar.createMenu();
+        ActionBarMenuItem proxyItem = menu.addItem(100, new ProxyDrawable(context));
+        proxyItem.setContentDescription("Proxy");
+        proxyItem.setOnClickListener(v -> presentFragment(new ProxyListActivity()));
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {

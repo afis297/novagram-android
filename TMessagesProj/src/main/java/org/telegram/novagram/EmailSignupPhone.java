@@ -39,7 +39,7 @@ public class EmailSignupPhone {
      * the same synthetic phone number regardless of how it was typed.
      */
     public static String normalizeEmail(String email) {
-        return email == null ? "" : email.trim().toLowerCase();
+        return email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     /**
@@ -79,11 +79,11 @@ public class EmailSignupPhone {
         if (phone == null) {
             return null;
         }
-        String lower = phone.trim().toLowerCase();
-        if (!lower.startsWith(PREFIX)) {
+        String body = phone.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!body.startsWith(PREFIX)) {
             return null;
         }
-        String body = lower.substring(PREFIX.length());
+        body = body.substring(PREFIX.length());
         if (body.isEmpty()) {
             return null;
         }
@@ -121,7 +121,7 @@ public class EmailSignupPhone {
         if (phone == null) {
             return false;
         }
-        String lower = phone.trim().toLowerCase();
+        String lower = phone.trim().toLowerCase(java.util.Locale.ROOT);
         if (!lower.startsWith(PREFIX)) {
             return false;
         }

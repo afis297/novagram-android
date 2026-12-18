@@ -1305,6 +1305,15 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_SEND_MONEY = 117;
     public final static int OPTION_STOP_LIVE_LOCATION = 118;
     public final static int OPTION_GIFT_ONCHAIN_OFFER_DECLINE = 119;
+    public final static int OPTION_MESSAGE_DETAILS = 120;
+    public final static int OPTION_REPEAT = 121;
+    public final static int OPTION_COPY_PHOTO = 122;
+    public final static int OPTION_MESSAGE_SHOT = 123;
+    public final static int OPTION_TRANSCRIBE_OFFLINE = 124;
+    public final static int OPTION_TRANSCRIBE_ONLINE = 125;
+    public final static int OPTION_NOVAGRAM_TRANSLATE = 126;
+    public final static int OPTION_NOVAGRAM_EDIT_HISTORY = 127;
+    public final static int OPTION_NOVAGRAM_OPEN_AS_JSON = 128;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -1704,6 +1713,11 @@ public class ChatActivity extends BaseFragment implements
     private final static int boost_group = 29;
     private final static int novagram_e2ee = 998;
     private final static int novagram_offline = 997;
+    private final static int novagram_first_message = 996;
+    private final static int novagram_deleted_messages = 995;
+    private final static int novagram_clear_deleted = 994;
+    private final static int novagram_ghost_mode = 993;
+    private ActionBarMenuItem.Item novagramGhostMenuItem;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;
@@ -1977,6 +1991,21 @@ public class ChatActivity extends BaseFragment implements
             if (isQuickRepliesOrWelcomeMessagesMode()) return false;
             // A double tap over a widget is the widget's (dblclick, docs/sdk-v1.md §5.5): the reaction is outside it.
             if (view instanceof ChatMessageCell && ((ChatMessageCell) view).isWidgetPress()) return false;
+            final int doubleTapMode = org.telegram.novagram.NovagramConfig.doubleTapAction;
+            if (doubleTapMode == 2) {
+                return false;
+            }
+            if (doubleTapMode == 1) {
+                if (!(view instanceof ChatMessageCell)) {
+                    return false;
+                }
+                final MessageObject message = ((ChatMessageCell) view).getMessageObject();
+                return message != null && !message.isDateObject && !message.isSending() && message.getId() > 0
+                        && !actionBar.isActionModeShowed() && !isSecretChat() && !isInScheduleMode() && !message.isSponsored();
+            }
+            if (org.telegram.novagram.NovagramConfig.disableQuickReaction) {
+                return false;
+            }
             String reactionStringSetting = getMediaDataController().getDoubleTapReaction();
             TLRPC.TL_availableReaction reaction = getMediaDataController().getReactionsMap().get(reactionStringSetting);
             if (reaction == null && (reactionStringSetting == null || !reactionStringSetting.startsWith("animated_"))) {
@@ -2003,6 +2032,20 @@ public class ChatActivity extends BaseFragment implements
         @Override
         public void onDoubleTap(View view, int position, float x, float y) {
             if (getParentActivity() == null || isSecretChat() || isInScheduleMode() || isInPreviewMode() || isQuickRepliesOrWelcomeMessagesMode()) {
+                return;
+            }
+            if (org.telegram.novagram.NovagramConfig.doubleTapAction == 1) {
+                if (view instanceof ChatMessageCell) {
+                    final MessageObject reply = ((ChatMessageCell) view).getMessageObject();
+                    if (reply != null && reply.getId() > 0) {
+                        selectedObject = reply;
+                        selectedObjectGroup = getValidGroupedMessage(reply);
+                        showFieldPanelForReply(reply);
+                    }
+                }
+                return;
+            }
+            if (org.telegram.novagram.NovagramConfig.doubleTapAction == 2 || org.telegram.novagram.NovagramConfig.disableQuickReaction) {
                 return;
             }
             MessageObject messageObject;
@@ -2608,6 +2651,7 @@ public class ChatActivity extends BaseFragment implements
                 glassBackgroundSourceFrostedRenderNode);
             final BlurredBackgroundDrawableViewFactory menuFactory = new BlurredBackgroundDrawableViewFactory(menuSource);
             menuFactory.setLiquidGlassEffectAllowed(true);
+            menuFactory.setFlattenInFlatMode(true);
             menuFactory.setGlassEngine(getGlassEngine());
             menuFactory.setSourceRootView(viewPositionWatcher, parentView);
             menuFactory.setLinkedViewsRef(glassAttachedViews);
@@ -2667,6 +2711,10 @@ public class ChatActivity extends BaseFragment implements
         glassBackgroundDrawableFactory.setLinkedDrawablesRef(glassAttachedDrawables);
         glassBackgroundDrawableFactoryFrosted.setLinkedDrawablesRef(glassAttachedDrawables);
         scrimBlur3Factory.setLinkedDrawablesRef(glassAttachedDrawables);
+        navbarContentDrawableFactory.setFlattenInFlatMode(true);
+        glassBackgroundDrawableFactory.setFlattenInFlatMode(true);
+        glassBackgroundDrawableFactoryFrosted.setFlattenInFlatMode(true);
+        scrimBlur3Factory.setFlattenInFlatMode(true);
     }
 
     private org.telegram.ui.Components.ChannelMembershipMenu channelMembershipMenu;
@@ -3682,6 +3730,10 @@ public class ChatActivity extends BaseFragment implements
             navbarContentDrawableFactory = parentChatActivity.navbarContentDrawableFactory;
             scrimBlur3Factory = parentChatActivity.scrimBlur3Factory;
         }
+        glassBackgroundDrawableFactory.setFlattenInFlatMode(true);
+        glassBackgroundDrawableFactoryFrosted.setFlattenInFlatMode(true);
+        navbarContentDrawableFactory.setFlattenInFlatMode(true);
+        scrimBlur3Factory.setFlattenInFlatMode(true);
 
         blurredBackgroundColorProvider = new BlurredBackgroundColorProviderThemed(themeDelegate, Theme.key_chat_messagePanelBackground) {
             @Override
@@ -3966,6 +4018,45 @@ public class ChatActivity extends BaseFragment implements
                             BulletinFactory.of(ChatActivity.this).createDownloadBulletin(isMusic ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
                         }
                     });
+                } else if (id == novagram_first_message) {
+                    int targetId = isTopic ? (int) threadMessageId : 1;
+                    if (!isTopic && endReached[0] && !messages.isEmpty() && messagesDict[0].get(1) == null) {
+                        targetId = messages.get(messages.size() - 1).getId();
+                    }
+                    scrollToMessageId(targetId, 0, true, 0, true, 0);
+                } else if (id == novagram_ghost_mode) {
+                    if (dialog_id != 0) {
+                        final long targetDialog = dialog_id;
+                        final int currentMode = org.telegram.novagram.NovagramKeepConfig.getGhostMode(targetDialog);
+                        CharSequence[] options = new CharSequence[]{
+                                (currentMode == 0 ? "✓ " : "") + "По умолчанию",
+                                (currentMode == 1 ? "✓ " : "") + "Всегда",
+                                (currentMode == 2 ? "✓ " : "") + "Никогда"
+                        };
+                        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                        builder.setTitle("Режим призрака для чата");
+                        builder.setItems(options, (dialog, which) -> {
+                            org.telegram.novagram.NovagramKeepConfig.setGhostMode(targetDialog, which);
+                            if (novagramGhostMenuItem != null) {
+                                novagramGhostMenuItem.setText(ghostModeMenuText(targetDialog));
+                            }
+                        });
+                        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+                        showDialog(builder.create());
+                    }
+                } else if (id == novagram_deleted_messages) {
+                    if (dialog_id != 0) {
+                        presentFragment(NovagramHistoryActivity.forDeleted(dialog_id));
+                    }
+                } else if (id == novagram_clear_deleted) {
+                    if (dialog_id != 0) {
+                        int cleared = org.telegram.novagram.NovagramDeletedMessages.clearDeleted(dialog_id);
+                        if (cleared > 0 && BulletinFactory.canShowBulletin(ChatActivity.this)) {
+                            BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.contact_check,
+                                    "Удалено из сохранённых: " + cleared).show();
+                        }
+                        updateTitleIcons();
+                    }
                 } else if (id == novagram_e2ee) {
                     if (currentUser != null) {
                         org.telegram.novagram.NovagramE2EEUI.showSetupDialog(ChatActivity.this, currentUser.id, UserObject.getUserName(currentUser));
@@ -4567,13 +4658,22 @@ public class ChatActivity extends BaseFragment implements
                 if (!currentUser.self && !UserObject.isBot(currentUser)) {
                     long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
                     boolean active = org.telegram.novagram.NovagramE2EE.isE2EEActive(selfId, currentUser.id);
-                    boolean enabled = active && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(selfId, currentUser.id);
-                    headerItem.lazilyAddSubItem(novagram_e2ee, R.drawable.msg_secret, active ? (enabled ? "🔒 E2EE: Включено" : "🔓 E2EE: Отключено") : "🔒 Сквозное шифрование (E2EE)");
+                    boolean verified = active && org.telegram.novagram.NovagramE2EE.isE2EEVerified(selfId, currentUser.id);
+                    boolean enabled = active && verified && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(selfId, currentUser.id);
+                    headerItem.lazilyAddSubItem(novagram_e2ee, R.drawable.msg_secret, active ? (!verified ? "🔑 E2EE: Проверьте отпечаток" : (enabled ? "🔒 E2EE: Включено" : "🔓 E2EE: Отключено")) : "🔒 Сквозное шифрование (E2EE)");
                 }
+            }
+            if (org.telegram.novagram.NovagramConfig.goToFirstMessage && dialog_id != 0 && chatMode == 0) {
+                headerItem.lazilyAddSubItem(novagram_first_message, R.drawable.caption_arrow_up, "К первому сообщению");
             }
             if (dialog_id != 0) {
                 boolean offlineOpted = org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dialog_id);
                 headerItem.lazilyAddSubItem(novagram_offline, R.drawable.menu_download_round, offlineOpted ? "📥 Офлайн доступ (Вкл)" : "📥 Офлайн доступ (Выкл)");
+                headerItem.lazilyAddSubItem(novagram_deleted_messages, R.drawable.msg_archive, "Удалённые сообщения");
+                novagramGhostMenuItem = headerItem.lazilyAddSubItem(novagram_ghost_mode, R.drawable.msg_secret, ghostModeMenuText(dialog_id));
+                if (org.telegram.novagram.NovagramDeletedMessages.hasDeletedForDialog(dialog_id)) {
+                    headerItem.lazilyAddSubItem(novagram_clear_deleted, R.drawable.msg_clear, "Очистить удалённые");
+                }
             }
             if (currentEncryptedChat != null) {
                 timeItem2 = headerItem.lazilyAddSubItem(chat_enc_timer, R.drawable.msg_autodelete, LocaleController.getString(R.string.SetTimer));
@@ -6924,7 +7024,7 @@ public class ChatActivity extends BaseFragment implements
                 if (!foundTopView) {
                     scrolled = super.scrollVerticallyBy(dy, recycler, state);
                 }
-                final boolean allowPullingDownScroll = !isInPollAddOptionMode() && !hasSelectedMessages();
+                final boolean allowPullingDownScroll = !org.telegram.novagram.NovagramConfig.disableSwipeToNextChannel && !isInPollAddOptionMode() && !hasSelectedMessages();
                 if (allowPullingDownScroll && dy > 0 && scrolled == 0 && (ChatObject.isChannel(currentChat) && !currentChat.megagroup || isTopic && !UserObject.isBotForum(currentUser)) && chatMode != MODE_SAVED && chatMode != MODE_WELCOME_MESSAGES && chatMode != MODE_SCHEDULED && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && !chatListView.isFastScrollAnimationRunning() && !chatListView.isMultiselect() && !isReport()) {
                     if (pullingDownOffset == 0 && pullingDownDrawable != null) {
                         if (nextChannels != null && !nextChannels.isEmpty()) {
@@ -7058,6 +7158,9 @@ public class ChatActivity extends BaseFragment implements
                         wasManualScroll = true;
                         scrollingChatListView = true;
                     } else if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                        if (org.telegram.novagram.NovagramConfig.hideKeyboardOnScroll && isKeyboardVisible() && getParentActivity() != null) {
+                            AndroidUtilities.hideKeyboard(getParentActivity().getCurrentFocus());
+                        }
                         pollHintCell = null;
                         wasManualScroll = true;
                         scrollingFloatingDate = true;
@@ -7591,7 +7694,7 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     String username = ChatObject.getPublicUsername(chat);
                     if (username != null) {
-                        chatActivityEnterView.replaceWithText(start, len, "@" + username + " ", false);
+                        chatActivityEnterView.replaceWithText(start, len, "@" + username + mentionSuffix(), false);
                     }
                 }
             } else if (object instanceof TLRPC.User) {
@@ -7600,10 +7703,10 @@ public class ChatActivity extends BaseFragment implements
                     searchUserMessages(user, null);
                 } else {
                     if (UserObject.getPublicUsername(user) != null) {
-                        chatActivityEnterView.replaceWithText(start, len, "@" + UserObject.getPublicUsername(user) + " ", false);
+                        chatActivityEnterView.replaceWithText(start, len, "@" + UserObject.getPublicUsername(user) + mentionSuffix(), false);
                     } else {
                         String name = UserObject.getFirstName(user, false);
-                        Spannable spannable = new SpannableString(name + " ");
+                        Spannable spannable = new SpannableString(name + mentionSuffix());
                         spannable.setSpan(new URLSpanUserMention("" + user.id, 3), 0, spannable.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         chatActivityEnterView.replaceWithText(start, len, spannable, false);
                     }
@@ -8018,12 +8121,13 @@ public class ChatActivity extends BaseFragment implements
             };
             hashtagSearchTabs.setVisibility(View.GONE);
             hashtagSearchTabs.setTabs(searchViewPager.createTabsView(true, ViewPagerFixed.SELECTOR_TYPE_BUBBLE_STYLE));
-            hashtagSearchTabs.setPadding(0, dp(7.66f), 0, dp(7.66f));
+            final boolean flatTabs = org.telegram.novagram.NovagramConfig.flatDesign;
+            hashtagSearchTabs.setPadding(0, flatTabs ? 0 : dp(7.66f), 0, flatTabs ? 0 : dp(7.66f));
             hashtagSearchTabs.setBackground(glassBackgroundDrawableFactory.create(hashtagSearchTabs)
                 .setColorProvider(BlurredBackgroundProviderImpl.topPanelChatActivity(resourceProvider))
                 .setRadius(dp(18)).setPadding(dp(7f)));
 
-            contentView.addView(hashtagSearchTabs, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, 50, Gravity.FILL_HORIZONTAL | Gravity.TOP, 0, -dp(5), 0, 0));
+            contentView.addView(hashtagSearchTabs, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, flatTabs ? 44 : 50, Gravity.FILL_HORIZONTAL | Gravity.TOP, 0, flatTabs ? 0 : -dp(5), 0, 0));
         }
         contentView.addView(topPanelLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
 
@@ -8319,7 +8423,8 @@ public class ChatActivity extends BaseFragment implements
         chatActivityEnterView.setViewParentForEmoji(chatInputInAppContainer);
         checkSendButtonBlockedByTyping(false);
 
-        chatInputBubbleContainer.addView(chatActivityEnterView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.BOTTOM, 7, 0, 7, 0));
+        final int inputSideMargin = org.telegram.novagram.NovagramConfig.flatDesign ? 0 : 7;
+        chatInputBubbleContainer.addView(chatActivityEnterView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.BOTTOM, inputSideMargin, 0, inputSideMargin, 0));
 
         int chatListIndex = contentView.indexOfChild(chatListView);
         chatListIndex = chatListIndex < 0 ? contentView.getChildCount() : (chatListIndex + 1);
@@ -8605,7 +8710,8 @@ public class ChatActivity extends BaseFragment implements
         bottomOverlay.setFocusable(true);
         bottomOverlay.setFocusableInTouchMode(true);
         bottomOverlay.setClickable(true);
-        chatInputBubbleContainer.addView(bottomOverlay, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44, Gravity.BOTTOM, 7, 0, 7, 0));
+        final int bottomOverlaySide = org.telegram.novagram.NovagramConfig.flatDesign ? 0 : 7;
+        chatInputBubbleContainer.addView(bottomOverlay, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44, Gravity.BOTTOM, bottomOverlaySide, 0, bottomOverlaySide, 0));
 
         bottomOverlayText = new TextView(context);
         bottomOverlayText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -9187,7 +9293,7 @@ public class ChatActivity extends BaseFragment implements
             }
         }
 
-        if (getDialogId() == getUserConfig().getClientUserId()) {
+        if (getDialogId() == getUserConfig().getClientUserId() && !org.telegram.novagram.NovagramConfig.hideSavedTags) {
             actionBarSearchTags = new SearchTagsList(context, ChatActivity.this, currentAccount, getSavedDialogId(), themeDelegate) {
                 @Override
                 protected boolean setFilter(ReactionsLayoutInBubble.VisibleReaction reaction) {
@@ -9230,7 +9336,8 @@ public class ChatActivity extends BaseFragment implements
                 glassBackgroundDrawableFactory,
                 BlurredBackgroundProviderImpl.topPanelChatActivityTags(resourceProvider)
             );
-            contentView.addView(actionBarSearchTags, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, 38, Gravity.FILL_HORIZONTAL | Gravity.TOP, 0, -dp(3), 0, 0));
+            final boolean flatTags = org.telegram.novagram.NovagramConfig.flatDesign;
+            contentView.addView(actionBarSearchTags, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, flatTags ? 40 : 38, Gravity.FILL_HORIZONTAL | Gravity.TOP, 0, flatTags ? 0 : -dp(3), 0, 0));
         }
 
         checkUi_topPanelLayoutWidth();
@@ -10951,7 +11058,7 @@ public class ChatActivity extends BaseFragment implements
             index = index2 + 1;
         }
 
-        contentView.addView(topicsTabs, index, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 0, -dp(5), 0, 0));
+        contentView.addView(topicsTabs, index, LayoutHelper.createFrameMarginPx(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 0, org.telegram.novagram.NovagramConfig.flatDesign ? 0 : -dp(5), 0, 0));
         topicsTabs.updateSidemenuPosition();
         updateTopicsPanelItem();
         if (mentionContainer != null) {
@@ -11090,9 +11197,10 @@ public class ChatActivity extends BaseFragment implements
         }
         actionMode.setItemVisibility(edit, canEditMessagesCount == 1 && selectedMessagesIds[0].size() + selectedMessagesIds[1].size() == 1 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(copy, !isPeerNoForwards() && selectedMessagesCanCopyIds[0].size() + selectedMessagesCanCopyIds[1].size() != 0 ? View.VISIBLE : View.GONE);
+        actionMode.setItemVisibility(copy_without_author, !isPeerNoForwards() && cantForwardMessagesCount == 0 && selectedMessagesIds[0].size() + selectedMessagesIds[1].size() > 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(star, selectedMessagesCanStarIds[0].size() + selectedMessagesCanStarIds[1].size() != 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(delete, cantDeleteMessagesCount == 0 ? View.VISIBLE : View.GONE);
-        actionMode.setItemVisibility(tag_message, (getUserConfig().getCurrentUser() != null && getUserConfig().getCurrentUser().premium) ? View.VISIBLE : View.GONE);
+        actionMode.setItemVisibility(tag_message, (!org.telegram.novagram.NovagramConfig.hideSavedTags && getUserConfig().getCurrentUser() != null && getUserConfig().getCurrentUser().premium) ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(share, View.GONE);
     }
 
@@ -11111,7 +11219,7 @@ public class ChatActivity extends BaseFragment implements
 
     private ReactionsContainerLayout tagSelector;
     private void showTagSelector() {
-        if (getDialogId() != getUserConfig().getClientUserId() || !getUserConfig().isPremium()) return;
+        if (org.telegram.novagram.NovagramConfig.hideSavedTags || getDialogId() != getUserConfig().getClientUserId() || !getUserConfig().isPremium()) return;
         if (tagSelector != null) return;
         tagSelector = new ReactionsContainerLayout(ReactionsContainerLayout.TYPE_TAGS, this, getContext(), currentAccount, themeDelegate) {
 
@@ -11295,7 +11403,8 @@ public class ChatActivity extends BaseFragment implements
         ThemeBind.textColor(searchCountText, Theme.key_chat_searchPanelText, getResourceProvider());
         searchCountText.setGravity(Gravity.LEFT);
         searchContainer.addView(searchCountText, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 30, Gravity.CENTER_VERTICAL, 0, -1, 97.33f, 0));
-        chatInputBubbleContainer.addView(searchContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, searchContainerHeight, Gravity.BOTTOM, 7, 0, 7, 0));
+        final int searchSide = org.telegram.novagram.NovagramConfig.flatDesign ? 0 : 7;
+        chatInputBubbleContainer.addView(searchContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, searchContainerHeight, Gravity.BOTTOM, searchSide, 0, searchSide, 0));
 
         searchExpandList = new AnimatedTextView(getContext(), true, false, true);
         searchExpandList.setAnimationProperties(0, 0, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
@@ -13491,7 +13600,7 @@ public class ChatActivity extends BaseFragment implements
                     if (chatActivityEnterView == null || user == null || TextUtils.isEmpty(username)) {
                         return;
                     }
-                    chatActivityEnterView.setFieldText("@" + username + " ");
+                    chatActivityEnterView.setFieldText("@" + username + mentionSuffix());
                     chatActivityEnterView.openKeyboard();
                 }
 
@@ -14451,7 +14560,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void showFloatingDateView(boolean scroll) {
-        if (floatingDateView == null || isQuickRepliesOrWelcomeMessagesMode()) {
+        if (floatingDateView == null || isQuickRepliesOrWelcomeMessagesMode() || org.telegram.novagram.NovagramConfig.disableFloatingDateOnScroll) {
             return;
         }
         if (floatingDateView.getTag() == null) {
@@ -14982,6 +15091,9 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void searchLinks(final CharSequence charSequence, final boolean force) {
+        if (org.telegram.novagram.NovagramConfig.sendLinksWithoutPreview) {
+            return;
+        }
         if (currentEncryptedChat != null && getMessagesController().secretWebpagePreview == 0 || editingMessageObject != null && (!editingMessageObject.isWebpage() || editingMessageObject.messageOwner.media.webpage instanceof TLRPC.TL_webPagePending)) {
             return;
         }
@@ -15675,6 +15787,10 @@ public class ChatActivity extends BaseFragment implements
 
     public void showFieldPanelForForward(boolean show, ArrayList<MessageObject> messageObjectsToForward) {
         showFieldPanel(show, null, null, messageObjectsToForward, null, true, 0, null, false, 0, true);
+    }
+
+    private String mentionSuffix() {
+        return org.telegram.novagram.NovagramConfig.addCommaAfterMention ? ", " : " ";
     }
 
     public void showFieldPanelForReply(MessageObject messageObjectToReply) {
@@ -17379,10 +17495,10 @@ public class ChatActivity extends BaseFragment implements
                     hideFloatingDateView(!currentFloatingTopIsNotMessage);
                 }
             } else {
-                if (minDateChild.getAlpha() != 0.0f) {
+                if (!org.telegram.novagram.NovagramConfig.disableFloatingDateOnScroll && minDateChild.getAlpha() != 0.0f) {
                     minDateChild.setAlpha(0.0f);
                 }
-                showFloatingView = true;
+                showFloatingView = !org.telegram.novagram.NovagramConfig.disableFloatingDateOnScroll;
             }
             float offset = minDateChild.getY() + minDateChild.getMeasuredHeight() - clipTop;
             if (offset > floatingDateView.getMeasuredHeight() && offset < floatingDateView.getMeasuredHeight() * 2) {
@@ -17403,7 +17519,7 @@ public class ChatActivity extends BaseFragment implements
             } else {
                 floatingDateViewOffset = 0;
             }
-            if (isQuickRepliesOrWelcomeMessagesMode()) {
+            if (isQuickRepliesOrWelcomeMessagesMode() || org.telegram.novagram.NovagramConfig.disableFloatingDateOnScroll) {
                 showFloatingView = false;
             }
             if (showFloatingView) {
@@ -17474,7 +17590,7 @@ public class ChatActivity extends BaseFragment implements
             } else {
                 floatingTopicViewOffset = 0;
             }
-            if (isQuickRepliesOrWelcomeMessagesMode()) {
+            if (isQuickRepliesOrWelcomeMessagesMode() || org.telegram.novagram.NovagramConfig.disableFloatingDateOnScroll) {
                 showFloatingView = false;
             }
             if (showFloatingView) {
@@ -20542,6 +20658,7 @@ public class ChatActivity extends BaseFragment implements
                 ActionBarMenuItem deleteItem = actionBar.createActionMode().getItem(delete);
                 ActionBarMenuItem tagItem = actionBar.createActionMode().getItem(tag_message);
                 ActionBarMenuItem shareItem = actionBar.createActionMode().getItem(share);
+                ActionBarMenuItem copyWithoutAuthorItem = actionBar.createActionMode().getItem(copy_without_author);
 
                 boolean noforwards = isPeerNoForwards() || hasSelectedNoforwardsMessage();
                 if (prevCantForwardCount == 0 && cantForwardMessagesCount != 0 || prevCantForwardCount != 0 && cantForwardMessagesCount == 0) {
@@ -20592,6 +20709,9 @@ public class ChatActivity extends BaseFragment implements
                     copyVisible = copyItem.getVisibility();
                     copyItem.setVisibility(!noforwards && selectedMessagesCanCopyIds[0].size() + selectedMessagesCanCopyIds[1].size() != 0 ? View.VISIBLE : View.GONE);
                     newCopyVisible = copyItem.getVisibility();
+                }
+                if (copyWithoutAuthorItem != null) {
+                    copyWithoutAuthorItem.setVisibility(!noforwards && cantForwardMessagesCount == 0 ? View.VISIBLE : View.GONE);
                 }
                 if (starItem != null) {
                     starVisible = starItem.getVisibility();
@@ -20707,7 +20827,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void updateSelectedMessageReactions() {
-        if (getDialogId() == getUserConfig().getClientUserId()) {
+        if (getDialogId() == getUserConfig().getClientUserId() && !org.telegram.novagram.NovagramConfig.hideSavedTags) {
             ArrayList<MessageObject> messageObjects = new ArrayList<>();
             for (int a = 0; a < selectedMessagesIds.length; ++a) {
                 for (int k = 0; k < selectedMessagesIds[a].size(); ++k) {
@@ -20778,6 +20898,17 @@ public class ChatActivity extends BaseFragment implements
         addToSelectedMessages(message, outside);
         updateActionModeTitle();
         updateVisibleRows();
+    }
+
+    private static String ghostModeMenuText(long dialogId) {
+        int mode = org.telegram.novagram.NovagramKeepConfig.getGhostMode(dialogId);
+        if (mode == 1) {
+            return "Призрак: всегда";
+        }
+        if (mode == 2) {
+            return "Призрак: выключен";
+        }
+        return "Призрак: по умолчанию";
     }
 
     private void updateActionModeTitle() {
@@ -22511,6 +22642,9 @@ public class ChatActivity extends BaseFragment implements
                 endReached[0] = true;
                 continue;
             }
+            if (org.telegram.novagram.NovagramConfig.shouldFilterMessage(obj)) {
+                continue;
+            }
             if (currentEncryptedChat != null && obj.messageOwner.stickerVerified == 0) {
                 getMediaDataController().verifyAnimatedStickerMessage(obj.messageOwner);
             }
@@ -23440,6 +23574,20 @@ public class ChatActivity extends BaseFragment implements
             updateTopicsTabsEnabled();
             if (avatarContainer != null && updateSubtitle) {
                 avatarContainer.updateSubtitle(true);
+            }
+            if ((updateMask & MessagesController.UPDATE_MASK_MESSAGE_TEXT) != 0) {
+                if (chatListView != null) {
+                    for (int i = 0; i < chatListView.getChildCount(); i++) {
+                        View child = chatListView.getChildAt(i);
+                        if (child instanceof ChatMessageCell) {
+                            MessageObject msg = ((ChatMessageCell) child).getMessageObject();
+                            if (msg != null) {
+                                msg.resetLayout();
+                            }
+                        }
+                    }
+                }
+                updateVisibleRows();
             }
             if ((updateMask & (MessagesController.UPDATE_MASK_USER_PHONE | MessagesController.UPDATE_MASK_AVATAR)) != 0) {
                 updateTopPanel(true);
@@ -27088,6 +27236,9 @@ public class ChatActivity extends BaseFragment implements
                         continue;
                     }
                 }
+                if (org.telegram.novagram.NovagramConfig.shouldFilterMessage(obj)) {
+                    continue;
+                }
                 int messageId = obj.getId();
 
                 if ((obj.isOut() || chatMode == MODE_WELCOME_MESSAGES) && waitingForSendingMessageLoad) {
@@ -27203,6 +27354,9 @@ public class ChatActivity extends BaseFragment implements
                     if (threadMessageId != 0 && !ChatObject.isMonoForum(currentChat) && (!ChatObject.isForum(currentChat) || (!isTopic || getTopicId() != MessageObject.getTopicId(currentAccount, obj.messageOwner, ChatObject.isForum(currentChat)))) && threadMessageId != obj.getReplyTopMsgId() && threadMessageId != obj.getReplyMsgId()) {
                         continue;
                     }
+                }
+                if (org.telegram.novagram.NovagramConfig.shouldFilterMessage(obj)) {
+                    continue;
                 }
                 if (obj.isOut() && messagesDict[0].indexOfKey(obj.getId()) < 0) {
                     rotateMotionBackgroundDrawable();
@@ -27966,7 +28120,8 @@ public class ChatActivity extends BaseFragment implements
                 updateReplyMessageOwners(mid, null);
             }
             if (obj != null) {
-                if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialog_id) && !getMessagesController().isLocallyDeleted(mid)) {
+                if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialog_id) && !org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(dialog_id, mid)) {
+                    org.telegram.novagram.NovagramDeletedMessages.markKept(dialog_id, mid, obj.messageOwner);
                     obj.isDeleted = true;
                     obj.deleted = false;
                     int index = chatAdapter != null && chatAdapter.isFiltered && filteredMessagesDict != null ? chatAdapter.filteredMessages.indexOf(filteredMessagesDict.get(mid)) : messages.indexOf(obj);
@@ -28306,15 +28461,11 @@ public class ChatActivity extends BaseFragment implements
             }
 
             addToPolls(messageObject, old);
-            if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialog_id) && !messageObject.isOut() && old != null && old.messageOwner != null && !android.text.TextUtils.isEmpty(old.messageOwner.message) && messageObject.messageOwner != null && !org.telegram.novagram.NovagramE2EE.isEncrypted(messageObject.messageOwner.message)) {
-                {
-                    String formatted = org.telegram.novagram.NovagramConfig.formatEditedMessage(messageObject.messageOwner.message, old.messageOwner.message);
-                    if (!formatted.equals(messageObject.messageOwner.message)) {
-                        messageObject.messageOwner.message = formatted;
-                        messageObject.updateMessageText();
-                        messageObject.resetLayout();
-                        messageObject.generateCaption();
-                    }
+            if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialog_id) && !messageObject.isOut() && old != null && old.messageOwner != null && messageObject.messageOwner != null && !org.telegram.novagram.NovagramE2EE.isEncrypted(messageObject.messageOwner.message)) {
+                boolean oldHasContent = !android.text.TextUtils.isEmpty(old.messageOwner.message)
+                        || (old.messageOwner.media != null && !(old.messageOwner.media instanceof TLRPC.TL_messageMediaEmpty));
+                if (oldHasContent) {
+                    org.telegram.novagram.NovagramEditHistory.record(dialog_id, messageObject.getId(), old.messageOwner);
                 }
             }
             if (old.richCheckboxEcho && messageObject.type == MessageObject.TYPE_ARTICLE && old.richLayout != null && messageObject.messageOwner != null) {
@@ -33266,7 +33417,7 @@ public class ChatActivity extends BaseFragment implements
                                 return;
                             }
 
-                            if (SharedConfig.messageSeenHintCount > 0 && contentView.getKeyboardHeight() < AndroidUtilities.dp(20)) {
+                            if (!org.telegram.novagram.NovagramConfig.hideMessageSeenTooltip && SharedConfig.messageSeenHintCount > 0 && contentView.getKeyboardHeight() < AndroidUtilities.dp(20)) {
                                 messageSeenPrivacyBulletin = BulletinFactory.of(Bulletin.BulletinWindow.make(getContext()), themeDelegate).createErrorBulletin(AndroidUtilities.replaceTags(LocaleController.getString(R.string.MessageSeenTooltipMessage)));
                                 messageSeenPrivacyBulletin.setDuration(4000);
                                 messageSeenPrivacyBulletin.show();
@@ -33940,7 +34091,7 @@ public class ChatActivity extends BaseFragment implements
                         sheet.show();
                     }));
                 }
-                if (isReactionsAvailable && (!tags || !getMessagesController().premiumFeaturesBlocked())) {
+                if (isReactionsAvailable && (!tags || (!getMessagesController().premiumFeaturesBlocked() && !org.telegram.novagram.NovagramConfig.hideSavedTags))) {
                     int pad = 22;
                     int sPad = 24;
                     reactionsLayout.setPadding(dp(4) + (LocaleController.isRTL ? 0 : sPad), dp(4), dp(4) + (LocaleController.isRTL ? sPad : 0), dp(pad));
@@ -34366,7 +34517,7 @@ public class ChatActivity extends BaseFragment implements
             businessLinksEmptyView = new BusinessLinksEmptyView(getContext(), this, businessLink, getResourceProvider());
             businessLinksEmptyView.setBackground(Theme.createServiceDrawable(AndroidUtilities.dp(24), businessLinksEmptyView, contentView, getThemedPaint(Theme.key_paint_chatActionBackground)));
             emptyViewContainer.addView(businessLinksEmptyView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
-        } else if (preloadedGreetingsSticker != null && currentUser != null && !userBlocked || userInfo != null && getDialogId() != getUserConfig().getClientUserId() && (userInfo.contact_require_premium && !getUserConfig().isPremium() || userInfo.send_paid_messages_stars > StarsController.getInstance(currentAccount).getBalance().amount)) {
+        } else if (!org.telegram.novagram.NovagramConfig.disableGreetingSticker && preloadedGreetingsSticker != null && currentUser != null && !userBlocked || userInfo != null && getDialogId() != getUserConfig().getClientUserId() && (userInfo.contact_require_premium && !getUserConfig().isPremium() || userInfo.send_paid_messages_stars > StarsController.getInstance(currentAccount).getBalance().amount)) {
             greetingsViewContainer = new ChatGreetingsView(getContext(), currentUser, currentAccount, preloadedGreetingsSticker, themeDelegate) {
                 @Override
                 protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -34412,7 +34563,7 @@ public class ChatActivity extends BaseFragment implements
                     emptyMessage = LocaleController.getString(R.string.NoScheduledMessages);
                 } else if (currentUser != null && currentUser.id != 777000 && currentUser.id != 429000 && currentUser.id != 4244000 && MessagesController.isSupportUser(currentUser)) {
                     emptyMessage = LocaleController.getString(R.string.GotAQuestion);
-                } else if (chatMode != MODE_SUGGESTIONS && (currentUser == null || currentUser.self || currentUser.deleted || userBlocked)) {
+                } else if (chatMode != MODE_SUGGESTIONS && (org.telegram.novagram.NovagramConfig.disableGreetingSticker || currentUser == null || currentUser.self || currentUser.deleted || userBlocked)) {
                     emptyMessage = LocaleController.getString(R.string.NoMessages);
                 }
                 if (emptyMessage == null) {
@@ -35190,6 +35341,105 @@ public class ChatActivity extends BaseFragment implements
                 presentFragment(fragment);
                 break;
             }
+            case OPTION_MESSAGE_DETAILS: {
+                if (selectedObject != null) {
+                    org.telegram.novagram.NovagramMessageDetails.show(ChatActivity.this, selectedObject);
+                }
+                break;
+            }
+            case OPTION_MESSAGE_SHOT: {
+                if (selectedObject != null) {
+                    org.telegram.novagram.NovagramMessageDetails.copyMessageShot(ChatActivity.this, selectedObject);
+                }
+                break;
+            }
+            case OPTION_NOVAGRAM_OPEN_AS_JSON: {
+                if (selectedObject != null && selectedObject.messageOwner != null && getParentActivity() != null) {
+                    final String json;
+                    try {
+                        org.json.JSONObject obj = org.telegram.novagram.NovagramHistoryStore.snapshotObject(
+                                selectedObject.messageOwner, selectedObject.getDialogId());
+                        if (obj == null) obj = new org.json.JSONObject();
+                        if (!obj.has("text")) obj.put("text", selectedObject.messageText != null ? selectedObject.messageText.toString() : "");
+                        json = obj.toString(2);
+                    } catch (Throwable e) {
+                        android.widget.Toast.makeText(getParentActivity(), String.valueOf(e.getMessage()), android.widget.Toast.LENGTH_SHORT).show();
+                        break;
+                    }
+                    final android.widget.TextView view = new android.widget.TextView(getParentActivity());
+                    view.setText(json);
+                    view.setTextIsSelectable(true);
+                    view.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    view.setTextSize(13);
+                    view.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+                    int pad = org.telegram.messenger.AndroidUtilities.dp(18);
+                    view.setPadding(pad, pad / 2, pad, pad / 2);
+                    android.widget.ScrollView scroll = new android.widget.ScrollView(getParentActivity());
+                    scroll.addView(view);
+                    AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                    builder.setTitle("JSON");
+                    builder.setView(scroll);
+                    builder.setPositiveButton("Копировать", (dialog, which) -> {
+                        AndroidUtilities.addToClipboard(json);
+                        BulletinFactory.of(this).createCopyBulletin("JSON скопирован").show();
+                    });
+                    builder.setNegativeButton(LocaleController.getString(R.string.Close), null);
+                    showDialog(builder.create());
+                }
+                break;
+            }
+            case OPTION_TRANSCRIBE_OFFLINE: {
+                if (selectedObject != null) {
+                    TranscribeButton.transcribeOffline(selectedObject);
+                }
+                break;
+            }
+            case OPTION_TRANSCRIBE_ONLINE: {
+                if (selectedObject != null) {
+                    TranscribeButton.transcribeOnline(selectedObject);
+                }
+                break;
+            }
+            case OPTION_NOVAGRAM_TRANSLATE: {
+                if (selectedObject != null) {
+                    CharSequence t = !TextUtils.isEmpty(selectedObject.messageText)
+                            ? selectedObject.messageText : selectedObject.caption;
+                    if (!TextUtils.isEmpty(t)) {
+                        org.telegram.novagram.NovagramTranslator.translate(ChatActivity.this, t.toString());
+                    }
+                }
+                break;
+            }
+            case OPTION_NOVAGRAM_EDIT_HISTORY: {
+                if (selectedObject != null) {
+                    CharSequence current = !TextUtils.isEmpty(selectedObject.messageText)
+                            ? selectedObject.messageText : selectedObject.caption;
+                    presentFragment(NovagramHistoryActivity.forEditHistory(
+                            selectedObject.getDialogId(),
+                            selectedObject.getId(),
+                            current != null ? current.toString() : ""));
+                }
+                break;
+            }
+            case OPTION_REPEAT: {
+                if (getMessagesController().isFrozen()) {
+                    AccountFrozenAlert.show(currentAccount);
+                    selectedObject = null;
+                    selectedObjectToEditCaption = null;
+                    selectedObjectGroup = null;
+                    return;
+                }
+                ArrayList<MessageObject> messages = new ArrayList<>();
+                if (selectedObjectGroup != null) {
+                    messages.addAll(selectedObjectGroup.messages);
+                } else if (selectedObject != null) {
+                    messages.add(selectedObject);
+                }
+                if (!messages.isEmpty()) {
+                    forwardMessages(messages, true, false, true, 0, 0);
+                }
+                break;
+            }
             case OPTION_COPY_WITHOUT_AUTHOR: {
                 if (getMessagesController().isFrozen()) {
                     AccountFrozenAlert.show(currentAccount);
@@ -35293,6 +35543,21 @@ public class ChatActivity extends BaseFragment implements
                     if (getParentActivity() != null) {
                         BulletinFactory.of(this).createDownloadBulletin(selectedObject.isLivePhoto() ? BulletinFactory.FileType.LIVEPHOTO : (selectedObject.isVideo() ? BulletinFactory.FileType.VIDEO : BulletinFactory.FileType.PHOTO), themeDelegate).show();
                     }
+                }
+                break;
+            }
+            case OPTION_COPY_PHOTO: {
+                File locFile = null;
+                if (!TextUtils.isEmpty(selectedObject.messageOwner.attachPath)) {
+                    File f = new File(selectedObject.messageOwner.attachPath);
+                    if (f.exists()) locFile = f;
+                }
+                if (locFile == null) {
+                    File f = getFileLoader().getPathToMessage(selectedObject.messageOwner);
+                    if (f != null && f.exists()) locFile = f;
+                }
+                if (AndroidUtilities.copyImageToClipboard(locFile, null)) {
+                    BulletinFactory.of(this).createCopyBulletin("Фото скопировано").show();
                 }
                 break;
             }
@@ -38707,12 +38972,18 @@ public class ChatActivity extends BaseFragment implements
         if (animatorSearchResultAsListVisibility.getValue()) {
             return false;
         }
+        if (org.telegram.novagram.NovagramConfig.disableSwipeBackInChat) {
+            return false;
+        }
         return swipeBackEnabled && chatActivityEnterView.swipeToBackEnabled() && pullingDownOffset == 0
             && (quickShareSelectorOverlay == null || !quickShareSelectorOverlay.isActive());
     }
 
     @Override
     public boolean isSwipeBackEnabled(MotionEvent event) {
+        if (org.telegram.novagram.NovagramConfig.disableSwipeBackInChat) {
+            return false;
+        }
         if (chatMode == MODE_QUICK_REPLIES && (messages.isEmpty() || threadMessageId == 0)) {
             return false;
         }
@@ -40756,7 +41027,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
 	private boolean isSupportedTags() {
-		return getUserConfig().getClientUserId() == getDialogId() && !getMessagesController().getSavedMessagesController().unsupported && getUserConfig().isPremium();
+		return !org.telegram.novagram.NovagramConfig.hideSavedTags && getUserConfig().getClientUserId() == getDialogId() && !getMessagesController().getSavedMessagesController().unsupported && getUserConfig().isPremium();
 	}
 
     private ChatMessageCellDelegate chatMessageCellDelegate;
@@ -43046,7 +43317,7 @@ public class ChatActivity extends BaseFragment implements
                 return;
             }
             if (chatActivityEnterView != null && username != null && username.length() > 0) {
-                chatActivityEnterView.setFieldText("@" + username + " ");
+                chatActivityEnterView.setFieldText("@" + username + mentionSuffix());
                 chatActivityEnterView.openKeyboard();
             }
         }
@@ -43448,7 +43719,7 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     toastForNotStackedDice.run();
                 }
-            } else if (message.isAnimatedEmoji() && (!message.isAnimatedAnimatedEmoji() || emojiAnimationsOverlay.supports(MessageObject.findAnimatedEmojiEmoticon(message.getDocument())) && currentUser != null) || message.isPremiumSticker()) {
+            } else if (message.isAnimatedEmoji() && (!message.isAnimatedAnimatedEmoji() || emojiAnimationsOverlay.supports(MessageObject.findAnimatedEmojiEmoticon(message.getDocument())) && currentUser != null) || (!(org.telegram.novagram.NovagramConfig.disablePremiumStickersAnimation || org.telegram.novagram.NovagramConfig.disableAnimations) && message.isPremiumSticker())) {
                 restartSticker(cell);
                 emojiAnimationsOverlay.onTapItem(cell, ChatActivity.this, true);
                 chatListView.cancelClickRunnables(false);
@@ -47230,7 +47501,7 @@ public class ChatActivity extends BaseFragment implements
             if (actionBarSearchTags != null) {
                 actionBarSearchTags.setChosen(ReactionsLayoutInBubble.VisibleReaction.fromTL(reaction.reaction), true);
             }
-        } else if (reaction != null) {
+        } else if (reaction != null && !org.telegram.novagram.NovagramConfig.disableQuickReaction) {
             pressedReaction(cell, reaction, x, y);
         }
     }
@@ -47752,6 +48023,11 @@ public class ChatActivity extends BaseFragment implements
                                 items.add(LocaleController.getString(R.string.SaveToGallery));
                                 options.add(OPTION_SAVE_TO_GALLERY);
                                 icons.add(R.drawable.msg_gallery);
+                                if (selectedObject.isPhoto() && !selectedObject.isLivePhoto()) {
+                                    items.add("Копировать фото");
+                                    options.add(OPTION_COPY_PHOTO);
+                                    icons.add(R.drawable.msg_copy);
+                                }
                             }
                         }
                     }
@@ -47884,6 +48160,12 @@ public class ChatActivity extends BaseFragment implements
                     items.add(LocaleController.getString(R.string.NovagramCopyWithoutAuthor));
                     options.add(OPTION_COPY_WITHOUT_AUTHOR);
                     icons.add(R.drawable.msg_copy);
+
+                    if (org.telegram.novagram.NovagramConfig.quickRepeat && (!ChatObject.isChannelAndNotMegaGroup(currentChat) || ChatObject.canPost(currentChat))) {
+                        items.add("Повтор");
+                        options.add(OPTION_REPEAT);
+                        icons.add(R.drawable.msg_forward);
+                    }
                 }
                 if (allowUnpin) {
                     items.add(LocaleController.getString(R.string.UnpinMessage));
@@ -48036,6 +48318,38 @@ public class ChatActivity extends BaseFragment implements
             }
         }
 
+        if (selectedObject != null && selectedObject.getId() != 0) {
+            items.add("Детали сообщения");
+            options.add(OPTION_MESSAGE_DETAILS);
+            icons.add(R.drawable.msg_info);
+            items.add("Снимок сообщения");
+            options.add(OPTION_MESSAGE_SHOT);
+            icons.add(R.drawable.msg_copy);
+            if (selectedObject.isVoice() || selectedObject.isRoundVideo()) {
+                items.add("Расшифровать (оффлайн)");
+                options.add(OPTION_TRANSCRIBE_OFFLINE);
+                icons.add(R.drawable.msg_translate);
+                items.add("Расшифровать (онлайн)");
+                options.add(OPTION_TRANSCRIBE_ONLINE);
+                icons.add(R.drawable.msg_translate);
+            }
+            if (!TextUtils.isEmpty(selectedObject.messageText) || !TextUtils.isEmpty(selectedObject.caption)) {
+                items.add("Перевести (NovaGram)");
+                options.add(OPTION_NOVAGRAM_TRANSLATE);
+                icons.add(R.drawable.msg_translate);
+            }
+            if (org.telegram.novagram.NovagramConfig.openAsJson) {
+                items.add("Открыть как JSON");
+                options.add(OPTION_NOVAGRAM_OPEN_AS_JSON);
+                icons.add(R.drawable.msg_info);
+            }
+            if (org.telegram.novagram.NovagramEditHistory.hasRevisions(selectedObject.getDialogId(), selectedObject.getId())) {
+                items.add("История правок");
+                options.add(OPTION_NOVAGRAM_EDIT_HISTORY);
+                icons.add(R.drawable.msg_edit);
+            }
+        }
+
         if (getMessagesController().config.walletAvailable.get() &&
                 selectedObject.messageOwner.action instanceof TLRPC.TL_messageActionGramTransfer
                 && selectedObject.getDialogId() > 0
@@ -48178,7 +48492,8 @@ public class ChatActivity extends BaseFragment implements
 
     private void checkUi_emptyContainerPosition() {
         if (emptyViewContainer != null) {
-            emptyViewContainer.setTranslationY(-0.5f * (dp(9)
+            final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+            emptyViewContainer.setTranslationY(-0.5f * ((flat ? 0 : dp(9))
                 + windowInsetsStateHolder.getAnimatedImeBottomInset()
                 + chatInputViewsContainer.getInputBubbleHeight()
             ));
@@ -48253,7 +48568,8 @@ public class ChatActivity extends BaseFragment implements
                 * (1f - animatorSearchResultAsListVisibility.getFloatValue())
                 * (1f - getHashtagTabsShownT());
 
-            topPanelLayout.setPadding(dp(7) + (int) sideMenu, dp(7), dp(7), dp(7));
+            final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+            topPanelLayout.setPadding(dp(7) + (int) sideMenu, flat ? 0 : dp(7), flat ? 0 : dp(7), flat ? 0 : dp(7));
         }
     }
 
@@ -48297,7 +48613,8 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void checkUi_fadeViewVisible() {
-        final boolean visible = animatorSearchResultAsListVisibility.getFloatValue() < 1;
+        final boolean visible = !org.telegram.novagram.NovagramConfig.flatDesign
+                && animatorSearchResultAsListVisibility.getFloatValue() < 1;
         chatActivityFadeView.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
     }
 

@@ -952,7 +952,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         public void createBlurEffect(int actionsSize) {
             this.actionsSize = actionsSize;
-            this.blurEnabled = true; // actionsSize > 0;
+            this.blurEnabled = !org.telegram.novagram.NovagramConfig.disableProfileAvatarBlur; // actionsSize > 0;
         }
 
         public AvatarImageView(Context context) {
@@ -1670,6 +1670,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (AndroidUtilities.computePerceivedBrightness(getThemedColor(Theme.key_actionBarDefault)) > .8f) {
                     emojiColor = Color.WHITE; // getThemedColor(Theme.key_windowBackgroundWhiteBlueText);
                     btnColor = Color.WHITE; // Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundWhiteBlueText), .75f);
+                    if (org.telegram.novagram.NovagramConfig.disableProfileAvatarBlur) {
+                        btnColor = Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundWhiteBlueText), .3f);
+                    }
                 } else if (AndroidUtilities.computePerceivedBrightness(getThemedColor(Theme.key_actionBarDefault)) < .2f) {
                     emojiColor = Theme.multAlpha(Theme.adaptHSV(getThemedColor(Theme.key_actionBarDefault), +0.02f, +0.25f), .5f);
                     btnColor = Theme.multAlpha(Theme.adaptHSV(getThemedColor(Theme.key_actionBarDefault), +0.02f, +0.25f), .35f);
@@ -5930,7 +5933,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 //        }
         overlaysView = new OverlaysView(context);
         avatarsBlurView = new ProfileGalleryBlurView(context);
-        avatarsBlurView.setSize(getActionsExtraHeight());
+        avatarsBlurView.setSize(org.telegram.novagram.NovagramConfig.disableProfileAvatarBlur ? 0 : getActionsExtraHeight());
         avatarsViewPager = new ProfileGalleryView(context, userId != 0 ? userId : -chatId, actionBar, listView, avatarImage, getClassGuid(), overlaysView, avatarsBlurView) {
             @Override
             protected void setCustomAvatarProgress(float progress) {
@@ -6699,6 +6702,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         float v = Math.min(pullUpProgress, 0.25f) / 0.25f;
         if (isTopic) {
             avatarGooey.setAlpha(1f - v);
+            avatarGooey.setBlurIntensity(0f);
+            avatarGooey.setGooeyEnabled(false);
+            avatarGooey.setVisibility(pullUpProgress >= 1.0f ? View.GONE : View.VISIBLE);
+        } else if ((org.telegram.novagram.NovagramConfig.disableGooeyAvatarAnimation || org.telegram.novagram.NovagramConfig.disableAnimations)) {
+            avatarGooey.setAlpha(MathUtils.clamp(1f - (pullUpProgress - 0.5f) / 0.5f, 0f, 1f));
             avatarGooey.setBlurIntensity(0f);
             avatarGooey.setGooeyEnabled(false);
             avatarGooey.setVisibility(pullUpProgress >= 1.0f ? View.GONE : View.VISIBLE);
@@ -11777,7 +11785,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 // Only show the Premium section (Premium/Stars/TON/Business/Gifting)
                 // for servers that actually implement these features (Telegram).
                 // Novagram and custom single-servers don't, so hide it.
-                boolean serverPremium = org.telegram.novagram.NovagramServers.serverSupportsPremium(currentAccount);
+                boolean serverPremium = org.telegram.novagram.NovagramServers.serverSupportsPremium(currentAccount)
+                        && !org.telegram.novagram.NovagramConfig.localPremium;
                 if (serverPremium && !getMessagesController().premiumFeaturesBlocked()) {
                     premiumRow = rowCount++;
                 }
@@ -11867,8 +11876,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (isBot && user != null && user.bot_has_main_app) {
                     botAppRow = rowCount++;
                 }
-                idRow = rowCount++;
-                dcRow = rowCount++;
+                if (org.telegram.novagram.NovagramConfig.showIdAndDcInProfile) {
+                    idRow = rowCount++;
+                    dcRow = rowCount++;
+                }
                 offlineAccessRow = rowCount++;
                 long dId = userId != 0 ? userId : (dialogId != 0 ? dialogId : (currentChat != null ? -currentChat.id : 0));
                 if (org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dId)) {
@@ -11989,8 +12000,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (actionsView == null) {
                 notificationsSimpleRow = rowCount++;
             }
-            idRow = rowCount++;
-            dcRow = rowCount++;
+            if (org.telegram.novagram.NovagramConfig.showIdAndDcInProfile) {
+                idRow = rowCount++;
+                dcRow = rowCount++;
+            }
             offlineAccessRow = rowCount++;
             long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : 0);
             if (org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dId)) {
@@ -12028,8 +12041,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (ChatObject.isPublic(currentChat)) {
                 usernameRow = rowCount++;
             }
-            idRow = rowCount++;
-            dcRow = rowCount++;
+            if (org.telegram.novagram.NovagramConfig.showIdAndDcInProfile) {
+                idRow = rowCount++;
+                dcRow = rowCount++;
+            }
             offlineAccessRow = rowCount++;
             long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : (currentChat != null ? -currentChat.id : (userId != 0 ? userId : 0)));
             if (org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dId)) {
@@ -14461,7 +14476,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         String text;
                         TLRPC.User user = getMessagesController().getUser(userId);
                         String phoneNumber;
-                        if (user != null && !TextUtils.isEmpty(vcardPhone)) {
+                        if (org.telegram.novagram.NovagramConfig.hidePhoneNumber && UserObject.isUserSelf(user)) {
+                            text = LocaleController.getString(R.string.PhoneHidden);
+                            phoneNumber = null;
+                        } else if (user != null && !TextUtils.isEmpty(vcardPhone)) {
                             text = PhoneFormat.getInstance().format("+" + vcardPhone);
                             phoneNumber = vcardPhone;
                         } else if (user != null && !TextUtils.isEmpty(user.phone)) {
@@ -14558,7 +14576,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     } else if (position == numberRow) {
                         TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
                         String value;
-                        if (user != null && user.phone != null && user.phone.length() != 0) {
+                        if (org.telegram.novagram.NovagramConfig.hidePhoneNumber) {
+                            value = LocaleController.getString(R.string.PhoneHidden);
+                        } else if (user != null && user.phone != null && user.phone.length() != 0) {
                             value = PhoneFormat.getInstance().format("+" + user.phone);
                         } else {
                             value = LocaleController.getString(R.string.NumberUnknown);
@@ -14593,8 +14613,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     } else if (position == e2eeRow) {
                         long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
                         boolean active = org.telegram.novagram.NovagramE2EE.isE2EEActive(selfId, userId);
-                        boolean enabled = active && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(selfId, userId);
-                        detailCell.setTextAndValue(active ? (enabled ? "Включено" : "Отключено") : "Не настроено", "Сквозное шифрование (E2EE)", false);
+                        boolean verified = active && org.telegram.novagram.NovagramE2EE.isE2EEVerified(selfId, userId);
+                        boolean enabled = active && verified && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(selfId, userId);
+                        detailCell.setTextAndValue(active ? (!verified ? "Проверьте отпечаток" : (enabled ? "Включено" : "Отключено")) : "Не настроено", "Сквозное шифрование (E2EE)", false);
                     } else if (position == setUsernameRow) {
                         TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
                         String text = "";

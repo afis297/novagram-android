@@ -1,57 +1,77 @@
 package org.telegram.ui.Components;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.AnimatorSet;
-import android.animation.ValueAnimator;
+import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.TextPaint;
 import android.text.style.CharacterStyle;
 import android.view.View;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.Components.Reactions.HwEmojis;
 
 import java.util.ArrayList;
 
 public class EllipsizeSpanAnimator {
 
+    private static final long FRAME_DELAY_MS = 50L;
+    private static final long CYCLE_MS = 1700L;
+
     private final TextAlphaSpan[] ellSpans = new TextAlphaSpan[]{new TextAlphaSpan(), new TextAlphaSpan(), new TextAlphaSpan()};
-    private final AnimatorSet ellAnimator;
 
     boolean attachedToWindow;
     public ArrayList<View> ellipsizedViews = new ArrayList<>();
 
-    public EllipsizeSpanAnimator(View parentView) {
-        ellAnimator = new AnimatorSet();
-        ellAnimator.playTogether(
-                createEllipsizeAnimator(ellSpans[0], 0, 255, 0, 300),
-                createEllipsizeAnimator(ellSpans[1], 0, 255, 150, 300),
-                createEllipsizeAnimator(ellSpans[2], 0, 255, 300, 300),
-                createEllipsizeAnimator(ellSpans[0], 255, 0, 1000, 400),
-                createEllipsizeAnimator(ellSpans[1], 255, 0, 1000, 400),
-                createEllipsizeAnimator(ellSpans[2], 255, 0, 1000, 400)
-        );
-        ellAnimator.addListener(new AnimatorListenerAdapter() {
-            private Runnable restarter = new Runnable() {
-                @Override
-                public void run() {
-                    if (attachedToWindow && !ellipsizedViews.isEmpty() && !ellAnimator.isRunning()) {
-                        try {
-                            ellAnimator.start();
-                        } catch (Exception ignored) {
+    private boolean animating;
+    private long animStartTime;
 
-                        }
-                    }
-                }
-            };
-
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (attachedToWindow) {
-                    parentView.postDelayed(restarter, 300);
-                }
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            if (!animating) {
+                return;
             }
-        });
+            updateSpans(SystemClock.uptimeMillis() - animStartTime);
+            AndroidUtilities.runOnUIThread(this, FRAME_DELAY_MS);
+        }
+    };
+
+    public EllipsizeSpanAnimator(View parentView) {
+    }
+
+    private void startAnimator() {
+        if (animating) {
+            return;
+        }
+        animating = true;
+        animStartTime = SystemClock.uptimeMillis();
+        AndroidUtilities.runOnUIThread(ticker);
+    }
+
+    private void stopAnimator() {
+        animating = false;
+        AndroidUtilities.cancelRunOnUIThread(ticker);
+    }
+
+    private void updateSpans(long elapsed) {
+        final long t = Math.max(0, elapsed) % CYCLE_MS;
+        for (int i = 0; i < ellSpans.length; i++) {
+            int alpha;
+            if (t < 1000L) {
+                float a = Math.min(1f, Math.max(0f, (t - i * 150L) / 300f));
+                alpha = (int) (a * 255f + 0.5f);
+            } else if (t < 1400L) {
+                float a = 1f - (t - 1000L) / 400f;
+                alpha = (int) (Math.max(0f, Math.min(1f, a)) * 255f + 0.5f);
+            } else {
+                alpha = 0;
+            }
+            ellSpans[i].setAlpha(alpha);
+        }
+        if (!HwEmojis.isHwEnabled()) {
+            for (int i = 0; i < ellipsizedViews.size(); i++) {
+                ellipsizedViews.get(i).invalidate();
+            }
+        }
     }
 
     public void wrap(SpannableString string, int start) {
@@ -62,14 +82,14 @@ public class EllipsizeSpanAnimator {
 
     public void onAttachedToWindow() {
         attachedToWindow = true;
-        if (!ellAnimator.isRunning()) {
-            ellAnimator.start();
+        if (!ellipsizedViews.isEmpty() && !animating) {
+            startAnimator();
         }
     }
 
     public void onDetachedFromWindow() {
         attachedToWindow = false;
-        ellAnimator.cancel();
+        stopAnimator();
     }
 
     public void reset() {
@@ -78,35 +98,20 @@ public class EllipsizeSpanAnimator {
         }
     }
 
-    private Animator createEllipsizeAnimator(TextAlphaSpan target, int startVal, int endVal, int startDelay, int duration) {
-        ValueAnimator a = ValueAnimator.ofInt(startVal, endVal);
-        a.addUpdateListener(valueAnimator -> {
-            target.setAlpha((int) valueAnimator.getAnimatedValue());
-            for (int i = 0; i < ellipsizedViews.size(); i++) {
-                if (!HwEmojis.isHwEnabled()) {
-                    ellipsizedViews.get(i).invalidate();
-                }
-            }
-        });
-        a.setDuration(duration);
-        a.setStartDelay(startDelay);
-        a.setInterpolator(CubicBezierInterpolator.DEFAULT);
-        return a;
-    }
-
     public void addView(View view) {
-        if (ellipsizedViews.isEmpty()) {
-            ellAnimator.start();
-        }
+        boolean wasEmpty = ellipsizedViews.isEmpty();
         if (!ellipsizedViews.contains(view)) {
             ellipsizedViews.add(view);
+        }
+        if (wasEmpty) {
+            startAnimator();
         }
     }
 
     public void removeView(View view) {
         ellipsizedViews.remove(view);
         if (ellipsizedViews.isEmpty()) {
-            ellAnimator.cancel();
+            stopAnimator();
         }
     }
 

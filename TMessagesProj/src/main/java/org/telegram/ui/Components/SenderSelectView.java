@@ -113,7 +113,13 @@ public class SenderSelectView extends View implements Theme.Colorable {
 
         int alpha = (int) (menuProgress * 0xFF);
         backgroundPaint.setAlpha(alpha);
-        canvas.drawCircle(getWidth() / 2f, getHeight() / 2f, Math.min(getWidth(), getHeight()) / 2f, backgroundPaint);
+        if (org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+            final float radius = org.telegram.novagram.NovagramAvatarCorners.radius(Math.min(getWidth(), getHeight()));
+            AndroidUtilities.rectTmp.set(0, 0, getWidth(), getHeight());
+            canvas.drawRoundRect(AndroidUtilities.rectTmp, radius, radius, backgroundPaint);
+        } else {
+            canvas.drawCircle(getWidth() / 2f, getHeight() / 2f, Math.min(getWidth(), getHeight()) / 2f, backgroundPaint);
+        }
 
         canvas.save();
         menuPaint.setAlpha(alpha);

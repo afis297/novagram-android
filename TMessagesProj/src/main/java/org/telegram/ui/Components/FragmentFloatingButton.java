@@ -70,6 +70,7 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
         setAnimatedVisibility(progressView, 0);
 
         ScaleStateListAnimator.apply(this);
+        applyShape();
         if (!isSubButton) {
             setOutlineProvider(ViewOutlineProviderImpl.BOUNDS_OVAL);
             setTranslationZ(dpf2(0.5f));
@@ -94,6 +95,7 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
             };
             iBlur3SourceColor = new GlassSourceColor();
             iBlur3Background = new BlurredBackgroundDrawable(iBlur3SourceColor);
+            iBlur3Background.setFlattenInFlatMode(true);
             iBlur3Background.setColorProvider(iBlur3ColorProviderTabs);
             iBlur3Background.setStrokeWidth(dpf2(0.4f), dpf2(0.4f));
             iBlur3Background.setRadius(dp(18));
@@ -152,13 +154,16 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
     private int themedIconColor;
     private boolean themedIconColorSet;
     private int themedBackgroundColor, themedBackgroundPressedColor;
+    private boolean themedSquare;
 
     @Override
     public void updateColors() {
         if (imageView == null || progressView == null) {
             return;
         }
-        final boolean recolorBackground = themedBackground != null && getBackground() == themedBackground;
+        final boolean square = org.telegram.novagram.NovagramConfig.squareFab;
+        final boolean recolorBackground = themedBackground != null && getBackground() == themedBackground && themedSquare == square;
+        themedSquare = square;
         if (isSubButton) {
             final int iconColor = Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider);
             if (iconColor != themedIconColor || !themedIconColorSet) {
@@ -179,7 +184,8 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
             }
             invalidate();
 
-            int rad = dp(18);
+            final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+            int rad = flat ? 0 : (square ? dp(12) : dp(18));
             int pressedColor = Theme.getColor(Theme.key_listSelector, resourcesProvider);
             if (recolorBackground) {
                 if (pressedColor != themedBackgroundPressedColor) {
@@ -187,18 +193,26 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
                     Theme.setSelectorDrawableColor(themedBackground, pressedColor, true);
                 }
             } else {
-                setBackground(themedBackground = Theme.createInsetRoundRectDrawable(themedBackgroundPressedColor = pressedColor, rad, dp(6)));
+                themedBackgroundPressedColor = pressedColor;
+                setBackground(themedBackground = flat
+                        ? Theme.createInsetRoundRectDrawable(pressedColor, 0, 0)
+                        : Theme.createInsetRoundRectDrawable(pressedColor, rad, dp(6)));
             }
         } else {
-            final int iconColor = Theme.getColor(Theme.key_chats_actionIcon, resourcesProvider);
+            final int color = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
+            final int pressedColor = Theme.getColor(Theme.key_featuredStickers_addButtonPressed, resourcesProvider);
+            int iconColor = Theme.getColor(Theme.key_chats_actionIcon, resourcesProvider);
+            if (org.telegram.messenger.AndroidUtilities.getColorDistance(iconColor, color) < 25000
+                    || (org.telegram.messenger.AndroidUtilities.computePerceivedBrightness(color) > 0.60f
+                    && org.telegram.messenger.AndroidUtilities.computePerceivedBrightness(iconColor) > 0.45f)) {
+                iconColor = 0xFF141208;
+            }
             if (iconColor != themedIconColor || !themedIconColorSet) {
                 themedIconColor = iconColor;
                 themedIconColorSet = true;
                 imageView.setColorFilter(iconColor, PorterDuff.Mode.SRC_IN);
             }
-            progressView.setProgressColor(Theme.getColor(Theme.key_chats_actionIcon, resourcesProvider));
-            final int color = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
-            final int pressedColor = Theme.getColor(Theme.key_featuredStickers_addButtonPressed, resourcesProvider);
+            progressView.setProgressColor(iconColor);
             if (recolorBackground) {
                 if (color != themedBackgroundColor || pressedColor != themedBackgroundPressedColor) {
                     themedBackgroundColor = color;
@@ -210,9 +224,22 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
             } else {
                 themedBackgroundColor = color;
                 themedBackgroundPressedColor = pressedColor;
-                setBackground(themedBackground = Theme.createSimpleSelectorCircleDrawable(dp(48), color, pressedColor));
+                setBackground(themedBackground = square
+                        ? Theme.createSimpleSelectorRoundRectDrawable(dp(16), color, pressedColor)
+                        : Theme.createSimpleSelectorCircleDrawable(dp(48), color, pressedColor));
             }
         }
+        applyShape();
+    }
+
+    private void applyShape() {
+        if (isSubButton) {
+            return;
+        }
+        setOutlineProvider(org.telegram.novagram.NovagramConfig.squareFab
+                ? ViewOutlineProviderImpl.boundsWithPaddingRoundRect(0, dp(16))
+                : ViewOutlineProviderImpl.BOUNDS_OVAL);
+        invalidateOutline();
     }
 
     public static final int SIZE = 48;

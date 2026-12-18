@@ -146,17 +146,28 @@ public class NovagramServers {
 
     // --- Custom server persistence ---
 
+    private static volatile List<NovagramServer> cachedCustomServers;
+
     public static List<NovagramServer> loadCustomServers() {
+        List<NovagramServer> cached = cachedCustomServers;
+        if (cached != null) {
+            return new ArrayList<>(cached);
+        }
         List<NovagramServer> result = new ArrayList<>();
         try {
             String json = getPrefs().getString(KEY_CUSTOM_SERVERS, "[]");
             JSONArray array = new JSONArray(json);
             for (int i = 0; i < array.length(); i++) {
-                result.add(NovagramServer.fromJson(array.getJSONObject(i)));
+                try {
+                    result.add(NovagramServer.fromJson(array.getJSONObject(i)));
+                } catch (Exception itemErr) {
+                    FileLog.e(itemErr);
+                }
             }
         } catch (Exception e) {
             FileLog.e(e);
         }
+        cachedCustomServers = new ArrayList<>(result);
         return result;
     }
 
@@ -166,6 +177,7 @@ public class NovagramServers {
             for (NovagramServer s : customs) {
                 array.put(s.toJson());
             }
+            cachedCustomServers = new ArrayList<>(customs);
             getPrefs().edit().putString(KEY_CUSTOM_SERVERS, array.toString()).apply();
         } catch (Exception e) {
             FileLog.e(e);
@@ -571,20 +583,29 @@ public class NovagramServers {
     }
 
     /**
-     * Fetches a server's RSA public key, home DC id, and identity
-     * (name/description/icon presence) from its well-known same-port HTTP
-     * endpoint (GET host:port/novagram/server-info), so "Add Server" can be
-     * filled in from just host:port instead of manual PEM copy-paste +
-     * guessing the DC id. callback receives the result on success, or null
-     * on any failure (offline, unsupported server, malformed response) --
+     * Fetches server identity (name/description/icon presence) from its
+     * well-known same-port HTTP endpoint. The response also carries an RSA
+     * key and DC id, but they arrive over unauthenticated HTTP and must NEVER
+     * be trusted or auto-applied by "Add Server"; only cosmetic fields are
+     * used. callback receives the result on success, or null on any failure --
      * always on the UI thread (AsyncTask#onPostExecute).
      */
+    private static String sanitizeHost(String host) {
+        if (host == null) return "";
+        String clean = host.trim();
+        if (clean.contains("\r") || clean.contains("\n") || clean.contains("/") || clean.contains("@") || clean.contains("?")) {
+            return "";
+        }
+        return clean;
+    }
+
     public static org.telegram.ui.web.HttpGetTask fetchServerInfo(String host, int port, org.telegram.messenger.Utilities.Callback<ServerInfoFetchResult> callback) {
-        if (TextUtils.isEmpty(host) || port <= 0) {
+        String cleanHost = sanitizeHost(host);
+        if (cleanHost.isEmpty() || port <= 0 || port > 65535) {
             callback.run(null);
             return null;
         }
-        String url = "http://" + host + ":" + port + "/novagram/server-info";
+        String url = "http://" + cleanHost + ":" + port + "/novagram/server-info";
         org.telegram.ui.web.HttpGetTask task = new org.telegram.ui.web.HttpGetTask(body -> {
             if (body == null) {
                 callback.run(null);
@@ -620,11 +641,12 @@ public class NovagramServers {
      * failure -- always on the UI thread (AsyncTask#onPostExecute).
      */
     public static org.telegram.ui.web.HttpGetBitmapTask fetchServerIcon(String host, int port, org.telegram.messenger.Utilities.Callback<Bitmap> callback) {
-        if (TextUtils.isEmpty(host) || port <= 0) {
+        String cleanHost = sanitizeHost(host);
+        if (cleanHost.isEmpty() || port <= 0 || port > 65535) {
             callback.run(null);
             return null;
         }
-        String url = "http://" + host + ":" + port + "/novagram/server-icon";
+        String url = "http://" + cleanHost + ":" + port + "/novagram/server-icon";
         org.telegram.ui.web.HttpGetBitmapTask task = new org.telegram.ui.web.HttpGetBitmapTask(callback::run);
         task.executeOnExecutor(android.os.AsyncTask.THREAD_POOL_EXECUTOR, url);
         return task;
@@ -718,16 +740,21 @@ public class NovagramServers {
                     return;
                 }
                 fetchServerIcon(server.host, server.port, bitmap -> {
-                    // hasIcon stays true even when the download failed and the
-                    // path is null: the server does have an icon, this round
-                    // just did not get it, so keep the stored one.
-                    applyFetchedIdentity(
-                            server,
-                            name,
-                            description,
-                            saveFetchedIconStable(server.id, bitmap),
-                            true);
-                    refreshFinished();
+                    org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+                        final String savedLogo = saveFetchedIconStable(server.id, bitmap);
+                        org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
+                            // hasIcon stays true even when the download failed and the
+                            // path is null: the server does have an icon, this round
+                            // just did not get it, so keep the stored one.
+                            applyFetchedIdentity(
+                                    server,
+                                    name,
+                                    description,
+                                    savedLogo,
+                                    true);
+                            refreshFinished();
+                        });
+                    });
                 });
             });
         }

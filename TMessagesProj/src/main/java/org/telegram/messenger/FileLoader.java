@@ -11,6 +11,7 @@ package org.telegram.messenger;
 import android.text.TextUtils;
 import android.util.SparseArray;
 
+import org.telegram.novagram.NovagramDownloadManager;
 import org.telegram.novagram.NovagramServers;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
@@ -231,6 +232,10 @@ public class FileLoader extends BaseController {
 
     private static final FileLoader[] Instance = new FileLoader[UserConfig.MAX_ACCOUNT_COUNT];
 
+    public static boolean isInitialized(int num) {
+        return num >= 0 && num < UserConfig.MAX_ACCOUNT_COUNT && Instance[num] != null;
+    }
+
     public static FileLoader getInstance(int num) {
         FileLoader localInstance = Instance[num];
         if (localInstance == null) {
@@ -362,6 +367,7 @@ public class FileLoader extends BaseController {
                 uploadOperationQueue.remove(operation);
                 uploadSmallOperationQueue.remove(operation);
                 operation.cancel();
+                NovagramDownloadManager.getInstance().onUploadCanceled(currentAccount, location);
             }
         });
     }
@@ -463,6 +469,7 @@ public class FileLoader extends BaseController {
                                 }
                             }
                         }
+                        NovagramDownloadManager.getInstance().onUploadCompleted(currentAccount, location);
                         if (delegate != null) {
                             delegate.fileDidUploaded(location, inputFile, inputEncryptedFile, key, iv, operation.getTotalFileSize());
                         }
@@ -477,6 +484,7 @@ public class FileLoader extends BaseController {
                         } else {
                             uploadOperationPaths.remove(location);
                         }
+                        NovagramDownloadManager.getInstance().onUploadFailed(currentAccount, location);
                         if (delegate != null) {
                             delegate.fileDidFailedUpload(location, encrypted);
                         }
@@ -504,15 +512,18 @@ public class FileLoader extends BaseController {
 
                 @Override
                 public void didChangedUploadProgress(FileUploadOperation operation, long uploadedSize, long totalSize) {
+                    NovagramDownloadManager.getInstance().onUploadProgress(currentAccount, location, uploadedSize, totalSize);
                     if (delegate != null) {
                         delegate.fileUploadProgressChanged(operation, location, uploadedSize, totalSize, encrypted);
                     }
                 }
             });
+            boolean started = false;
             if (small) {
                 if (currentUploadSmallOperationsCount < 1) {
                     currentUploadSmallOperationsCount++;
                     operation.start();
+                    started = true;
                 } else {
                     uploadSmallOperationQueue.add(operation);
                 }
@@ -520,10 +531,12 @@ public class FileLoader extends BaseController {
                 if (currentUploadOperationsCount < 1) {
                     currentUploadOperationsCount++;
                     operation.start();
+                    started = true;
                 } else {
                     uploadOperationQueue.add(operation);
                 }
             }
+            NovagramDownloadManager.getInstance().onUploadStarted(currentAccount, location, encrypted, esimated, type, started);
         });
     }
 
@@ -589,6 +602,60 @@ public class FileLoader extends BaseController {
         }
     }
 
+    public void cancelLoadFileByName(String fileName, boolean deleteFile) {
+        if (TextUtils.isEmpty(fileName)) {
+            return;
+        }
+        cancelLoadFile(null, null, null, null, null, fileName, deleteFile);
+    }
+
+    public void pauseLoadFile(final String fileName) {
+        if (TextUtils.isEmpty(fileName)) {
+            return;
+        }
+        fileLoaderQueue.postRunnable(() -> {
+            FileLoadOperation operation = loadOperationPaths.get(fileName);
+            if (operation != null) {
+                FileLoaderPriorityQueue queue = operation.getQueue();
+                if (queue != null) {
+                    queue.remove(operation);
+                }
+                operation.pause();
+                if (queue != null) {
+                    queue.checkLoadingOperations();
+                }
+            }
+        });
+    }
+
+    public void resumeLoadFile(final String fileName) {
+        if (TextUtils.isEmpty(fileName)) {
+            return;
+        }
+        fileLoaderQueue.postRunnable(() -> {
+            FileLoadOperation operation = loadOperationPaths.get(fileName);
+            if (operation != null) {
+                FileLoaderPriorityQueue queue = operation.getQueue();
+                if (queue != null) {
+                    queue.add(operation);
+                    queue.checkLoadingOperations();
+                }
+            }
+        });
+    }
+
+    private void cancelOperationOnQueue(FileLoadOperation operation) {
+        if (operation == null) {
+            return;
+        }
+        FileLoaderPriorityQueue queue = operation.getQueue();
+        if (queue != null) {
+            queue.remove(operation);
+        }
+        operation.cancel();
+        NovagramDownloadManager.getInstance().onDownloadFailed(currentAccount, operation.getFileName(), 1);
+    }
+
     private void cancelLoadFile(final TLRPC.Document document, final SecureDocument secureDocument, final WebFile webDocument, final TLRPC.FileLocation location, final String locationExt, String name, boolean deleteFile) {
         if (location == null && document == null && webDocument == null && secureDocument == null && TextUtils.isEmpty(name)) {
             return;
@@ -614,8 +681,7 @@ public class FileLoader extends BaseController {
         fileLoaderQueue.postRunnable(() -> {
             FileLoadOperation operation = loadOperationPaths.remove(fileName);
             if (operation != null) {
-                FileLoaderPriorityQueue queue = operation.getQueue();
-                queue.cancel(operation);
+                cancelOperationOnQueue(operation);
             }
         });
         if (removed && document != null) {
@@ -637,7 +703,7 @@ public class FileLoader extends BaseController {
         fileLoaderQueue.postRunnable(() -> {
             FileLoadOperation operation2 = loadOperationPaths.remove(fileName);
             if (operation2 != null) {
-                operation2.getQueue().cancel(operation2);
+                cancelOperationOnQueue(operation2);
             }
         });
         if (removed) {
@@ -692,8 +758,7 @@ public class FileLoader extends BaseController {
             fileLoaderQueue.postRunnable(() -> {
                 FileLoadOperation operation = loadOperationPaths.remove(fileName);
                 if (operation != null) {
-                    FileLoaderPriorityQueue queue = operation.getQueue();
-                    queue.cancel(operation);
+                    cancelOperationOnQueue(operation);
                 }
             });
 //            if (removed && document != null) {
@@ -987,6 +1052,12 @@ public class FileLoader extends BaseController {
         if (cacheType == 10) {
             operation.setIsPreloadVideoOperation(true);
         }
+        if (cacheType != 10) {
+            String storePath = storeDir != null ? new File(storeDir, storeFileName).getAbsolutePath() : null;
+            NovagramDownloadManager.getInstance().onDownloadOperationStarted(
+                    currentAccount, fileName, parentObject, document, imageLocation,
+                    locationExt, locationSize, cacheType, storePath, operation.totalBytesCount);
+        }
 
         final int finalType = type;
 
@@ -1007,6 +1078,7 @@ public class FileLoader extends BaseController {
                     checkDownloadQueue(operation, operation.getQueue(), 0);
                     return;
                 }
+                NovagramDownloadManager.getInstance().onDownloadCompleted(currentAccount, fileName, finalFile);
                 FilePathDatabase.FileMeta fileMeta = getFileMetadataFromParent(currentAccount, parentObject);
                 if (fileMeta != null) {
                     getFileLoader().getFileDatabase().saveFileDialogId(finalFile, fileMeta);
@@ -1030,6 +1102,7 @@ public class FileLoader extends BaseController {
 
             @Override
             public void didFailedLoadingFile(FileLoadOperation operation, int reason) {
+                NovagramDownloadManager.getInstance().onDownloadFailed(currentAccount, fileName, reason);
                 loadOperationPathsUI.remove(fileName);
                 checkDownloadQueue(operation, operation.getQueue());
                 if (delegate != null) {
@@ -1045,6 +1118,7 @@ public class FileLoader extends BaseController {
 
             @Override
             public void didChangedLoadProgress(FileLoadOperation operation, long uploadedSize, long totalSize) {
+                NovagramDownloadManager.getInstance().onDownloadProgress(currentAccount, fileName, uploadedSize, totalSize, operation.wasStarted());
                 if (delegate != null) {
                     delegate.fileLoadProgressChanged(operation, fileName, uploadedSize, totalSize);
                 }
@@ -1216,7 +1290,8 @@ public class FileLoader extends BaseController {
 
     private void checkDownloadQueue(FileLoadOperation operation, FileLoaderPriorityQueue queue, long delay) {
         fileLoaderQueue.postRunnable(() -> {
-            if (queue.remove(operation)) {
+            boolean removed = queue.remove(operation);
+            if (removed || loadOperationPaths.get(operation.getFileName()) == operation) {
                 loadOperationPaths.remove(operation.getFileName());
                 queue.checkLoadingOperations(operation.isStory);
             }

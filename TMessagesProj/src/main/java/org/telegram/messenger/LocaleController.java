@@ -2913,6 +2913,12 @@ public class LocaleController {
     }
 
     public static String formatShortNumber(int number, int[] rounded) {
+        if (org.telegram.novagram.NovagramConfig.disableNumberRounding) {
+            if (rounded != null) {
+                rounded[0] = number;
+            }
+            return formatNumber(number, ',');
+        }
         StringBuilder K = new StringBuilder();
         int lastDec = 0;
         int KCount = 0;
@@ -2993,6 +2999,18 @@ public class LocaleController {
                     isOnline[0] = true;
                 }
                 return getString("Online", R.string.Online);
+            }
+            if (org.telegram.novagram.NovagramConfig.trackLastSeenLocally
+                    && (user.status instanceof TLRPC.TL_userStatusRecently
+                        || user.status instanceof TLRPC.TL_userStatusLastWeek
+                        || user.status instanceof TLRPC.TL_userStatusLastMonth)) {
+                int local = org.telegram.novagram.NovagramLastSeen.get(currentAccount, user.id);
+                if (local > 0) {
+                    if (isOnline != null) {
+                        isOnline[0] = false;
+                    }
+                    return formatDateOnline(local, madeShorter);
+                }
             }
         }
         if (user == null || user.status == null || user.status.expires == 0 || UserObject.isDeleted(user) || user instanceof TLRPC.TL_userEmpty) {

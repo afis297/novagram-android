@@ -2323,6 +2323,15 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         } else {
             text = customText;
         }
+        if (org.telegram.novagram.NovagramConfig.showServiceTime
+                && currentMessageObject != null
+                && currentMessageObject.messageOwner != null
+                && currentMessageObject.messageOwner.action != null
+                && currentMessageObject.messageOwner.date > 0) {
+            final String timestamp = LocaleController.getInstance().getFormatterDay()
+                    .format((long) currentMessageObject.messageOwner.date * 1000);
+            text = TextUtils.concat(text == null ? "" : text, " · " + timestamp);
+        }
         if (currentMessageObject != null && currentMessageObject.isRepostPreview) {
             text = "";
         }

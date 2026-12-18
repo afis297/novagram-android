@@ -59,6 +59,7 @@ public class NovagramE2EE {
         public byte[] peerPublic;
         public byte[] secret;
         public boolean ready;
+        public boolean verified;
         public boolean enabled = true;
 
         public boolean isValid() {
@@ -80,6 +81,11 @@ public class NovagramE2EE {
     private static final LruCache<String, String> plainCache = new LruCache<>(512);
 
     private static boolean loaded = false;
+    private static boolean storeWritable = false;
+
+    public static boolean isSupported() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
+    }
 
     private static SecretKey getOrCreateStoreKey() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
@@ -110,7 +116,7 @@ public class NovagramE2EE {
         try {
             SecretKey key = getOrCreateStoreKey();
             if (key == null) {
-                return plainJson;
+                return null;
             }
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key);
@@ -123,7 +129,7 @@ public class NovagramE2EE {
             return ENC_PREFIX + Base64.encodeToString(packed, Base64.NO_WRAP);
         } catch (Throwable e) {
             FileLog.e(e);
-            return plainJson;
+            return null;
         }
     }
 
@@ -160,12 +166,14 @@ public class NovagramE2EE {
         if (loaded || ApplicationLoader.applicationContext == null) {
             return;
         }
-        loaded = true;
         try {
             SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String rawRec = prefs.getString(KEY_RECORDS, null);
             boolean needsReencrypt = rawRec != null && !rawRec.startsWith(ENC_PREFIX);
             String recJson = decryptStore(rawRec);
+            if (rawRec != null && recJson == null) {
+                return;
+            }
             if (recJson != null) {
                 JSONArray arr = new JSONArray(recJson);
                 for (int i = 0; i < arr.length(); i++) {
@@ -180,6 +188,7 @@ public class NovagramE2EE {
                     }
                     r.secret = Base64.decode(obj.getString("secret"), Base64.DEFAULT);
                     r.ready = obj.getBoolean("ready");
+                    r.verified = obj.optBoolean("verified", false);
                     r.enabled = obj.optBoolean("enabled", true);
                     if (r.isValid()) {
                         records.put(pairKey(r.ownerId, r.peerId), r);
@@ -190,6 +199,9 @@ public class NovagramE2EE {
             String rawSent = prefs.getString(KEY_SENT_KEYS, null);
             needsReencrypt = needsReencrypt || (rawSent != null && !rawSent.startsWith(ENC_PREFIX));
             String sentJson = decryptStore(rawSent);
+            if (rawSent != null && sentJson == null) {
+                return;
+            }
             if (sentJson != null) {
                 JSONArray arr = new JSONArray(sentJson);
                 for (int i = 0; i < arr.length(); i++) {
@@ -199,6 +211,8 @@ public class NovagramE2EE {
                     sentKeys.put(key, val);
                 }
             }
+            loaded = true;
+            storeWritable = true;
             if (needsReencrypt) {
                 saveState();
             }
@@ -207,8 +221,30 @@ public class NovagramE2EE {
         }
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean saveScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.ScheduledExecutorService saveScheduler =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "NovagramE2EESave");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private static void scheduleSaveState() {
+        if (ApplicationLoader.applicationContext == null || !storeWritable) {
+            return;
+        }
+        if (!saveScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        saveScheduler.schedule(() -> {
+            saveScheduled.set(false);
+            saveState();
+        }, 150, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
     public static synchronized void saveState() {
-        if (ApplicationLoader.applicationContext == null) {
+        if (ApplicationLoader.applicationContext == null || !storeWritable) {
             return;
         }
         try {
@@ -225,6 +261,7 @@ public class NovagramE2EE {
                 }
                 obj.put("secret", Base64.encodeToString(r.secret, Base64.NO_WRAP));
                 obj.put("ready", r.ready);
+                obj.put("verified", r.verified);
                 obj.put("enabled", r.enabled);
                 arr.put(obj);
             }
@@ -239,10 +276,15 @@ public class NovagramE2EE {
                 }
             }
 
+            String encRec = encryptStore(arr.toString());
+            String encSent = encryptStore(sentArr.toString());
+            if (encRec == null || encSent == null) {
+                return;
+            }
             SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             prefs.edit()
-                    .putString(KEY_RECORDS, encryptStore(arr.toString()))
-                    .putString(KEY_SENT_KEYS, encryptStore(sentArr.toString()))
+                    .putString(KEY_RECORDS, encRec)
+                    .putString(KEY_SENT_KEYS, encSent)
                     .apply();
         } catch (Exception e) {
             FileLog.e(e);
@@ -292,10 +334,25 @@ public class NovagramE2EE {
         return r != null && r.ready && r.peerPublic != null;
     }
 
+    public static boolean isE2EEVerified(long ownerId, long peerId) {
+        ensureLoaded();
+        PairRecord r = records.get(pairKey(ownerId, peerId));
+        return r != null && r.ready && r.verified;
+    }
+
     public static boolean isE2EEEnabled(long ownerId, long peerId) {
         ensureLoaded();
         PairRecord r = records.get(pairKey(ownerId, peerId));
-        return r != null && r.ready && r.enabled;
+        return r != null && r.ready && r.verified && r.enabled;
+    }
+
+    public static void setE2EEVerified(long ownerId, long peerId, boolean verified) {
+        ensureLoaded();
+        PairRecord r = records.get(pairKey(ownerId, peerId));
+        if (r != null && r.ready) {
+            r.verified = verified;
+            saveState();
+        }
     }
 
     public static void setE2EEEnabled(long ownerId, long peerId, boolean enabled) {
@@ -307,8 +364,29 @@ public class NovagramE2EE {
         }
     }
 
+    private static byte[] replyProof(byte[] secret, byte[] inviterPublic, byte[] responderPublic) {
+        if (secret == null || inviterPublic == null || responderPublic == null) {
+            return null;
+        }
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret, "HmacSHA256"));
+            mac.update("owp_reply_v1|".getBytes(StandardCharsets.UTF_8));
+            mac.update(inviterPublic);
+            mac.update((byte) '|');
+            mac.update(responderPublic);
+            return mac.doFinal();
+        } catch (Exception e) {
+            FileLog.e(e);
+            return null;
+        }
+    }
+
     public static String createInvitation(long ownerId, long peerId) {
         ensureLoaded();
+        if (!isSupported()) {
+            return null;
+        }
         PairRecord r = records.get(pairKey(ownerId, peerId));
         if (r == null || !r.isValid()) {
             r = new PairRecord();
@@ -319,6 +397,7 @@ public class NovagramE2EE {
             r.secret = new byte[32];
             random.nextBytes(r.secret);
             r.ready = false;
+            r.verified = false;
             records.put(pairKey(ownerId, peerId), r);
             saveState();
         }
@@ -400,11 +479,15 @@ public class NovagramE2EE {
 
     public static String acceptCode(long ownerId, long peerId, String code) {
         ensureLoaded();
-        if (code == null) return null;
+        if (!isSupported() || code == null) return null;
         code = code.trim();
 
         byte[] invitePayload = decodePayload(code, INVITE_PREFIXES, 64);
         if (invitePayload != null) {
+            PairRecord existing = records.get(pairKey(ownerId, peerId));
+            if (existing != null && existing.ready) {
+                return null;
+            }
             byte[] peerPub = Arrays.copyOfRange(invitePayload, 0, 32);
             byte[] secret = Arrays.copyOfRange(invitePayload, 32, 64);
 
@@ -415,24 +498,54 @@ public class NovagramE2EE {
             r.ownPublic = Curve25519.generatePublicKey(r.ownPrivate);
             r.peerPublic = peerPub;
             r.secret = secret;
+            byte[] sharedCheck = Curve25519.scalarMult(r.ownPrivate, r.peerPublic);
+            if (sharedCheck == null) {
+                Arrays.fill(r.ownPrivate, (byte) 0);
+                Arrays.fill(r.secret, (byte) 0);
+                return null;
+            }
+            Arrays.fill(sharedCheck, (byte) 0);
             r.ready = true;
+            r.verified = false;
             records.put(pairKey(ownerId, peerId), r);
             saveState();
 
-            return REPLY_PREFIX + Base64.encodeToString(r.ownPublic, Base64.NO_WRAP | Base64.URL_SAFE);
-        }
-
-        byte[] replyPayload = decodePayload(code, REPLY_PREFIXES, 32);
-        if (replyPayload != null) {
-            PairRecord r = records.get(pairKey(ownerId, peerId));
-            if (r == null) {
+            byte[] proof = replyProof(r.secret, r.peerPublic, r.ownPublic);
+            if (proof == null) {
                 return null;
             }
-            if (r.ready && r.peerPublic != null && MessageDigest.isEqual(r.peerPublic, replyPayload)) {
+            byte[] reply = new byte[64];
+            System.arraycopy(r.ownPublic, 0, reply, 0, 32);
+            System.arraycopy(proof, 0, reply, 32, 32);
+            return REPLY_PREFIX + Base64.encodeToString(reply, Base64.NO_WRAP | Base64.URL_SAFE);
+        }
+
+        byte[] replyPayload = decodePayload(code, REPLY_PREFIXES, 64);
+        if (replyPayload != null) {
+            PairRecord r = records.get(pairKey(ownerId, peerId));
+            if (r == null || !r.isValid() || r.ownPrivate == null || r.ownPublic == null) {
+                return null;
+            }
+            byte[] peerPub = Arrays.copyOfRange(replyPayload, 0, 32);
+            byte[] proof = Arrays.copyOfRange(replyPayload, 32, 64);
+            byte[] expected = replyProof(r.secret, r.ownPublic, peerPub);
+            if (expected == null || !MessageDigest.isEqual(expected, proof)) {
+                return null;
+            }
+            if (r.ready && r.peerPublic != null && MessageDigest.isEqual(r.peerPublic, peerPub)) {
                 return "";
             }
-            r.peerPublic = replyPayload;
+            if (r.ready) {
+                return null;
+            }
+            byte[] sharedCheck = Curve25519.scalarMult(r.ownPrivate, peerPub);
+            if (sharedCheck == null) {
+                return null;
+            }
+            Arrays.fill(sharedCheck, (byte) 0);
+            r.peerPublic = peerPub;
             r.ready = true;
+            r.verified = false;
             records.put(pairKey(ownerId, peerId), r);
             saveState();
             return "";
@@ -478,7 +591,7 @@ public class NovagramE2EE {
     public static String encryptMessage(long ownerId, long peerId, String plainText) {
         ensureLoaded();
         PairRecord r = records.get(pairKey(ownerId, peerId));
-        if (r == null || !r.ready || r.peerPublic == null) {
+        if (r == null || !r.ready || !r.verified || r.peerPublic == null) {
             return null;
         }
 
@@ -509,17 +622,14 @@ public class NovagramE2EE {
             byte[] plainBytes = plainText.getBytes(StandardCharsets.UTF_8);
             byte[] cipherBytes = cipher.doFinal(plainBytes);
 
-            byte[] packed = new byte[ephPub.length + nonce.length + cipherBytes.length];
-            System.arraycopy(ephPub, 0, packed, 0, ephPub.length);
-            System.arraycopy(nonce, 0, packed, ephPub.length, nonce.length);
-            System.arraycopy(cipherBytes, 0, packed, ephPub.length + nonce.length, cipherBytes.length);
-
-            String result = Base64.encodeToString(packed, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
+            String ephStr = Base64.encodeToString(ephPub, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
             String nonceStr = Base64.encodeToString(nonce, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
+            String sealedStr = Base64.encodeToString(cipherBytes, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
+            String result = MARKER + ":" + ephStr + ":" + nonceStr + ":" + sealedStr;
 
             String sentKeyLookup = ownerId + "_" + peerId + "_" + nonceStr;
             sentKeys.put(sentKeyLookup, aesKey);
-            saveState();
+            scheduleSaveState();
 
             plainCache.put(result, plainText);
             return result;
@@ -566,10 +676,15 @@ public class NovagramE2EE {
     }
 
     public static String decryptMessage(long ownerId, long peerId, String ciphertext) {
+        return decryptMessage(ownerId, peerId, ciphertext, false);
+    }
+
+    public static String decryptMessage(long ownerId, long peerId, String ciphertext, boolean isOutgoing) {
         if (!isEncrypted(ciphertext)) {
             return ciphertext;
         }
         ensureLoaded();
+        final boolean hasMarkerPrefix = ciphertext.startsWith(MARKER + ":");
 
         String cached = plainCache.get(ciphertext);
         if (cached != null) {
@@ -582,7 +697,7 @@ public class NovagramE2EE {
             byte[] cipherBytes = null;
             String nonceStr = null;
 
-            if (ciphertext.startsWith(MARKER + ":")) {
+            if (hasMarkerPrefix) {
                 String[] parts = ciphertext.split(":");
                 if (parts.length == 4) {
                     ephPub = decodeBase64Flexible(parts[1]);
@@ -601,13 +716,13 @@ public class NovagramE2EE {
             }
 
             if (ephPub == null || nonce == null || cipherBytes == null) {
-                return ciphertext;
+                return hasMarkerPrefix ? "[Расшифровка недоступна]" : ciphertext;
             }
 
             PairRecord r = records.get(pairKey(ownerId, peerId));
 
-            // Check if this was our own sent message
-            if (nonceStr != null) {
+            // Only outgoing messages may consult sentKeys, blocking reflection of our own ciphertext.
+            if (isOutgoing && nonceStr != null) {
                 String sentKeyLookup = ownerId + "_" + peerId + "_" + nonceStr;
                 byte[] aesKey = sentKeys.get(sentKeyLookup);
 
@@ -625,14 +740,14 @@ public class NovagramE2EE {
             }
 
             if (r == null || !r.isValid() || r.ownPrivate == null) {
-                return (ciphertext.startsWith(MARKER + ":") || (r != null && r.ready)) ? "[Зашифрованное сообщение]" : ciphertext;
+                return hasMarkerPrefix ? "[Зашифрованное сообщение]" : ciphertext;
             }
 
             byte[] sharedSecret = null;
             try {
                 sharedSecret = Curve25519.scalarMult(r.ownPrivate, ephPub);
                 if (sharedSecret == null) {
-                    return (ciphertext.startsWith(MARKER + ":") || (r != null && r.ready)) ? "[Расшифровка недоступна]" : ciphertext;
+                    return hasMarkerPrefix ? "[Расшифровка недоступна]" : ciphertext;
                 }
 
                 // 1. Try Desktop-standard format
@@ -651,41 +766,57 @@ public class NovagramE2EE {
                     plainCache.put(ciphertext, decrypted);
                     return decrypted;
                 }
-                return (ciphertext.startsWith(MARKER + ":") || (r != null && r.ready)) ? "[Расшифровка недоступна]" : ciphertext;
+                return hasMarkerPrefix ? "[Расшифровка недоступна]" : ciphertext;
             } finally {
                 if (sharedSecret != null) {
                     Arrays.fill(sharedSecret, (byte) 0);
                 }
             }
         } catch (Exception e) {
-            return (ciphertext.startsWith(MARKER + ":")) ? "[Расшифровка недоступна]" : ciphertext;
+            return hasMarkerPrefix ? "[Расшифровка недоступна]" : ciphertext;
         }
     }
 
-    public static void forgetKeys(long ownerId, long peerId) {
+    public static synchronized void forgetKeys(long ownerId, long peerId) {
         ensureLoaded();
         PairRecord r = records.remove(pairKey(ownerId, peerId));
         if (r != null) {
             if (r.ownPrivate != null) Arrays.fill(r.ownPrivate, (byte) 0);
             if (r.secret != null) Arrays.fill(r.secret, (byte) 0);
         }
+        String prefix = ownerId + "_" + peerId + "_";
+        synchronized (sentKeys) {
+            java.util.Iterator<Map.Entry<String, byte[]>> it = sentKeys.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, byte[]> entry = it.next();
+                if (entry.getKey() != null && entry.getKey().startsWith(prefix)) {
+                    if (entry.getValue() != null) {
+                        Arrays.fill(entry.getValue(), (byte) 0);
+                    }
+                    it.remove();
+                }
+            }
+        }
+        plainCache.evictAll();
         saveState();
     }
 
-    public static void wipeAllKeys() {
+    public static synchronized void wipeAllKeys() {
         for (PairRecord r : records.values()) {
             if (r.ownPrivate != null) Arrays.fill(r.ownPrivate, (byte) 0);
             if (r.secret != null) Arrays.fill(r.secret, (byte) 0);
         }
-        for (byte[] k : sentKeys.values()) {
-            Arrays.fill(k, (byte) 0);
+        synchronized (sentKeys) {
+            for (byte[] k : sentKeys.values()) {
+                Arrays.fill(k, (byte) 0);
+            }
+            sentKeys.clear();
         }
         records.clear();
-        sentKeys.clear();
         plainCache.evictAll();
         if (ApplicationLoader.applicationContext != null) {
             SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            prefs.edit().clear().apply();
+            prefs.edit().clear().commit();
         }
     }
 

@@ -580,6 +580,9 @@ public class SearchAdapterHelper {
     }
 
     public ArrayList<TLObject> getGlobalSearch() {
+        if (org.telegram.novagram.NovagramConfig.disableGlobalSearch) {
+            return new ArrayList<>();
+        }
         return globalSearch;
     }
 

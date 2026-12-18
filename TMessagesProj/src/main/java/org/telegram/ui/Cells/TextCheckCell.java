@@ -166,18 +166,41 @@ public class TextCheckCell extends FrameLayout {
     }
 
     public void setTextAndCheck(CharSequence text, boolean checked, boolean divider) {
+        setTextAndCheck(text, checked, divider, false);
+    }
+
+    public void setTextAndCheck(CharSequence text, boolean checked, boolean divider, boolean multiline) {
         AvatarSpan.checkSpansParent(text, this);
         textView.setText(text);
-        isMultiline = false;
+        isMultiline = multiline;
         checkBox.setVisibility(View.VISIBLE);
         checkBox.setChecked(checked, attached);
         needDivider = divider;
         valueTextView.setVisibility(GONE);
         LayoutParams layoutParams = (LayoutParams) textView.getLayoutParams();
-        layoutParams.height = LayoutParams.MATCH_PARENT;
+        if (multiline) {
+            textView.setSingleLine(false);
+            textView.setLines(2);
+            textView.setMaxLines(2);
+            textView.setEllipsize(TextUtils.TruncateAt.END);
+            textView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
+            textView.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(10));
+            textView.setMinHeight(AndroidUtilities.dp(60));
+            layoutParams.height = LayoutParams.WRAP_CONTENT;
+        } else {
+            textView.setSingleLine(true);
+            textView.setLines(1);
+            textView.setMaxLines(1);
+            textView.setEllipsize(TextUtils.TruncateAt.END);
+            textView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
+            textView.setPadding(0, 0, 0, 0);
+            textView.setMinHeight(0);
+            layoutParams.height = LayoutParams.MATCH_PARENT;
+        }
         layoutParams.topMargin = 0;
         textView.setLayoutParams(layoutParams);
         setWillNotDraw(!divider);
+        requestLayout();
     }
 
     public void updateRTL() {

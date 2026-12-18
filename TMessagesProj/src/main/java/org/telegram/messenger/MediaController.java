@@ -1223,6 +1223,56 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
     private boolean audioRecorderPaused;
     private AudioRecord audioRecorder;
+    private java.io.FileOutputStream legacyRawPcmOut;
+    private static final Object REENCODE_LOCK = new Object();
+
+    public boolean reencodePcmToOgg(File pcmFile, File outOggFile, int mode) {
+        if (pcmFile == null || !pcmFile.exists() || outOggFile == null) {
+            return false;
+        }
+        synchronized (REENCODE_LOCK) {
+            File tmpOut = new File(outOggFile.getParentFile(), "tmp_vf_" + System.currentTimeMillis() + ".ogg");
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(pcmFile)) {
+                if (startRecord(tmpOut.getAbsolutePath(), 48000) == 0) {
+                    return false;
+                }
+                org.telegram.novagram.NovagramVoiceFilter filter = new org.telegram.novagram.NovagramVoiceFilter();
+                filter.reset();
+                ByteBuffer buf = ByteBuffer.allocateDirect(1920);
+                byte[] arr = new byte[1920];
+                int n;
+                while ((n = fis.read(arr)) > 0) {
+                    buf.clear();
+                    buf.put(arr, 0, n);
+                    buf.flip();
+                    if (mode != org.telegram.novagram.NovagramVoiceFilter.MODE_NORMAL) {
+                        filter.process(buf, n, mode);
+                    }
+                    writeFrame(buf, n);
+                }
+                stopRecord();
+                if (tmpOut.exists() && tmpOut.length() > 0) {
+                    if (outOggFile.exists()) {
+                        outOggFile.delete();
+                    }
+                    return AndroidUtilities.copyFile(tmpOut, outOggFile);
+                }
+                return false;
+            } catch (Exception e) {
+                FileLog.e(e);
+                try {
+                    stopRecord();
+                } catch (Exception ignored) {
+                }
+                return false;
+            } finally {
+                if (tmpOut.exists()) {
+                    tmpOut.delete();
+                }
+                org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
+            }
+        }
+    }
     public TLRPC.TL_document recordingAudio;
     private int recordingGuid = -1;
     private int recordingCurrentAccount;
@@ -1330,7 +1380,19 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             }
                             fileBuffer.put(finalBuffer);
                             if (fileBuffer.position() == fileBuffer.limit() || flush) {
-                                if (writeFrame(fileBuffer, !flush ? fileBuffer.limit() : finalBuffer.position()) != 0) {
+                                int frameLen = !flush ? fileBuffer.limit() : finalBuffer.position();
+                                if (legacyRawPcmOut != null) {
+                                    try {
+                                        byte[] raw = new byte[frameLen];
+                                        int p = fileBuffer.position();
+                                        fileBuffer.position(0);
+                                        fileBuffer.get(raw, 0, frameLen);
+                                        fileBuffer.position(p);
+                                        legacyRawPcmOut.write(raw, 0, frameLen);
+                                    } catch (Exception ignored) {
+                                    }
+                                }
+                                if (writeFrame(fileBuffer, frameLen) != 0) {
                                     fileBuffer.rewind();
                                     recordTimeCount += fileBuffer.limit() / 2 / (sampleRate / 1000);
                                     writtenFrame++;
@@ -1985,7 +2047,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     ArrayList<MessageObject> arr = (ArrayList<MessageObject>) args[1];
                     for (int a = 0; a < arr.size(); a++) {
                         messageObject = arr.get(a);
-                        if ((messageObject.isVoice() || messageObject.isRoundVideo()) && !messageObject.isVoiceOnce() && !messageObject.isRoundOnce() && (!voiceMessagesPlaylistUnread || messageObject.isContentUnread() && !messageObject.isOut())) {
+                        if ((messageObject.isVoice() || messageObject.isRoundVideo()) && !messageObject.isVoiceOnce() && !messageObject.isRoundOnce() && (!voiceMessagesPlaylistUnread || messageObject.isContentUnread() && !messageObject.isOut()) && (!org.telegram.novagram.NovagramConfig.skipOwnVoiceOnAutoplay || !messageObject.isOutOwner() || !messageObject.isVoice())) {
                             voiceMessagesPlaylist.add(messageObject);
                             voiceMessagesPlaylistMap.put(messageObject.getId(), messageObject);
                         }
@@ -2232,7 +2294,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             lastAccelerometerDetected = System.currentTimeMillis();
         }
         final boolean allowRecording = !manualRecording && playingMessageObject == null && SharedConfig.enabledRaiseTo(true) && ApplicationLoader.isScreenOn && !inputFieldHasText && allowStartRecord && raiseChat != null && !callInProgress;
-        final boolean allowListening = SharedConfig.enabledRaiseTo(false) && playingMessageObject != null && (playingMessageObject.isVoice() || playingMessageObject.isRoundVideo());
+        final boolean allowListening = !org.telegram.novagram.NovagramConfig.disableProximitySensor && SharedConfig.enabledRaiseTo(false) && playingMessageObject != null && (playingMessageObject.isVoice() || playingMessageObject.isRoundVideo());
         final boolean proximityDetected = proximityTouched;
         final boolean accelerometerDetected = raisedToBack == minCount || accelerometerVertical || System.currentTimeMillis() - lastAccelerometerDetected < 60;
         final boolean alreadyPlaying = useFrontSpeaker || raiseToEarRecord;
@@ -2419,6 +2481,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public void startRaiseToEarSensors(ChatActivity chatActivity) {
+        if (org.telegram.novagram.NovagramConfig.disableProximitySensor) {
+            return;
+        }
         if (chatActivity == null || accelerometerSensor == null && (gravitySensor == null || linearAcceleration == null) || proximitySensor == null) {
             return;
         }
@@ -2593,7 +2658,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 hasAudioFocus = 0;
                 int index = -1;
                 if (voiceMessagesPlaylist != null) {
-                    if (byVoiceEnd && (index = voiceMessagesPlaylist.indexOf(lastFile)) >= 0) {
+                    if (!org.telegram.novagram.NovagramConfig.disableNextVoiceAutoplay && byVoiceEnd && (index = voiceMessagesPlaylist.indexOf(lastFile)) >= 0) {
                         voiceMessagesPlaylist.remove(index);
                         voiceMessagesPlaylistMap.remove(lastFile.getId());
                         if (voiceMessagesPlaylist.isEmpty()) {
@@ -2960,6 +3025,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public boolean hasNoNextVoiceOrRoundVideoMessage() {
+        if (org.telegram.novagram.NovagramConfig.disableNextVoiceAutoplay) {
+            return true;
+        }
         return playingMessageObject == null || (!playingMessageObject.isVoice() && !playingMessageObject.isRoundVideo()) || voiceMessagesPlaylist == null || voiceMessagesPlaylist.size() <= 1 || !voiceMessagesPlaylist.contains(playingMessageObject) || voiceMessagesPlaylist.indexOf(playingMessageObject) >= (voiceMessagesPlaylist.size() - 1);
     }
 
@@ -3186,6 +3254,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             voiceMessagesPlaylistMap = new SparseArray<>();
             for (int a = 0; a < voiceMessagesPlaylist.size(); a++) {
                 MessageObject messageObject = voiceMessagesPlaylist.get(a);
+                if (org.telegram.novagram.NovagramConfig.skipOwnVoiceOnAutoplay && messageObject != playingMessageObject && messageObject.isOutOwner() && messageObject.isVoice()) {
+                    voiceMessagesPlaylist.remove(a);
+                    a--;
+                    continue;
+                }
                 voiceMessagesPlaylistMap.put(messageObject.getId(), messageObject);
             }
         }
@@ -4712,6 +4785,15 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
     private void completeAudioRecordingV2(AudioRecordingSession.Result result) {
         File file = result.getFile();
+        if (org.telegram.novagram.NovagramVoiceFilter.activeMode != org.telegram.novagram.NovagramVoiceFilter.MODE_NORMAL && sendAfterDone != 3) {
+            reencodePcmToOgg(org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile(), file, org.telegram.novagram.NovagramVoiceFilter.activeMode);
+        }
+        if (sendAfterDone != 3) {
+            org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
+        }
+        if (sendAfterDone == 1) {
+            org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
+        }
         recordingAudioFile = file;
         recordTimeCount = result.getDurationMs();
         updateAudioRecorderV2Document(file, result.getDurationMs(), result.getWaveform());
@@ -5297,6 +5379,14 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             }
             AutoDeleteMediaTask.lockFile(recordingAudioFile);
             try {
+                File pcmFile = org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile();
+                if (pcmFile != null) {
+                    try {
+                        legacyRawPcmOut = new java.io.FileOutputStream(pcmFile, false);
+                    } catch (Exception ignored) {
+                        legacyRawPcmOut = null;
+                    }
+                }
                 if (startRecord(recordingAudioFile.getPath(), sampleRate) == 0) {
                     AndroidUtilities.runOnUIThread(() -> {
                         recordStartRunnable = null;
@@ -5448,6 +5538,23 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             }
             fileEncodingQueue.postRunnable(() -> {
                 stopRecord();
+                if (legacyRawPcmOut != null) {
+                    try {
+                        legacyRawPcmOut.flush();
+                        legacyRawPcmOut.close();
+                    } catch (Exception ignored) {
+                    }
+                    legacyRawPcmOut = null;
+                }
+                if (org.telegram.novagram.NovagramVoiceFilter.activeMode != org.telegram.novagram.NovagramVoiceFilter.MODE_NORMAL && (send == 1 || send == 2)) {
+                    reencodePcmToOgg(org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile(), recordingAudioFileToSend_, org.telegram.novagram.NovagramVoiceFilter.activeMode);
+                }
+                if (send != 3) {
+                    org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
+                }
+                if (send == 1) {
+                    org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
+                }
                 final File recordingAudioFileToSend = joinRecord(recordingPrevAudioFileToSend_, recordingAudioFileToSend_, audioToSend);
                 if (recordingAudioFileToSend == null) {
                     if (BuildVars.LOGS_ENABLED) {

@@ -41,6 +41,8 @@ import org.telegram.ui.Components.BackgroundGradientDrawable;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
+
+import java.util.ArrayList;
 import org.telegram.ui.Components.Reactions.ReactionsEffectOverlay;
 import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
 import org.telegram.ui.Stories.recorder.StoryEntry;
@@ -252,6 +254,14 @@ public class ThemePreviewMessagesCell extends LinearLayout {
             message.out = true;
             message.peer_id = new TLRPC.TL_peerUser();
             message.peer_id.user_id = 0;
+            if (type == 0) {
+                message.flags |= TLRPC.MESSAGE_FLAG_HAS_VIEWS;
+                message.views = 1234;
+                message.forwards = 56;
+                message.fwd_from = new TLRPC.TL_messageFwdHeader();
+                message.fwd_from.date = date - 3600;
+                message.fwd_from.from_name = "NovaGram";
+            }
             message1 = new MessageObject(UserConfig.selectedAccount, message, true, false);
             message1.resetLayout();
             message1.overrideLinkColor = 5;
@@ -276,6 +286,17 @@ public class ThemePreviewMessagesCell extends LinearLayout {
             message.out = false;
             message.peer_id = new TLRPC.TL_peerUser();
             message.peer_id.user_id = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
+            if (type == 0) {
+                message.reactions = new TLRPC.TL_messageReactions();
+                message.reactions.can_see_list = true;
+                message.reactions.results = new ArrayList<>();
+                TLRPC.TL_reactionCount reactionCount = new TLRPC.TL_reactionCount();
+                TLRPC.TL_reactionEmoji reactionEmoji = new TLRPC.TL_reactionEmoji();
+                reactionEmoji.emoticon = "\uD83D\uDC4D";
+                reactionCount.reaction = reactionEmoji;
+                reactionCount.count = 5;
+                message.reactions.results.add(reactionCount);
+            }
             message2 = new MessageObject(UserConfig.selectedAccount, message, true, false);
             if (type == 0) {
 //                message2.customReplyName = LocaleController.getString(R.string.FontSizePreviewName);

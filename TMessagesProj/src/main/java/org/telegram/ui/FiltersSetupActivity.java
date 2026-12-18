@@ -486,7 +486,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                 lastColor = color;
             }
 
-            shareImageView.setVisibility(filter.isChatlist() ? VISIBLE : GONE);
+            shareImageView.setVisibility(!filter.localOnly && filter.isChatlist() ? VISIBLE : GONE);
 
             StringBuilder info = new StringBuilder();
             if (filter.isDefault() || (filter.flags & MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) == MessagesController.DIALOG_FILTER_FLAG_ALL_CHATS) {
@@ -531,6 +531,9 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             }
             if (info.length() == 0) {
                 info.append(LocaleController.getString(R.string.FilterNoChats));
+            }
+            if (filter.localOnly) {
+                info.insert(0, LocaleController.getString(R.string.NovagramLocalFolder) + " · ");
             }
 
             String name = filter.name;
@@ -654,8 +657,13 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
 
         ArrayList<TLRPC.TL_dialogFilterSuggested> suggestedFilters = getMessagesController().suggestedFilters;
         ArrayList<MessagesController.DialogFilter> dialogFilters = getMessagesController().getDialogFilters();
+        int serverFilterCount = 0;
+        for (int i = 0; i < dialogFilters.size(); i++) {
+            MessagesController.DialogFilter f = dialogFilters.get(i);
+            if (f != null && !f.localOnly) serverFilterCount++;
+        }
         items.add(ItemInner.asHint());
-        if (!suggestedFilters.isEmpty() && dialogFilters.size() < 10) {
+        if (!suggestedFilters.isEmpty() && serverFilterCount < 10) {
             int start = items.size();
             items.add(ItemInner.asHeader(LocaleController.getString(R.string.FilterRecommended)));
             for (int i = 0; i < suggestedFilters.size(); ++i) {
@@ -676,14 +684,17 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             }
             filtersSectionEnd = items.size();
 
-            if (listView != null) listView.forcedSections.add(AndroidUtilities.pack(filtersSectionStart, filtersSectionEnd - 1 + (dialogFilters.size() < getMessagesController().config.dialogFiltersLimitPremium.get() ? 1 : 0)));
+            boolean canCreateServer = org.telegram.novagram.NovagramConfig.unlimitedLocalFolders || serverFilterCount < getMessagesController().config.dialogFiltersLimitPremium.get();
+            if (listView != null) listView.forcedSections.add(AndroidUtilities.pack(filtersSectionStart, filtersSectionEnd - 1 + 1 + (canCreateServer ? 1 : 0)));
         } else {
             filtersSectionStart = filtersSectionEnd = -1;
         }
-        if (dialogFilters.size() < getMessagesController().config.dialogFiltersLimitPremium.get()) {
+        boolean canCreateServer = org.telegram.novagram.NovagramConfig.unlimitedLocalFolders || serverFilterCount < getMessagesController().config.dialogFiltersLimitPremium.get();
+        if (canCreateServer) {
             items.add(ItemInner.asButton(LocaleController.getString(R.string.CreateNewFilter)));
         }
-        items.add(ItemInner.asShadow(null));
+        items.add(ItemInner.asLocalButton(LocaleController.getString(R.string.NovagramLocalFolderCreate)));
+        items.add(ItemInner.asShadow(LocaleController.getString(R.string.NovagramLocalFolderListInfo)));
         folderTagsPosition = items.size();
         showTagsRow = items.size();
         items.add(ItemInner.asCheck(LocaleController.getString(R.string.FolderShowTags)));
@@ -717,12 +728,22 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         }
         orderChanged = false;
         getNotificationCenter().postNotificationName(NotificationCenter.dialogFiltersUpdated);
+        ArrayList<MessagesController.DialogFilter> filters = getMessagesController().getDialogFilters();
+        org.telegram.novagram.NovagramLocalFolders.saveAllFromController(currentAccount, filters);
         getMessagesStorage().saveDialogFiltersOrder();
         TLRPC.TL_messages_updateDialogFiltersOrder req = new TLRPC.TL_messages_updateDialogFiltersOrder();
-        ArrayList<MessagesController.DialogFilter> filters = getMessagesController().getDialogFilters();
+        boolean hasServerFilters = false;
         for (int a = 0, N = filters.size(); a < N; a++) {
             MessagesController.DialogFilter filter = filters.get(a);
+            if (filter.localOnly) continue;
             req.order.add(filter.id);
+            hasServerFilters = true;
+        }
+        if (!hasServerFilters) {
+            if (done != null) {
+                AndroidUtilities.runOnUIThread(done);
+            }
+            return;
         }
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (done != null) {
@@ -818,13 +839,19 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                 if (filter == null || filter.isDefault()) {
                     return;
                 }
-                if (filter.locked) {
+                if (filter.locked && !org.telegram.novagram.NovagramConfig.unlimitedLocalFolders) {
                     showDialog(new LimitReachedBottomSheet(this, context, LimitReachedBottomSheet.TYPE_FOLDERS, currentAccount, null));
                 } else {
                     presentFragment(new FilterCreateActivity(filter));
                 }
             } else if (item.viewType == VIEW_TYPE_BUTTON) {
-                createFolder(getParentLayout());
+                if (item.localCreate) {
+                    if (getParentLayout() != null) {
+                        getParentLayout().presentFragment(new FilterCreateActivity(true));
+                    }
+                } else {
+                    createFolder(getParentLayout());
+                }
             }
         });
 
@@ -846,11 +873,15 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
     }
 
     public void createFolder(INavigationLayout navigationLayout) {
-        final int count = getMessagesController().getDialogFilters().size();
-        if (
+        int count = 0;
+        ArrayList<MessagesController.DialogFilter> allFilters = getMessagesController().getDialogFilters();
+        for (int i = 0; i < allFilters.size(); i++) {
+            if (allFilters.get(i) != null && !allFilters.get(i).localOnly) count++;
+        }
+        if (!org.telegram.novagram.NovagramConfig.unlimitedLocalFolders && (
             count - 1 >= getMessagesController().config.dialogFiltersLimitDefault.get() && !getUserConfig().isPremium() ||
             count >= getMessagesController().config.dialogFiltersLimitPremium.get()
-        ) {
+        )) {
             showDialog(new LimitReachedBottomSheet(this, getContext(), LimitReachedBottomSheet.TYPE_FOLDERS, currentAccount, null));
         } else if (navigationLayout != null) {
             navigationLayout.presentFragment(new FilterCreateActivity());
@@ -909,6 +940,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         CharSequence text;
         MessagesController.DialogFilter filter;
         int filterColor;
+        boolean localCreate;
         TLRPC.TL_dialogFilterSuggested suggested;
 
         public static ItemInner asHeader(CharSequence text) {
@@ -933,6 +965,12 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         public static ItemInner asButton(CharSequence text) {
             ItemInner i = new ItemInner(VIEW_TYPE_BUTTON);
             i.text = text;
+            return i;
+        }
+        public static ItemInner asLocalButton(CharSequence text) {
+            ItemInner i = new ItemInner(VIEW_TYPE_BUTTON);
+            i.text = text;
+            i.localCreate = true;
             return i;
         }
         public static ItemInner asSuggested(TLRPC.TL_dialogFilterSuggested suggested) {
@@ -1025,11 +1063,15 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                         MessagesController.DialogFilter filter = cell.getCurrentFilter();
                         ItemOptions options = ItemOptions.makeOptions(FiltersSetupActivity.this, cell);
                         options.add(R.drawable.msg_edit, LocaleController.getString(R.string.FilterEditItem), () -> {
-                            if (filter.locked) {
+                            if (filter.locked && !org.telegram.novagram.NovagramConfig.unlimitedLocalFolders) {
                                 showDialog(new LimitReachedBottomSheet(FiltersSetupActivity.this, mContext, LimitReachedBottomSheet.TYPE_FOLDERS, currentAccount, null));
                             } else {
                                 presentFragment(new FilterCreateActivity(filter));
                             }
+                        });
+                        options.add(R.drawable.msg_archive_hide, LocaleController.getString(org.telegram.novagram.NovagramConfig.isFolderTabHidden(filter.id) ? R.string.NovagramShowFolderTab : R.string.NovagramHideFolderTab), () -> {
+                            org.telegram.novagram.NovagramConfig.setFolderTabHidden(filter.id, !org.telegram.novagram.NovagramConfig.isFolderTabHidden(filter.id));
+                            updateRows(true);
                         });
                         options.add(R.drawable.msg_delete, LocaleController.getString(R.string.FilterDeleteItem), true, () -> {
                             if (filter.isChatlist()) {
@@ -1044,6 +1086,11 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                             builder.setMessage(LocaleController.getString(R.string.FilterDeleteAlert));
                             builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                             builder.setPositiveButton(LocaleController.getString(R.string.Delete), (dialog2, which2) -> {
+                                if (filter.localOnly) {
+                                    getMessagesController().removeFilter(filter);
+                                    updateRows(true);
+                                    return;
+                                }
                                 AlertDialog progressDialog = null;
                                 if (getParentActivity() != null) {
                                     progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);

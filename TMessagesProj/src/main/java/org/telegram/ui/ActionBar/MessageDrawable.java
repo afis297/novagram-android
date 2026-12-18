@@ -640,7 +640,7 @@ public class MessageDrawable extends Drawable {
         boolean invalidatePath;
         if (pathDrawCacheParams != null) {
             path = pathDrawCacheParams.path;
-            invalidatePath = pathDrawCacheParams.invalidatePath(bounds, drawFullBottom, drawFullTop);
+            invalidatePath = pathDrawCacheParams.invalidatePath(bounds, drawFullBottom, drawFullTop, org.telegram.novagram.NovagramConfig.removeMessageTail, SharedConfig.bubbleRadius, overrideRounding);
         } else {
             path = this.path;
             invalidatePath = true;
@@ -693,7 +693,7 @@ public class MessageDrawable extends Drawable {
         boolean invalidatePath;
         if (pathDrawCacheParams != null) {
             path = pathDrawCacheParams.path;
-            invalidatePath = pathDrawCacheParams.invalidatePath(bounds, drawFullBottom, drawFullTop);
+            invalidatePath = pathDrawCacheParams.invalidatePath(bounds, drawFullBottom, drawFullTop, org.telegram.novagram.NovagramConfig.removeMessageTail, SharedConfig.bubbleRadius, overrideRounding);
         } else {
             path = this.path;
             invalidatePath = true;
@@ -831,6 +831,16 @@ public class MessageDrawable extends Drawable {
                 }
             }
         }
+        if (org.telegram.novagram.NovagramConfig.removeMessageTail) {
+            // Keep the full bubble bounds: insetting here clipped the first and last characters.
+            path.rewind();
+            AndroidUtilities.rectTmp.set(
+                    bounds.left + padding,
+                    bounds.top + padding,
+                    bounds.right - padding,
+                    bounds.bottom - padding);
+            path.addRoundRect(AndroidUtilities.rectTmp, rad, rad, Path.Direction.CW);
+        }
         path.close();
     }
 
@@ -895,9 +905,20 @@ public class MessageDrawable extends Drawable {
         Rect lastRect = new Rect();
         boolean lastDrawFullTop;
         boolean lastDrawFullBottom;
+        boolean lastRemoveTail;
+        boolean lastTailStateSet;
+        int lastBubbleRadius;
+        float lastRounding;
 
-        public boolean invalidatePath(Rect bounds, boolean drawFullBottom, boolean drawFullTop) {
+        public boolean invalidatePath(Rect bounds, boolean drawFullBottom, boolean drawFullTop, boolean removeTail, int bubbleRadius, float rounding) {
             boolean invalidate = lastRect.isEmpty() || lastRect.top != bounds.top || lastRect.bottom != bounds.bottom || lastRect.right != bounds.right || lastRect.left != bounds.left || lastDrawFullTop != drawFullTop || lastDrawFullBottom != drawFullBottom || !drawFullTop || !drawFullBottom;
+            if (lastTailStateSet && (lastRemoveTail != removeTail || lastBubbleRadius != bubbleRadius || lastRounding != rounding)) {
+                invalidate = true;
+            }
+            lastTailStateSet = true;
+            lastRemoveTail = removeTail;
+            lastBubbleRadius = bubbleRadius;
+            lastRounding = rounding;
             lastDrawFullTop = drawFullTop;
             lastDrawFullBottom = drawFullBottom;
             lastRect.set(bounds);

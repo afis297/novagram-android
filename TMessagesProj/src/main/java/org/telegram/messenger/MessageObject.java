@@ -270,8 +270,8 @@ public class MessageObject {
     public boolean expandedExplanation;
     public boolean forceShowPollResults;
 
-    public boolean isSpoilersRevealed;
-    public boolean isMediaSpoilersRevealed;
+    public boolean isSpoilersRevealed = org.telegram.novagram.NovagramConfig.revealSpoilersImmediately;
+    public boolean isMediaSpoilersRevealed = org.telegram.novagram.NovagramConfig.revealSpoilersImmediately;
     public boolean isMediaSpoilersRevealedInSharedMedia;
     public boolean revealingMediaSpoilers;
     public byte[] sponsoredId;
@@ -2078,7 +2078,7 @@ public class MessageObject {
 
         currentAccount = accountNum;
         messageOwner = message;
-        isDeleted = message != null && (message.isDeleted || (currentAccount >= 0 && MessagesStorage.getInstance(currentAccount).isMessageDeleted(message.id)));
+        isDeleted = message != null && (message.isDeleted || (currentAccount >= 0 && org.telegram.novagram.NovagramDeletedMessages.isKept(getDialogId(message), message.id)));
         replyMessageObject = replyToMessage;
         eventId = eid;
         wasUnread = !messageOwner.out && messageOwner.unread;
@@ -6361,12 +6361,26 @@ public class MessageObject {
         if (messageOwner != null && org.telegram.novagram.NovagramE2EE.isEncrypted(messageOwner.message)) {
             long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
             long peerId = getDialogId();
-            String dec = org.telegram.novagram.NovagramE2EE.decryptMessage(ownerId, peerId, messageOwner.message);
-            messageText = "🔒 " + dec;
+            String dec = org.telegram.novagram.NovagramE2EE.decryptMessage(ownerId, peerId, messageOwner.message, isOutOwner());
+            if (!android.text.TextUtils.equals(dec, messageOwner.message)) {
+                messageText = "🔒 " + dec;
+            } else {
+                messageText = messageOwner.message;
+            }
         }
 
         if (messageText == null) {
             messageText = "";
+        }
+        if (org.telegram.novagram.NovagramConfig.panguOnReceive
+                && !(messageOwner instanceof TLRPC.TL_messageService)
+                && (getEntities() == null || getEntities().isEmpty())
+                && !(messageText instanceof android.text.Spanned)
+                && messageText.length() > 0) {
+            String spaced = org.telegram.novagram.NovagramPangu.spacing(messageText.toString());
+            if (!spaced.equals(messageText.toString())) {
+                messageText = spaced;
+            }
         }
 
         isEmbedVideoCached = null;
@@ -6906,7 +6920,8 @@ public class MessageObject {
                 type = TYPE_UNSUPPORTED;
             } else if (isRestrictedMessage) {
                 type = TYPE_TEXT;
-            } else if (messageOwner.rich_message != null || getMedia(messageOwner) instanceof TLRPC.TL_messageMediaWidget) {
+            } else if (messageOwner.rich_message != null || (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaWidget
+                    && !org.telegram.novagram.NovagramConfig.blockBotHtmlWidgets)) {
                 type = TYPE_ARTICLE;
 //                contentType = 9;
             } else if (emojiAnimatedSticker != null || emojiAnimatedStickerId != null) {
@@ -7907,6 +7922,15 @@ public class MessageObject {
         String text = messageOwner.message;
         ArrayList<TLRPC.MessageEntity> entities = messageOwner.entities;
         boolean forceManualEntities = false;
+        if (text != null && text.length() > 0 && org.telegram.novagram.NovagramE2EE.isEncrypted(text)) {
+            long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
+            String dec = org.telegram.novagram.NovagramE2EE.decryptMessage(ownerId, getDialogId(), text, isOutOwner());
+            if (!android.text.TextUtils.equals(dec, text)) {
+                text = "🔒 " + dec;
+                entities = new ArrayList<>();
+                forceManualEntities = true;
+            }
+        }
         if (type == TYPE_STORY) {
             if (messageOwner.media != null && messageOwner.media.storyItem != null) {
                 text = messageOwner.media.storyItem.caption;
@@ -7937,6 +7961,11 @@ public class MessageObject {
         } else {
             captionSummarized = false;
             captionTranslated = false;
+        }
+        if (org.telegram.novagram.NovagramConfig.panguOnReceive
+                && (entities == null || entities.isEmpty())
+                && !TextUtils.isEmpty(text)) {
+            text = org.telegram.novagram.NovagramPangu.spacing(text);
         }
         if (!isMediaEmpty() && !(getMedia(messageOwner) instanceof TLRPC.TL_messageMediaGame) && !TextUtils.isEmpty(text)) {
             caption = Emoji.replaceEmoji(text, Theme.chat_msgTextPaint.getFontMetricsInt(), false);
@@ -8794,7 +8823,8 @@ public class MessageObject {
                 maxWidth = generatedWithMinSize - dp(COMPACT_IN_HORIZONTAL_PADDING * 2) - compactSideMenuWidth;
             } else if (sideMenuEnabled) {
                 maxWidth -= dp(64);
-            } else if (needDrawAvatarInternal() && !isOutOwner() && !messageOwner.isThreadMessage) {
+            } else if (needDrawAvatarInternal() && !messageOwner.isThreadMessage
+                    && (!isOutOwner() || isOutOwner() && org.telegram.novagram.NovagramConfig.showOwnAvatarInGroups && getDialogId() < 0 && isFromChat())) {
                 maxWidth -= dp(52);
             }
         } else if (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaWebPage && getMedia(messageOwner).webpage != null && "telegram_background".equals(getMedia(messageOwner).webpage.type)) {
@@ -8822,7 +8852,8 @@ public class MessageObject {
                 // A rich message fills this width: the side menu shifts its bubble as far as the cell
                 // does (ChatMessageCell#getBackgroundDrawableLeft), one dp more as for the avatar.
                 maxWidth -= dp(type == TYPE_ARTICLE ? ChatActivity.SIDE_MENU_WIDTH + 52 - 48 : 64);
-            } else if (needDrawAvatarInternal && !isOutOwner() && !messageOwner.isThreadMessage) {
+            } else if (needDrawAvatarInternal && !messageOwner.isThreadMessage
+                    && (!isOutOwner() || isOutOwner() && org.telegram.novagram.NovagramConfig.showOwnAvatarInGroups && getDialogId() < 0 && isFromChat())) {
                 maxWidth -= dp(52);
             }
             if (needDrawShareButton() && (isSaved || !isOutOwner())) {
@@ -8988,6 +9019,9 @@ public class MessageObject {
             return messageOwner.translatedRichMessage;
         }
         if (messageOwner.rich_message == null && getMedia(messageOwner) instanceof TLRPC.TL_messageMediaWidget) {
+            if (org.telegram.novagram.NovagramConfig.blockBotHtmlWidgets) {
+                return null;
+            }
             if (widgetRichMessage == null) {
                 widgetRichMessage = WidgetMedia.richMessage(this, (TLRPC.TL_messageMediaWidget) getMedia(messageOwner));
             }
@@ -9958,6 +9992,10 @@ public class MessageObject {
         if (type == TYPE_JOINED_CHANNEL) {
             return false;
         }
+        if (isOutOwner() && org.telegram.novagram.NovagramConfig.showOwnAvatarInGroups
+                && getDialogId() < 0 && isFromChat()) {
+            return true;
+        }
         if (isRepostPreview) {
             return true;
         }
@@ -9985,6 +10023,10 @@ public class MessageObject {
     }
 
     private boolean needDrawAvatarInternal() {
+        if (isOutOwner() && org.telegram.novagram.NovagramConfig.showOwnAvatarInGroups
+                && getDialogId() < 0 && isFromChat()) {
+            return true;
+        }
         if (isRepostPreview) {
             return true;
         }

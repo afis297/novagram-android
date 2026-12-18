@@ -1647,6 +1647,9 @@ public class ReactionsLayoutInBubble {
     }
 
     public void animateReaction(VisibleReaction reaction) {
+        if ((org.telegram.novagram.NovagramConfig.disableReactionsAnimation || org.telegram.novagram.NovagramConfig.disableAnimations)) {
+            return;
+        }
         if (reaction.documentId == 0 && animatedReactions.get(reaction) == null) {
             ImageReceiver imageReceiver = new ImageReceiver();
             imageReceiver.setParentView(parentView);

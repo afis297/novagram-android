@@ -620,6 +620,8 @@ public class ChatActivityEnterView extends FrameLayout implements
     private FrameLayout recordPanel;
     @Nullable
     public FrameLayout recordedAudioPanel;
+    private TextView voiceFilterButton;
+    private TextView liveVoiceFilterButton;
     @Nullable
     protected VideoTimelineView videoTimelineView;
     @SuppressWarnings("FieldCanBeLocal")
@@ -2577,6 +2579,12 @@ public class ChatActivityEnterView extends FrameLayout implements
                 floatMatrix.setRotate(rotation, px, py);
                 floatPath.transform(floatMatrix);
             }
+            if (org.telegram.novagram.NovagramConfig.flatDesign) {
+                floatFill.setColor(dark ? 0xFF2A2E35 : 0xFFFFFFFF);
+                floatFill.setAlpha((int) (Color.alpha(floatFill.getColor()) * alpha));
+                canvas.drawPath(floatPath, floatFill);
+                return;
+            }
             // 1. shadow only (outside the shape), so the glass inside stays see-through
             canvas.save();
             if (Build.VERSION.SDK_INT >= 26) canvas.clipOutPath(floatPath); else canvas.clipPath(floatPath, android.graphics.Region.Op.DIFFERENCE);
@@ -3136,6 +3144,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
             if (startTranslation - lockAnimatedTranslation >= dp(57)) {
                 sendButtonVisible = true;
+                isRecordingStateChanged();
                 if (controlsView != null) {
                     controlsView.showPauseHint();
                 }
@@ -4532,8 +4541,8 @@ public class ChatActivityEnterView extends FrameLayout implements
                     } else {
                         if (recordAudioVideoRunnableStarted) {
                             AndroidUtilities.cancelRunOnUIThread(recordAudioVideoRunnable);
-                            if (dictHoldMode && !dictVideoAllowed) {
-                                // [DICT-VOICE] a tap: no video mode to switch to (it's forbidden too), nothing to say
+                            if (dictHoldMode && !dictVideoAllowed || org.telegram.novagram.NovagramConfig.disableMicCameraSwitch) {
+                                // [DICT-VOICE] or NovaGram: do not switch voice/video on tap
                             } else if ((sendVoiceEnabled || dictHoldMode) && sendRoundEnabled) { // [DICT-HOLD] dictation ⇄ round video
                                 delegate.onSwitchRecordMode(!isInVideoMode());
                                 setRecordVideoButtonVisible(!isInVideoMode(), true);
@@ -4913,7 +4922,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         });
 
-        sendButton = new SendButton(context, isInScheduleMode() ? R.drawable.input_schedule : R.drawable.send_plane_24, resourcesProvider, true) {
+        sendButton = new SendButton(context, isInScheduleMode() ? R.drawable.input_schedule : R.drawable.send_plane_24, resourcesProvider, !org.telegram.novagram.NovagramConfig.flatDesign) {
             @Override
             public boolean isInScheduleMode() {
                 return ChatActivityEnterView.this.isInScheduleMode();
@@ -5541,7 +5550,19 @@ public class ChatActivityEnterView extends FrameLayout implements
         sizeNotifierLayout.addView(videoTimeHintView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM, 0, 0, 0, 52));
 
         audioTimelineView = new RecordedAudioPlayerView(getContext(), resourcesProvider);
-        recordedAudioPanel.addView(audioTimelineView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 32, Gravity.CENTER_VERTICAL | Gravity.LEFT, DEFAULT_HEIGHT, 0, 4, 0));
+        recordedAudioPanel.addView(audioTimelineView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 32, Gravity.CENTER_VERTICAL | Gravity.LEFT, DEFAULT_HEIGHT, 0, 88, 0));
+
+        voiceFilterButton = new TextView(getContext());
+        voiceFilterButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        voiceFilterButton.setTypeface(AndroidUtilities.bold());
+        voiceFilterButton.setSingleLine(true);
+        voiceFilterButton.setGravity(Gravity.CENTER);
+        voiceFilterButton.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4));
+        voiceFilterButton.setTextColor(getThemedColor(Theme.key_chat_messagePanelSend));
+        voiceFilterButton.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(12), Theme.multAlpha(getThemedColor(Theme.key_chat_messagePanelSend), 0.12f)));
+        voiceFilterButton.setText(org.telegram.novagram.NovagramVoiceFilter.getShortModeName(org.telegram.novagram.NovagramVoiceFilter.activeMode));
+        voiceFilterButton.setOnClickListener(v -> showVoiceFilterPicker());
+        recordedAudioPanel.addView(voiceFilterButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 28, Gravity.CENTER_VERTICAL | Gravity.RIGHT, 0, 0, 4, 0));
 
         updateFieldRight(lastAttachVisible);
     }
@@ -5566,6 +5587,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             new File(audioToSendPath).delete();
         }
         MediaController.getInstance().cleanRecording(true);
+        org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
         MediaDataController.getInstance(currentAccount).pushDraftVoiceMessage(dialog_id, parentFragment != null && parentFragment.isTopic ? parentFragment.getTopicId() : 0, null);
         MediaController.getInstance().stopRecording(0, false, 0, false, 0);
         millisecondsRecorded = 0;
@@ -6649,6 +6671,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             new File(audioToSendPath).delete();
         }
         MediaController.getInstance().cleanRecording(true);
+        org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
         MediaDataController.getInstance(currentAccount).pushDraftVoiceMessage(dialog_id, parentFragment != null && parentFragment.isTopic ? parentFragment.getTopicId() : 0, null);
         MediaController.getInstance().stopRecording(0, false, 0, false, 0);
         cancelVoiceTranscription();
@@ -7280,9 +7303,10 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (topView != null && topView.getVisibility() == View.VISIBLE) {
             top += (1f - getTopViewEnterProgress()) * topView.getLayoutParams().height;
         }
-        int bottom = top + Theme.chat_composeShadowDrawable.getIntrinsicHeight();
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+        int bottom = flat ? top : top + Theme.chat_composeShadowDrawable.getIntrinsicHeight();
 
-        if (withComposeShadowDrawable) {
+        if (withComposeShadowDrawable && !flat) {
             Theme.chat_composeShadowDrawable.setAlpha((int) (composeShadowAlpha * 0xFF));
             Theme.chat_composeShadowDrawable.setBounds(0, top, getMeasuredWidth(), bottom);
             Theme.chat_composeShadowDrawable.draw(canvas);
@@ -7598,6 +7622,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         });
         // [AI-SEND-PREVIEW] auto-enhance on in this chat: the preview's send button sparkles like the composer's
         if (previewSend != null && aiFx != null && containsSendMessage && audioToSend == null
+            && !org.telegram.novagram.NovagramConfig.disableAiEditor
             && AiAlways.get(currentAccount, aiDialogId()) != null) {
             previewSend.aiFx = aiFx; // the composer's own effect: same stars in the same places (a copy jumped)
             aiFx.addMirror(previewSend);
@@ -8702,6 +8727,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     // [AI-SEND-MENU] shared by the AI button (3+ lines) and the send long-press menu (any length)
     private boolean canOpenAiEditor() {
+        if (org.telegram.novagram.NovagramConfig.disableAiEditor) return false;
         if (parentFragment == null || parentFragment.isSecretChat() || isStories) return false;
         if (dictation != null && dictation.isActive()) return false;
         if (richDraftActive) return richDraftMessage != null;
@@ -8711,6 +8737,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void openAiEditor() {
+        if (org.telegram.novagram.NovagramConfig.disableAiEditor) return;
         MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
         MessagesController.getInstance(currentAccount).getTonesController().load();
         final long dialogId = parentFragment != null ? parentFragment.getDialogId() : dialog_id;
@@ -8791,7 +8818,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private boolean shownAiButton;
     private void showAiButton(boolean show_) {
-        final boolean show = (show_ || richDraftActive) && parentFragment != null && !parentFragment.isSecretChat() && (dictation == null || !dictation.isActive()); // [DICTATION] the styles island replaces it
+        final boolean show = (show_ || richDraftActive) && !org.telegram.novagram.NovagramConfig.disableAiEditor
+                && parentFragment != null && !parentFragment.isSecretChat() && (dictation == null || !dictation.isActive()); // [DICTATION] the styles island replaces it
 
         if (shownAiButton == show) return;
         if (show) {
@@ -8993,6 +9021,12 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     /** Tracks the finger vector from the press point; true while it aims up-left (≈25–65°) at the "→A" target. */
     private boolean updateDictationAim(float x, float y) {
+        dictAiming = dictHover = false;
+        dictAim = 0;
+        return false;
+    }
+
+    private boolean updateDictationAimLegacyUnused(float x, float y) {
         if (!dictationSlideAvailable()) {
             dictAiming = dictHover = false;
             return false;
@@ -9117,13 +9151,14 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     // [AI-REWRITE-MENU] where the per-chat Auto-Rewrite exists at all (AIEditorAlert offers "Always use" only there)
     private boolean canAutoRewrite() {
-        return parentFragment != null && !parentFragment.isSecretChat() && !isStories && aiDialogId() != 0;
+        return !org.telegram.novagram.NovagramConfig.disableAiEditor && parentFragment != null && !parentFragment.isSecretChat() && !isStories && aiDialogId() != 0;
     }
 
     // [AI-REWRITE-MENU] the two-line tooltip over the send button (bold state, regular how-to), its tail on the button
     private HintView2 autoRewriteHint;
     private boolean autoRewriteHintOn;
     private void showAutoRewriteHint(boolean on) {
+        if (org.telegram.novagram.NovagramConfig.disableAiEditor) on = false;
         if (destroyed || sendButton == null || getWidth() == 0) return;
         // user 11-25: only with text in the field — empty, the button is the mic and its long press records a voice
         final Editable typed = messageEditText != null ? messageEditText.getText() : null;
@@ -9229,7 +9264,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     public void updateAiAlways() {
         if (!(sendButton instanceof SendButton)) return;
-        final boolean on = AiAlways.get(currentAccount, aiDialogId()) != null;
+        final boolean on = !org.telegram.novagram.NovagramConfig.disableAiEditor && AiAlways.get(currentAccount, aiDialogId()) != null;
         if (aiFx == null) {
             if (!on) return;
             aiFx = new AiAlways.SendFx(sendButton);
@@ -11817,6 +11852,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                     MediaController.getInstance().cleanupPlayer(true, true);
                 }
                 MediaController.getInstance().cleanRecording(false);
+                org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
                 MediaDataController.getInstance(currentAccount).pushDraftVoiceMessage(dialog_id, parentFragment != null && parentFragment.isTopic ? parentFragment.getTopicId() : 0, null);
                 if (audioTimelineView != null && audioTimelineView.needsCut()) {
                     audioTimelineView.setPlaying(false);
@@ -12358,7 +12394,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 sendButton.setEffect(effectId = 0);
                 applyStoryToSendMessageParams(params);
                 params.invert_media = parentFragment != null && parentFragment.messagePreviewParams != null && parentFragment.messagePreviewParams.webpageTop;
-                if (parentFragment != null && parentFragment.getCurrentChat() != null && !ChatObject.canSendEmbed(parentFragment.getCurrentChat())) {
+                if (org.telegram.novagram.NovagramConfig.sendLinksWithoutPreview || parentFragment != null && parentFragment.getCurrentChat() != null && !ChatObject.canSendEmbed(parentFragment.getCurrentChat())) {
                     params.searchLinks = false;
                     params.mediaWebPage = null;
                 } else if (messageWebPage instanceof TLRPC.TL_webPagePending) {
@@ -13731,6 +13767,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
 
                 sendButtonVisible = true;
+                isRecordingStateChanged();
                 snapAnimationProgress = 1f;
                 lockAnimatedTranslation = startTranslation;
                 slideToCancelProgress = 1f;
@@ -14327,7 +14364,11 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     protected void isRecordingStateChanged() {
-
+        if (liveVoiceFilterButton != null) {
+            boolean locked = recordingAudioVideo && recordCircle != null && recordCircle.isSendButtonVisible();
+            liveVoiceFilterButton.setVisibility(locked ? VISIBLE : GONE);
+            liveVoiceFilterButton.setText(org.telegram.novagram.NovagramVoiceFilter.getShortModeName(org.telegram.novagram.NovagramVoiceFilter.activeMode));
+        }
     }
 
     private void createRecordPanel() {
@@ -14360,6 +14401,74 @@ public class ChatActivityEnterView extends FrameLayout implements
         recordTimeContainer.addView(recordTimerView = new TimerView(getContext()), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_VERTICAL, 6, 0, 0, 0));
 
         recordPanel.addView(recordTimeContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_VERTICAL));
+
+        liveVoiceFilterButton = new TextView(getContext());
+        liveVoiceFilterButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        liveVoiceFilterButton.setTypeface(AndroidUtilities.bold());
+        liveVoiceFilterButton.setSingleLine(true);
+        liveVoiceFilterButton.setGravity(Gravity.CENTER);
+        liveVoiceFilterButton.setPadding(dp(8), dp(4), dp(8), dp(4));
+        liveVoiceFilterButton.setTextColor(getThemedColor(Theme.key_chat_messagePanelSend));
+        liveVoiceFilterButton.setBackground(Theme.createRoundRectDrawable(dp(12), Theme.multAlpha(getThemedColor(Theme.key_chat_messagePanelSend), 0.12f)));
+        liveVoiceFilterButton.setText(org.telegram.novagram.NovagramVoiceFilter.getShortModeName(org.telegram.novagram.NovagramVoiceFilter.activeMode));
+        liveVoiceFilterButton.setVisibility(GONE);
+        liveVoiceFilterButton.setOnClickListener(v -> {
+            int next = (org.telegram.novagram.NovagramVoiceFilter.activeMode + 1) % org.telegram.novagram.NovagramVoiceFilter.MODE_COUNT;
+            org.telegram.novagram.NovagramVoiceFilter.setActiveMode(next);
+            String label = org.telegram.novagram.NovagramVoiceFilter.getShortModeName(next);
+            if (liveVoiceFilterButton != null) {
+                liveVoiceFilterButton.setText(label);
+            }
+            if (voiceFilterButton != null) {
+                voiceFilterButton.setText(label);
+            }
+        });
+        liveVoiceFilterButton.setOnLongClickListener(v -> {
+            showVoiceFilterPicker();
+            return true;
+        });
+        recordPanel.addView(liveVoiceFilterButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 28, Gravity.CENTER_VERTICAL | Gravity.RIGHT, 0, 0, 12, 0));
+    }
+
+    private void showVoiceFilterPicker() {
+        if (getParentFragment() == null || getParentFragment().getParentActivity() == null) return;
+        CharSequence[] modes = new CharSequence[org.telegram.novagram.NovagramVoiceFilter.MODE_COUNT];
+        for (int i = 0; i < org.telegram.novagram.NovagramVoiceFilter.MODE_COUNT; i++) {
+            modes[i] = org.telegram.novagram.NovagramVoiceFilter.getModeName(i);
+        }
+        new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentFragment().getParentActivity())
+                .setTitle("Фильтр голоса (на всю запись)")
+                .setItems(modes, (dialog, which) -> {
+                    org.telegram.novagram.NovagramVoiceFilter.setActiveMode(which);
+                    String label = org.telegram.novagram.NovagramVoiceFilter.getShortModeName(which);
+                    if (voiceFilterButton != null) {
+                        voiceFilterButton.setText(label);
+                    }
+                    if (liveVoiceFilterButton != null) {
+                        liveVoiceFilterButton.setText(label);
+                    }
+                    if (recordedAudioPanel != null && recordedAudioPanel.getVisibility() == VISIBLE && !TextUtils.isEmpty(audioToSendPath)) {
+                        final String targetPath = audioToSendPath;
+                        final int mode = which;
+                        Utilities.globalQueue.postRunnable(() -> {
+                            boolean ok = MediaController.getInstance().reencodePcmToOgg(
+                                    org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile(),
+                                    new File(targetPath),
+                                    mode
+                            );
+                            if (ok) {
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (audioTimelineView != null && targetPath.equals(audioToSendPath)) {
+                                        byte[] wf = MediaController.getWaveform(targetPath);
+                                        audioTimelineView.init(targetPath, audioTimelineView.duration, wf, audioTimelineView.left, audioTimelineView.right);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                })
+                .setNegativeButton(getString(R.string.Cancel), null)
+                .show();
     }
 
     @Override
@@ -14623,6 +14732,14 @@ public class ChatActivityEnterView extends FrameLayout implements
                 currentLimit = accountInstance.getMessagesController().getMaxMessageLength();
                 editingText = editingMessageObject.messageText;
             }
+            boolean e2eeEditing = editingMessageObject.messageOwner != null
+                    && org.telegram.novagram.NovagramE2EE.isEncrypted(editingMessageObject.messageOwner.message);
+            if (e2eeEditing && editingText != null) {
+                String plain = editingText.toString();
+                if (plain.startsWith("🔒 ")) {
+                    editingText = plain.substring(2);
+                }
+            }
             if (editingText != null) {
                 final Paint.FontMetricsInt fontMetricsInt;
                 Paint paint = null;
@@ -14635,7 +14752,9 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
                 fontMetricsInt = paint.getFontMetricsInt();
 
-                ArrayList<TLRPC.MessageEntity> entities = editingMessageObject.messageOwner.entities;
+                ArrayList<TLRPC.MessageEntity> entities = e2eeEditing
+                        ? new ArrayList<>()
+                        : editingMessageObject.messageOwner.entities;
                 textToSetWithKeyboard = applyMessageEntities(entities, editingText, fontMetricsInt);
             } else {
                 textToSetWithKeyboard = "";
@@ -15672,6 +15791,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         final TLRPC.UserFull myUserInfo = MessagesController.getInstance(currentAccount).getUserFull(UserConfig.getInstance(currentAccount).getClientUserId());
         final TLRPC.User user = getParentFragment() == null ? null : getParentFragment().getCurrentUser();
         final boolean visible =
+            !org.telegram.novagram.NovagramConfig.hideSendGiftButton &&
             !MessagesController.getInstance(currentAccount).premiumPurchaseBlocked() &&
             getParentFragment() != null && user != null &&
             !BuildVars.IS_BILLING_UNAVAILABLE &&
@@ -15925,6 +16045,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             defPeer = delegate.getSendAsPeers().peers.get(0).peer;
         }
         final boolean isVisible = !forceHide && defPeer != null
+            && !org.telegram.novagram.NovagramConfig.hideSendAsButton
             && (delegate.getSendAsPeers() == null || delegate.getSendAsPeers().peers.size() > 1)
             && !isEditingMessage() && !isRecordingAudioVideo()
             && (runningAnimationAudio == null || !runningAnimationAudio.isRunning() || vtSendAsBack) // the trash animation plays where the avatar is
@@ -18306,6 +18427,13 @@ public class ChatActivityEnterView extends FrameLayout implements
 
                     recordedAudioPanel.setAlpha(1.0f);
                     recordedAudioPanel.setVisibility(VISIBLE);
+                    if (voiceFilterButton != null) {
+                        voiceFilterButton.setText(org.telegram.novagram.NovagramVoiceFilter.getShortModeName(org.telegram.novagram.NovagramVoiceFilter.activeMode));
+                        voiceFilterButton.setVisibility(VISIBLE);
+                    }
+                    if (liveVoiceFilterButton != null) {
+                        liveVoiceFilterButton.setText(org.telegram.novagram.NovagramVoiceFilter.getShortModeName(org.telegram.novagram.NovagramVoiceFilter.activeMode));
+                    }
                     recordDeleteImageView.setVisibility(VISIBLE);
                     recordDeleteImageView.setAlpha(0f);
                     recordDeleteImageView.setScaleY(0f);
@@ -20421,9 +20549,17 @@ public class ChatActivityEnterView extends FrameLayout implements
         private int drawableColor, inactiveDrawableColor, drawableInverseColor;
 
         public void updateColors() {
-            int color = isNewDesignSendButton ? Color.WHITE : Theme.getColor(Theme.key_chat_messagePanelSend, resourcesProvider);
+            final int fillColor = getFillColor();
+            final boolean lightFill = AndroidUtilities.computePerceivedBrightness(fillColor) > 0.60f;
+            int color = isNewDesignSendButton ? (lightFill ? 0xFF141208 : Color.WHITE) : fillColor;
             int c = Theme.getColor(Theme.key_glass_defaultIcon, resourcesProvider);
             int inverseColor = Theme.getColor(Theme.key_chat_messagePanelVoicePressed, resourcesProvider);
+            if (AndroidUtilities.getColorDistance(inverseColor, fillColor) < 25000
+                    || (lightFill && AndroidUtilities.computePerceivedBrightness(inverseColor) > 0.45f)) {
+                inverseColor = 0xFF141208;
+            }
+            priceText.setTextColor(lightFill ? 0xFF141208 : 0xFFFFFFFF);
+            count.setTextColor(lightFill ? 0xFF141208 : 0xFFFFFFFF);
             if (color != drawableColor || c != inactiveDrawableColor || inverseColor != drawableInverseColor) {
                 drawableColor = color;
                 inactiveDrawableColor = c;
@@ -20433,9 +20569,9 @@ public class ChatActivityEnterView extends FrameLayout implements
                 drawableInverse.setColorFilter(new PorterDuffColorFilter(inverseColor, PorterDuff.Mode.SRC_IN));
             }
             if (isNewDesignSendButton) {
-                backgroundPaint.setColor(Theme.getColor(Theme.key_chat_messagePanelSend, resourcesProvider));
+                backgroundPaint.setColor(fillColor);
             } else if (shouldDrawBackground()) {
-                backgroundPaint.setColor(getFillColor());
+                backgroundPaint.setColor(fillColor);
             } else {
                 backgroundPaint.setColor(ColorUtils.setAlphaComponent(Color.WHITE, 75));
             }

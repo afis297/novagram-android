@@ -2289,16 +2289,22 @@ public class ViewPagerFixed extends FrameLayout {
             listView.invalidateViews();
             invalidate();
             if (!isEditing && orderChanged) {
+                ArrayList<MessagesController.DialogFilter> filters = MessagesController.getInstance(UserConfig.selectedAccount).dialogFilters;
+                org.telegram.novagram.NovagramLocalFolders.saveAllFromController(UserConfig.selectedAccount, filters);
                 MessagesStorage.getInstance(UserConfig.selectedAccount).saveDialogFiltersOrder();
                 TLRPC.TL_messages_updateDialogFiltersOrder req = new TLRPC.TL_messages_updateDialogFiltersOrder();
-                ArrayList<MessagesController.DialogFilter> filters = MessagesController.getInstance(UserConfig.selectedAccount).dialogFilters;
+                boolean hasServer = false;
                 for (int a = 0, N = filters.size(); a < N; a++) {
                     MessagesController.DialogFilter filter = filters.get(a);
-                    req.order.add(filters.get(a).id);
+                    if (filter.localOnly) continue;
+                    req.order.add(filter.id);
+                    hasServer = true;
                 }
-                ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
+                if (hasServer) {
+                    ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
 
-                });
+                    });
+                }
                 orderChanged = false;
             }
         }

@@ -59,7 +59,9 @@ public class NotificationsService extends Service {
                 .setSilent(true);
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             } else {
                 startForeground(NOTIFICATION_ID, builder.build());
@@ -72,6 +74,18 @@ public class NotificationsService extends Service {
                 FileLog.e(e2);
             }
         }
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            FileLog.e("NotificationsService timeout, type = " + fgsType);
+        }
+        try {
+            stopForeground(true);
+        } catch (Throwable ignore) {
+        }
+        stopSelf();
     }
 
     @Override

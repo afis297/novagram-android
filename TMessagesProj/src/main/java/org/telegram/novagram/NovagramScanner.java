@@ -132,6 +132,10 @@ public class NovagramScanner {
     public synchronized boolean addSource(String url) {
         if (TextUtils.isEmpty(url)) return false;
         url = url.trim();
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            return false;
+        }
         if (!sources.contains(url)) {
             sources.add(url);
             saveSources();
@@ -154,13 +158,14 @@ public class NovagramScanner {
 
     public ScanStats getStats() {
         ScanStats stats = new ScanStats();
-        stats.totalProxies = SharedConfig.proxyList.size();
+        List<ProxyInfo> snapshot = new ArrayList<>(SharedConfig.proxyList);
+        stats.totalProxies = snapshot.size();
         stats.isScanning = scanning.get();
         stats.activeChecks = activeThreads.get();
         stats.lastScanStatus = lastStatus;
 
         long now = System.currentTimeMillis();
-        for (ProxyInfo p : SharedConfig.proxyList) {
+        for (ProxyInfo p : snapshot) {
             if ("scanner".equals(p.source)) {
                 stats.scannerProxies++;
                 if ((!p.available || !NovagramProxyHelper.isMtproto(p)) && (now - p.lastSeen > THREE_DAYS_MS)) {
@@ -222,10 +227,14 @@ public class NovagramScanner {
         return host;
     }
 
-    private static ProxyInfo findProxyByEndpoint(String host, int port) {
+    private static ProxyInfo findProxyByEndpoint(String host, int port, String secret) {
         String normalized = normalizeHost(host);
-        for (ProxyInfo info : SharedConfig.proxyList) {
-            if (info != null && info.settings.getPort() == port && normalizeHost(info.settings.getAddress()).equals(normalized)) {
+        String sec = secret != null ? secret : "";
+        for (ProxyInfo info : new ArrayList<>(SharedConfig.proxyList)) {
+            if (info != null
+                    && info.settings.getPort() == port
+                    && normalizeHost(info.settings.getAddress()).equals(normalized)
+                    && sec.equals(info.settings.getSecret())) {
                 return info;
             }
         }
@@ -307,11 +316,13 @@ public class NovagramScanner {
                         continue;
                     }
                     scanExecutor.execute(() -> {
+                        boolean counted = false;
                         try {
                             if (!scanning.get() || VoIPService.getSharedInstance() != null) {
                                 return;
                             }
                             activeThreads.incrementAndGet();
+                            counted = true;
                             long ping = testProxyTcp(candidate.settings.getAddress(), candidate.settings.getPort(), 2000);
                             int tested = testedCount.incrementAndGet();
                             if (ping > 0 && scanning.get()) {
@@ -330,7 +341,7 @@ public class NovagramScanner {
 
                                 int alive = aliveCount.incrementAndGet();
                                 AndroidUtilities.runOnUIThread(() -> {
-                                    ProxyInfo existing = findProxyByEndpoint(candidate.settings.getAddress(), candidate.settings.getPort());
+                                    ProxyInfo existing = findProxyByEndpoint(candidate.settings.getAddress(), candidate.settings.getPort(), candidate.settings.getSecret());
                                     if (existing == null) {
                                         candidate.source = "scanner";
                                         SharedConfig.addProxy(candidate);
@@ -357,7 +368,9 @@ public class NovagramScanner {
                         } catch (Throwable t) {
                             FileLog.e(t);
                         } finally {
-                            activeThreads.decrementAndGet();
+                            if (counted) {
+                                activeThreads.decrementAndGet();
+                            }
                             latch.countDown();
                         }
                     });
@@ -367,12 +380,14 @@ public class NovagramScanner {
             } catch (Throwable e) {
                 FileLog.e(e);
             } finally {
-                scanning.set(false);
+                final boolean wasCancelled = !scanning.getAndSet(false);
                 scanExecutor.shutdown();
                 if (executor == scanExecutor) {
                     executor = null;
                 }
-                lastStatus = "Finished: " + aliveCount.get() + " alive / " + testedCount.get() + " tested";
+                if (!wasCancelled) {
+                    lastStatus = "Finished: " + aliveCount.get() + " alive / " + testedCount.get() + " tested";
+                }
                 final int finalAlive = aliveCount.get();
                 final int finalTested = testedCount.get();
                 AndroidUtilities.runOnUIThread(() -> {
@@ -411,7 +426,8 @@ public class NovagramScanner {
                     count++;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable e) {
+            FileLog.e(e);
         } finally {
             if (conn != null) {
                 try {

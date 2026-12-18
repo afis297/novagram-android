@@ -1815,6 +1815,15 @@ public class PushListenerController {
                 try {
                     SharedConfig.pushStringGetTimeStart = SystemClock.elapsedRealtime();
                     FirebaseApp.initializeApp(ApplicationLoader.applicationContext);
+                    if (FirebaseApp.getApps(ApplicationLoader.applicationContext).isEmpty()) {
+                        if (BuildVars.LOGS_ENABLED) {
+                            FileLog.d("Firebase is not configured in this build");
+                        }
+                        SharedConfig.pushStringGetTimeEnd = SystemClock.elapsedRealtime();
+                        SharedConfig.pushStringStatus = "__FIREBASE_FAILED__";
+                        PushListenerController.sendRegistrationToServer(getPushType(), null);
+                        return;
+                    }
                     FirebaseMessaging.getInstance().getToken()
                             .addOnCompleteListener(task -> {
                                 SharedConfig.pushStringGetTimeEnd = SystemClock.elapsedRealtime();
@@ -1842,7 +1851,11 @@ public class PushListenerController {
             if (hasServices == null) {
                 try {
                     int resultCode = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(ApplicationLoader.applicationContext);
-                    hasServices = resultCode == ConnectionResult.SUCCESS;
+                    // Without google-services.json FirebaseApp has no default options and
+                    // FirebaseMessaging.getInstance() throws on every startup. The fork
+                    // keeps MTProto alive with its own foreground service instead.
+                    hasServices = resultCode == ConnectionResult.SUCCESS
+                            && !FirebaseApp.getApps(ApplicationLoader.applicationContext).isEmpty();
                 } catch (Exception e) {
                     FileLog.e(e);
                     hasServices = false;

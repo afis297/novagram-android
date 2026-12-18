@@ -77,6 +77,7 @@ final class AudioCapture {
     private AudioNoiseSuppressor noiseSuppressor;
     private Exception encoderFailure;
     private boolean encodingFinished;
+    private java.io.FileOutputStream rawPcmOut;
     private long lastFlushMs;
     private int maximumQueuedChunks;
     private long noiseProcessingCount;
@@ -126,6 +127,14 @@ final class AudioCapture {
 
     private void startCapture() {
         try {
+            java.io.File pcmFile = org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile();
+            if (pcmFile != null) {
+                try {
+                    rawPcmOut = new java.io.FileOutputStream(pcmFile, false);
+                } catch (Exception ignored) {
+                    rawPcmOut = null;
+                }
+            }
             if (stopRequested) {
                 stopCapture(null);
                 return;
@@ -331,12 +340,31 @@ final class AudioCapture {
             frameBuffer.position(0);
             frameBuffer.limit(byteCount);
         }
+        if (rawPcmOut != null) {
+            try {
+                byte[] raw = new byte[byteCount];
+                int saved = frameBuffer.position();
+                frameBuffer.position(0);
+                frameBuffer.get(raw, 0, byteCount);
+                frameBuffer.position(saved);
+                rawPcmOut.write(raw, 0, byteCount);
+            } catch (Exception ignored) {
+            }
+        }
         if (encoder == null || encoder.writeFrame(frameBuffer, byteCount) == 0) {
             throw new IllegalStateException("Native Opus encoding failed");
         }
     }
 
     private void finishEncoding(long samples, @Nullable Exception captureFailure) {
+        if (rawPcmOut != null) {
+            try {
+                rawPcmOut.flush();
+                rawPcmOut.close();
+            } catch (Exception ignored) {
+            }
+            rawPcmOut = null;
+        }
         if (encodingFinished) return;
         encodingFinished = true;
         Exception failure = encoderFailure != null ? encoderFailure : captureFailure;
@@ -378,6 +406,7 @@ final class AudioCapture {
         if (failure == null) {
             callback.onStopped(samples, finalSize);
         } else {
+            org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
             callback.onError(failure);
         }
         encoderThread.quitSafely();

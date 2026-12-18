@@ -591,6 +591,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private Paint fadePaint;
     private Paint fadePaintBack;
     private boolean drawNameLock;
+    private boolean drawDeletedGhost;
+    private Drawable deletedGhostDrawable;
     private int nameMuteLeft;
     private int nameMutedIconLeft;
     private int nameLockLeft;
@@ -629,6 +631,68 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private Stack<SpoilerEffect> spoilersPool2 = new Stack<>();
     private List<SpoilerEffect> spoilers2 = new ArrayList<>();
     private AnimatedEmojiSpan.EmojiGroupedSpans animatedEmojiStack, animatedEmojiStack2, animatedEmojiStack3, animatedEmojiStackName;
+
+    private static int dialogEmojiCacheType() {
+        if (!LiteMode.isEnabled(LiteMode.FLAG_ANIMATED_EMOJI_CHAT)
+                || SharedConfig.getDevicePerformanceClass() <= SharedConfig.PERFORMANCE_CLASS_AVERAGE) {
+            return AnimatedEmojiDrawable.CACHE_TYPE_NOANIMATE_FOLDER;
+        }
+        return AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES;
+    }
+
+    private static final float[] recentOnlineHsv = new float[3];
+
+    /** Contrasting color for the recent-online dot, distinct from the theme's online dot and background. */
+    private static int recentOnlineColor(int onlineColor, int background) {
+        Color.colorToHSV(onlineColor, recentOnlineHsv);
+        recentOnlineHsv[0] = (recentOnlineHsv[0] + 150f) % 360f;
+        if (recentOnlineHsv[1] < 0.55f) {
+            recentOnlineHsv[1] = 0.55f;
+        }
+        if (recentOnlineHsv[2] < 0.85f) {
+            recentOnlineHsv[2] = 0.85f;
+        }
+        int candidate = Color.HSVToColor(recentOnlineHsv);
+        boolean darkBackground = relativeLuminance(background) < 0.35f;
+        int fallback = darkBackground ? 0xff40c4ff : 0xff0d47a1;
+        if (!isRecentDotUsable(candidate, onlineColor, background)) {
+            candidate = fallback;
+            if (!isRecentDotUsable(candidate, onlineColor, background)) {
+                candidate = darkBackground ? 0xffff8a65 : 0xff8e24aa;
+            }
+        }
+        return candidate;
+    }
+
+    private static boolean isRecentDotUsable(int color, int onlineColor, int background) {
+        return contrastRatio(color, background) >= 2.5f && colorDistance(color, onlineColor) >= 110;
+    }
+
+    private static float relativeLuminance(int color) {
+        float r = linearChannel(Color.red(color) / 255f);
+        float g = linearChannel(Color.green(color) / 255f);
+        float b = linearChannel(Color.blue(color) / 255f);
+        return 0.2126f * r + 0.7152f * g + 0.0722f * b;
+    }
+
+    private static float linearChannel(float v) {
+        return v <= 0.03928f ? v / 12.92f : (float) Math.pow((v + 0.055f) / 1.055f, 2.4f);
+    }
+
+    private static float contrastRatio(int a, int b) {
+        float la = relativeLuminance(a);
+        float lb = relativeLuminance(b);
+        float hi = Math.max(la, lb);
+        float lo = Math.min(la, lb);
+        return (hi + 0.05f) / (lo + 0.05f);
+    }
+
+    private static int colorDistance(int a, int b) {
+        int dr = Color.red(a) - Color.red(b);
+        int dg = Color.green(a) - Color.green(b);
+        int db = Color.blue(a) - Color.blue(b);
+        return (int) Math.sqrt(dr * dr + dg * dg + db * db);
+    }
 
     private int messageNameTop;
     private int messageNameLeft;
@@ -862,7 +926,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 user = newUser;
             }
         }
-        boolean isOnline = isOnline();
+        boolean isOnline = isOnline() || isRecentOnline();
         onlineProgress = isOnline ? 1.0f : 0.0f;
     }
 
@@ -885,6 +949,18 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             return true;
         }
         return false;
+    }
+
+    private boolean isRecentOnline() {
+        if (!org.telegram.novagram.NovagramConfig.recentOnlineDots || isForumCell() || storyParams.drawnLive) {
+            return false;
+        }
+        if (user == null || user.self || user.status == null || user.status.expires <= 0) {
+            return false;
+        }
+        int now = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+        int diff = now - user.status.expires;
+        return diff >= 0 && diff <= 3 * 3600;
     }
 
     private void checkGroupCall() {
@@ -1009,10 +1085,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             thumbImage[i].onAttachedToWindow();
         }
         resetPinnedArchiveState();
-        animatedEmojiStack = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, animatedEmojiStack, messageLayout);
-        animatedEmojiStack2 = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, animatedEmojiStack2, messageNameLayout);
-        animatedEmojiStack3 = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, animatedEmojiStack3, buttonLayout);
-        animatedEmojiStackName =  AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, animatedEmojiStackName, nameLayout);
+        animatedEmojiStack = AnimatedEmojiSpan.update(dialogEmojiCacheType(), this, animatedEmojiStack, messageLayout);
+        animatedEmojiStack2 = AnimatedEmojiSpan.update(dialogEmojiCacheType(), this, animatedEmojiStack2, messageNameLayout);
+        animatedEmojiStack3 = AnimatedEmojiSpan.update(dialogEmojiCacheType(), this, animatedEmojiStack3, buttonLayout);
+        animatedEmojiStackName =  AnimatedEmojiSpan.update(dialogEmojiCacheType(), this, animatedEmojiStackName, nameLayout);
         if (emojiStatus != null) {
             emojiStatus.attach();
         }
@@ -2358,6 +2434,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             timeWidth += timeLeftOffset;
         }
 
+        drawDeletedGhost = org.telegram.novagram.NovagramConfig.deletedGhostIcon
+                && user != null && !user.self && UserObject.isDeleted(user);
         if (!LocaleController.isRTL) {
             nameWidth = getMeasuredWidth() - nameLeft - dp(14 + 8) - timeWidth;
         } else {
@@ -2454,6 +2532,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 nameLeft += namePaddingEnd;
             }
         }
+        if (drawDeletedGhost) {
+            nameWidth -= dp(19);
+            if (LocaleController.isRTL) {
+                nameLeft += dp(19);
+            }
+        }
         try {
             int ellipsizeWidth = nameWidth - dp(12);
             if (ellipsizeWidth < 0) {
@@ -2492,7 +2576,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             FileLog.e(e);
         }
 
-        animatedEmojiStackName = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, animatedEmojiStackName, nameLayout);
+        animatedEmojiStackName = AnimatedEmojiSpan.update(dialogEmojiCacheType(), this, animatedEmojiStackName, nameLayout);
 
 
         int messageWidth;
@@ -2798,7 +2882,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         if (twoLinesForName) {
             messageTop += dp(20);
         }
-        animatedEmojiStack2 = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, animatedEmojiStack2, messageNameLayout);
+        animatedEmojiStack2 = AnimatedEmojiSpan.update(dialogEmojiCacheType(), this, animatedEmojiStack2, messageNameLayout);
 
 
         try {
@@ -2816,7 +2900,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         } catch (Exception e) {
 
         }
-        animatedEmojiStack3 = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, animatedEmojiStack3, buttonLayout);
+        animatedEmojiStack3 = AnimatedEmojiSpan.update(dialogEmojiCacheType(), this, animatedEmojiStack3, buttonLayout);
 
         try {
             if (!TextUtils.isEmpty(typingString)) {
@@ -2883,7 +2967,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             messageLayout = null;
             FileLog.e(e);
         }
-        animatedEmojiStack = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, animatedEmojiStack, messageLayout);
+        animatedEmojiStack = AnimatedEmojiSpan.update(dialogEmojiCacheType(), this, animatedEmojiStack, messageLayout);
 
         double widthpx;
         float left;
@@ -3439,7 +3523,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 boolean continueUpdate = false;
                 if (user != null && !MessagesController.isSupportUser(user) && !user.bot && (mask & MessagesController.UPDATE_MASK_STATUS) != 0) {
                     user = MessagesController.getInstance(currentAccount).getUser(user.id);
-                    if (wasDrawnOnline != isOnline()) {
+                    if (wasDrawnOnline != (isOnline() || isRecentOnline())) {
                         invalidate = true;
                     }
                 }
@@ -4226,6 +4310,23 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 canvas.save();
                 canvas.translate(nameLeft + nameLayoutTranslateX, nameTop);
                 nameLayout.draw(canvas);
+                if (drawDeletedGhost) {
+                    if (deletedGhostDrawable == null) {
+                        deletedGhostDrawable = ContextCompat.getDrawable(getContext(), R.drawable.ghost);
+                        if (deletedGhostDrawable != null) {
+                            deletedGhostDrawable = deletedGhostDrawable.mutate();
+                        }
+                    }
+                    if (deletedGhostDrawable != null) {
+                        int gs = dp(14);
+                        float gx = Math.min(nameLayout.getWidth() + dp(4), nameWidth + dp(3) - (LocaleController.isRTL ? 0 : 0));
+                        int gy = Math.max(0, (nameLayout.getHeight() - gs) / 2);
+                        deletedGhostDrawable.setColorFilter(new PorterDuffColorFilter(Theme.dialogs_namePaint[paintIndex].getColor(), PorterDuff.Mode.SRC_IN));
+                        deletedGhostDrawable.setBounds((int) gx, gy, (int) gx + gs, gy + gs);
+                        deletedGhostDrawable.draw(canvas);
+                        deletedGhostDrawable.setColorFilter(null);
+                    }
+                }
                 AnimatedEmojiSpan.drawAnimatedEmojis(canvas, nameLayout, animatedEmojiStackName, -.075f, null, 0, 0, 0, 1f, getAdaptiveEmojiColorFilter(0, nameLayout.getPaint().getColor()));
                 canvas.restore();
                 if (nameLayoutEllipsizeByGradient && !nameLayoutFits) {
@@ -4661,12 +4762,14 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         rect.set(x, countTop, x + mentionWidth + dp(BADGE_TEXT_PADDING * 2), countTop + dp(BADGE_SIZE));
                         Paint paint = drawCounterMuted && folderId != 0 ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
                         canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, paint);
+                        applyBadgeTextColor(paint.getColor());
                         Theme.dialogs_countTextPaint2.setAlpha((int) ((1.0f - reorderIconProgress) * 255));
 
                         canvas.save();
                         canvas.translate(mentionLeft + dp(BADGE_TEXT_PADDING), countTop + dp(4));
                         mentionLayout.draw(canvas);
                         canvas.restore();
+                        Theme.dialogs_countTextPaint2.setColor(Theme.getColor(Theme.key_chats_unreadCounterText));
                     } else {
                         final Drawable drawable = Theme.dialogs_mentionDrawable;
 
@@ -4909,7 +5012,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             canvas.restore();
         }
 
-        if (useSeparator) {
+        if (useSeparator && !org.telegram.novagram.NovagramConfig.hideDividers) {
             int left;
             if (fullSeparator || currentDialogFolderId != 0 && archiveHidden && !fullSeparator2 || fullSeparator2 && !archiveHidden) {
                 left = 0;
@@ -5203,7 +5306,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 canvas.restore();
             }
             if (user != null && !MessagesController.isSupportUser(user) && !user.bot) {
-                boolean isOnline = isOnline();
+                boolean actualOnline = isOnline();
+                boolean recentOnline = !actualOnline && isRecentOnline();
+                boolean isOnline = actualOnline || recentOnline;
                 wasDrawnOnline = isOnline;
                 if (isOnline || onlineProgress != 0) {
                     int top = (int) (storyParams.originalAvatarRect.bottom - dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 6 : 8));
@@ -5216,7 +5321,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
                     Theme.dialogs_onlineCirclePaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
                     canvas.drawCircle(left, top, dp(7) * onlineProgress, Theme.dialogs_onlineCirclePaint);
-                    Theme.dialogs_onlineCirclePaint.setColor(Theme.getColor(Theme.key_chats_onlineCircle, resourcesProvider));
+                    final int onlineColor = Theme.getColor(Theme.key_chats_onlineCircle, resourcesProvider);
+                    Theme.dialogs_onlineCirclePaint.setColor(recentOnline ? recentOnlineColor(onlineColor, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider)) : onlineColor);
                     canvas.drawCircle(left, top, dp(5) * onlineProgress, Theme.dialogs_onlineCirclePaint);
                     if (isOnline) {
                         if (onlineProgress < 1.0f) {
@@ -5357,6 +5463,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         return needInvalidate;
     }
 
+    private static boolean applyBadgeTextColor(int bgColor) {
+        final boolean brightBg = AndroidUtilities.computePerceivedBrightness(bgColor) > 0.65f;
+        Theme.dialogs_countTextPaint2.setColor(brightBg ? 0xFF141208 : 0xFFFFFFFF);
+        return true;
+    }
+
     private void drawCounter(Canvas canvas, boolean drawCounterMuted, int countTop, int countLeftLocal, int countLeftOld, float globalScale, boolean outline) {
         final boolean drawBubble = isForumCell() || isFolderCell();
         if (drawCount && drawCount2 || countChangeProgress != 1f) {
@@ -5391,6 +5503,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 restoreCountTextPaint = true;
             } else {
                 paint = drawCounterMuted || currentDialogFolderId != 0 ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
+                restoreCountTextPaint = applyBadgeTextColor(paint.getColor());
             }
 
             if (countOldLayout == null || unreadCount == 0) {
@@ -5777,7 +5890,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     }
 
     public void updateMessageThumbs() {
-        if (message == null) {
+        if (message == null || !org.telegram.novagram.NovagramConfig.mediaPreview || org.telegram.novagram.NovagramConfig.disableDialogThumbnails) {
+            thumbsCount = 0;
+            hasVideoThumb = false;
             return;
         }
         String restrictionReason = MessagesController.getInstance(message.currentAccount).getRestrictionReason(message.messageOwner.restriction_reason);

@@ -183,6 +183,12 @@ public class AddServerFragment extends BaseFragment {
         mainDcRow = mainDcContainer;
 
         addDividerToCard(section3, context);
+        TextView keyWarning = new TextView(context);
+        keyWarning.setText("RSA key and DC are not fetched automatically over HTTP. Paste the key from a trusted source.");
+        keyWarning.setTextSize(12);
+        keyWarning.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        keyWarning.setPadding(dp(16), dp(6), dp(16), dp(6));
+        section3.addView(keyWarning);
         rsaField = buildField(context, "RSA Public Key (PEM)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE, EditorInfo.IME_ACTION_DONE);
         rsaField.setMinLines(3);
         rsaField.setGravity(Gravity.TOP);
@@ -282,14 +288,9 @@ public class AddServerFragment extends BaseFragment {
             if (result == null || !lastFetchedAddress.equals(address)) {
                 return;
             }
-            // Always overwrite -- the server is the source of truth once it
-            // answers, even if the user had typed/pasted something already.
-            if (result.rsaPublicKeyPem != null && !result.rsaPublicKeyPem.isEmpty()) {
-                rsaField.setText(result.rsaPublicKeyPem);
-            }
-            if (result.dcId > 0) {
-                mainDcField.setText(String.valueOf(result.dcId));
-            }
+            // Cosmetic fields only: the RSA key and DC came over plain HTTP, so
+            // they are never trusted or auto-filled. The user must paste the key
+            // from a trusted source in Advanced.
             if (result.name != null && !result.name.isEmpty()) {
                 nameField.setText(result.name);
             }

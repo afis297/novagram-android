@@ -1748,6 +1748,15 @@ public class DatabaseMigrationHelper {
             database.executeFast("PRAGMA user_version = 186").stepThis().dispose();
             version = 186;
         }
+        if (version == 186) {
+            // The old table stored only message ids, so a deletion in one channel
+            // marked every other channel's message with the same id as deleted.
+            // Kept markers now live in NovagramDeletedMessages and are keyed by
+            // dialog id as well.
+            executeTimed(database, "DROP TABLE IF EXISTS deleted_messages;");
+            database.executeFast("PRAGMA user_version = 187").stepThis().dispose();
+            version = 187;
+        }
 
         return version;
     }

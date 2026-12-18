@@ -77,8 +77,8 @@ public class NovagramPasscode {
         if (TextUtils.isEmpty(passcode)) {
             return KIND_NONE;
         }
-        boolean isMega = checkMegaPanicCode(passcode);
-        boolean isPanic = checkPanicCode(passcode);
+        boolean isMega = isMegaPanicSet() && checkMegaPanicCode(passcode);
+        boolean isPanic = isPanicSet() && checkPanicCode(passcode);
         if (isMega) {
             return KIND_MEGA_PANIC;
         }
@@ -139,7 +139,7 @@ public class NovagramPasscode {
             return PBKDF2_PREFIX + Utilities.bytesToHex(derived);
         } catch (Exception e) {
             FileLog.e(e);
-            return hashPasscodeLegacy(passcode, salt);
+            throw new IllegalStateException("PBKDF2 unavailable", e);
         }
     }
 
@@ -190,8 +190,14 @@ public class NovagramPasscode {
 
     public static void executeMegaPanic(Context context) {
         try {
-            // 1. Run panic first
+            // 1. Clear Novagram stores synchronously before logout/wipe
             NovagramE2EE.wipeAllKeys();
+            NovagramOfflineCache.getInstance().clearCache();
+            if (ApplicationLoader.applicationContext != null) {
+                ApplicationLoader.applicationContext.getSharedPreferences("novagram_local_tags", Context.MODE_PRIVATE).edit().clear().commit();
+                ApplicationLoader.applicationContext.getSharedPreferences("novagram_keep_messages", Context.MODE_PRIVATE).edit().clear().commit();
+                ApplicationLoader.applicationContext.getSharedPreferences("novagram_deleted_messages", Context.MODE_PRIVATE).edit().clear().commit();
+            }
             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
                 try {
                     if (UserConfig.getInstance(a).isClientActivated()) {
@@ -274,15 +280,15 @@ public class NovagramPasscode {
         try {
             long length = file.length();
             if (length > 0 && length < 50 * 1024 * 1024) { // Don't block forever on gigantic files
-                RandomAccessFile raf = new RandomAccessFile(file, "rws");
-                byte[] zeros = new byte[4096];
-                long written = 0;
-                while (written < length) {
-                    int toWrite = (int) Math.min(zeros.length, length - written);
-                    raf.write(zeros, 0, toWrite);
-                    written += toWrite;
+                try (RandomAccessFile raf = new RandomAccessFile(file, "rws")) {
+                    byte[] zeros = new byte[4096];
+                    long written = 0;
+                    while (written < length) {
+                        int toWrite = (int) Math.min(zeros.length, length - written);
+                        raf.write(zeros, 0, toWrite);
+                        written += toWrite;
+                    }
                 }
-                raf.close();
             }
         } catch (Throwable ignored) {
         }

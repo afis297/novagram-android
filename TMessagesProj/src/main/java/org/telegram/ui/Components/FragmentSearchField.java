@@ -197,12 +197,13 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
             );
             bg.draw(canvas);
         }
-        if (blurredBackgroundDrawable != null) {
+        if (blurredBackgroundDrawable != null && !org.telegram.novagram.NovagramConfig.flatDesign) {
+            final int p = dp(4);
             blurredBackgroundDrawable.setBounds(
-                    getPaddingLeft() - dp(4),
-                    getPaddingTop() - dp(4),
-                    getWidth() - getPaddingRight() + dp(4),
-                    (getHeight() - getPaddingBottom()) + dp(4));
+                    getPaddingLeft() - p,
+                    getPaddingTop() - p,
+                    getWidth() - getPaddingRight() + p,
+                    (getHeight() - getPaddingBottom()) + p);
             blurredBackgroundDrawable.draw(canvas);
         }
         super.dispatchDraw(canvas);
@@ -210,8 +211,9 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     }
 
     public void setupBlurredBackground(BlurredBackgroundDrawable drawable) {
-        drawable.setRadius(dp(20));
-        drawable.setPadding(dp(4));
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+        drawable.setRadius(flat ? 0 : dp(20));
+        drawable.setPadding(flat ? 0 : dp(4));
         blurredBackgroundDrawable = drawable;
     }
 
@@ -275,9 +277,11 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     @Override
     public void updateColors() {
         final boolean isDark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
-        bg = isSectionBackground ?
-            Theme.createRoundRectDrawableShadowed(dp(20), getThemedColor(Theme.key_windowBackgroundWhite)) :
-            Theme.createRoundRectDrawable(dp(20), isWhiteBackground ? getThemedColor(Theme.key_windowBackgroundWhite) : getThemedColor(Theme.key_windowBackgroundWhiteBlackText, isDark ? 0.07f : 0.05f));
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+        final int r = flat ? 0 : dp(20);
+        bg = isSectionBackground && !flat ?
+            Theme.createRoundRectDrawableShadowed(r, getThemedColor(Theme.key_windowBackgroundWhite)) :
+            Theme.createRoundRectDrawable(r, isWhiteBackground || isSectionBackground ? getThemedColor(Theme.key_windowBackgroundWhite) : getThemedColor(Theme.key_windowBackgroundWhiteBlackText, isDark ? 0.07f : 0.05f));
         searchIcon.setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.6f), PorterDuff.Mode.MULTIPLY);
         closeIcon.setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.6f), PorterDuff.Mode.MULTIPLY);
         closeIcon.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(17)));

@@ -3526,18 +3526,38 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         request.flags |= 131072;
                     }
                     if (messageObject.editingMessage != null) {
-                        request.message = messageObject.editingMessage.toString();
+                        String editText = messageObject.editingMessage.toString();
+                        boolean editEncrypted = false;
+                        long editOwnerId = UserConfig.getInstance(currentAccount).getClientUserId();
+                        if (peer > 0
+                                && org.telegram.novagram.NovagramE2EE.isE2EEActive(editOwnerId, peer)
+                                && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(editOwnerId, peer)
+                                && !editText.isEmpty()
+                                && !org.telegram.novagram.NovagramE2EE.isEncrypted(editText)) {
+                            String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(editOwnerId, peer, editText);
+                            if (enc == null) {
+                                AndroidUtilities.runOnUIThread(() -> Toast.makeText(
+                                        org.telegram.messenger.ApplicationLoader.applicationContext,
+                                        "Не удалось зашифровать сообщение", Toast.LENGTH_SHORT).show());
+                                return;
+                            }
+                            editText = enc;
+                            editEncrypted = true;
+                        }
+                        request.message = editText;
                         request.flags |= 2048;
                         request.no_webpage = !messageObject.editingMessageSearchWebPage;
-                        if (messageObject.editingMessageEntities != null) {
-                            request.entities = messageObject.editingMessageEntities;
-                            request.flags |= 8;
-                        } else {
-                            CharSequence[] message = new CharSequence[]{messageObject.editingMessage};
-                            ArrayList<TLRPC.MessageEntity> entities = getMediaDataController().getEntities(message, supportsSendingNewEntities);
-                            if (entities != null && !entities.isEmpty()) {
-                                request.entities = entities;
+                        if (!editEncrypted) {
+                            if (messageObject.editingMessageEntities != null) {
+                                request.entities = messageObject.editingMessageEntities;
                                 request.flags |= 8;
+                            } else {
+                                CharSequence[] message = new CharSequence[]{messageObject.editingMessage};
+                                ArrayList<TLRPC.MessageEntity> entities = getMediaDataController().getEntities(message, supportsSendingNewEntities);
+                                if (entities != null && !entities.isEmpty()) {
+                                    request.entities = entities;
+                                    request.flags |= 8;
+                                }
                             }
                         }
                         messageObject.editingMessage = null;
@@ -3607,6 +3627,23 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
         req.peer = getMessagesController().getInputPeer(messageObject.getDialogId());
         if (message != null) {
+            long editPeerView = messageObject.getDialogId();
+            long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
+            if (editPeerView > 0
+                    && org.telegram.novagram.NovagramE2EE.isE2EEActive(ownerId, editPeerView)
+                    && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(ownerId, editPeerView)
+                    && !message.isEmpty()
+                    && !org.telegram.novagram.NovagramE2EE.isEncrypted(message)) {
+                String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(ownerId, editPeerView, message);
+                if (enc == null) {
+                    AndroidUtilities.runOnUIThread(() -> Toast.makeText(
+                            org.telegram.messenger.ApplicationLoader.applicationContext,
+                            "Не удалось зашифровать сообщение", Toast.LENGTH_SHORT).show());
+                    return 0;
+                }
+                message = enc;
+                entities = null;
+            }
             req.message = message;
             req.flags |= 2048;
             req.no_webpage = !searchLinks;
@@ -4034,9 +4071,32 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             req.flags |= 2;
             req.big = true;
         }
+        final boolean isSavedTag = messageObject.areTags()
+                || (messageObject.getDialogId() == getUserConfig().getClientUserId());
+        if (isSavedTag && req.msg_id > 0) {
+            ArrayList<String> keys = new ArrayList<>();
+            if (visibleReactions != null) {
+                for (int i = 0; i < visibleReactions.size(); i++) {
+                    String k = org.telegram.novagram.NovagramTags.visibleReactionToKey(visibleReactions.get(i));
+                    if (k != null && !keys.contains(k)) {
+                        keys.add(k);
+                    }
+                }
+            }
+            org.telegram.novagram.NovagramTags.setReactionTags(req.msg_id, keys);
+        }
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (response != null) {
                 getMessagesController().processUpdates((TLRPC.Updates) response, false);
+                if (callback != null) {
+                    AndroidUtilities.runOnUIThread(callback);
+                }
+            } else if (isSavedTag && req.msg_id > 0) {
+                if (messageObject.messageOwner.reactions == null) {
+                    messageObject.messageOwner.reactions = new TLRPC.TL_messageReactions();
+                    messageObject.messageOwner.reactions.reactions_as_tags = true;
+                }
+                getMessagesStorage().updateMessageReactions(messageObject.getDialogId(), req.msg_id, messageObject.messageOwner.reactions);
                 if (callback != null) {
                     AndroidUtilities.runOnUIThread(callback);
                 }
@@ -4466,27 +4526,53 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         boolean notify = sendMessageParams.notify;
         int scheduleDate = sendMessageParams.scheduleDate;
 
+        if (org.telegram.novagram.NovagramConfig.panguOnSend) {
+            if (message != null) {
+                message = org.telegram.novagram.NovagramPangu.spacing(message);
+            }
+            if (caption != null) {
+                caption = org.telegram.novagram.NovagramPangu.spacing(caption);
+            }
+        }
+        if (org.telegram.novagram.NovagramConfig.sendWithoutFormatting) {
+            entities = null;
+        }
+
         if (scheduleDate == 0 && org.telegram.novagram.NovagramConfig.ghostReadOnReply
                 && org.telegram.novagram.NovagramKeepConfig.shouldGhost(currentAccount, peer)) {
             TLRPC.Dialog d = getMessagesController().getDialog(peer);
             if (d != null && d.top_message > 0) {
-                org.telegram.novagram.NovagramConfig.ghostReadBypassed = true;
-                try {
-                    getMessagesController().markDialogAsRead(peer, d.top_message, d.top_message, 0, false, 0, 0, true, 0);
-                } finally {
-                    org.telegram.novagram.NovagramConfig.ghostReadBypassed = false;
-                }
+                getMessagesController().markDialogAsRead(peer, d.top_message, d.top_message, 0, false, 0, 0, true, 0, true);
             }
         }
 
-        if (message != null && location == null && photo == null && document == null && peer > 0) {
+        if (peer > 0) {
             long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
-            if (org.telegram.novagram.NovagramE2EE.isE2EEActive(ownerId, peer) && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(ownerId, peer)) {
+            boolean e2ee = org.telegram.novagram.NovagramE2EE.isE2EEActive(ownerId, peer)
+                    && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(ownerId, peer);
+            if (e2ee && message != null && !message.isEmpty() && !org.telegram.novagram.NovagramE2EE.isEncrypted(message)) {
                 String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(ownerId, peer, message);
-                if (enc != null) {
-                    message = enc;
-                    sendMessageParams.message = enc;
+                if (enc == null) {
+                    AndroidUtilities.runOnUIThread(() -> Toast.makeText(
+                            org.telegram.messenger.ApplicationLoader.applicationContext,
+                            "Не удалось зашифровать сообщение", Toast.LENGTH_SHORT).show());
+                    return;
                 }
+                message = enc;
+                sendMessageParams.message = enc;
+                entities = null;
+            }
+            if (e2ee && caption != null && !caption.isEmpty() && !org.telegram.novagram.NovagramE2EE.isEncrypted(caption)) {
+                String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(ownerId, peer, caption);
+                if (enc == null) {
+                    AndroidUtilities.runOnUIThread(() -> Toast.makeText(
+                            org.telegram.messenger.ApplicationLoader.applicationContext,
+                            "Не удалось зашифровать сообщение", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                caption = enc;
+                sendMessageParams.caption = enc;
+                entities = null;
             }
         }
         int scheduleRepeatPeriod = sendMessageParams.scheduleRepeatPeriod;
@@ -9501,6 +9587,45 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 extension = null;
             }
         }
+        if (org.telegram.novagram.NovagramConfig.stripExifOnSend) {
+            String lp = path.toLowerCase(Locale.US);
+            if (lp.endsWith(".jpg") || lp.endsWith(".jpeg") || lp.endsWith(".webp") || lp.endsWith(".png") || lp.endsWith(".heic")) {
+                try {
+                    File src = new File(path);
+                    File dst = new File(AndroidUtilities.getCacheDir(), "clean_" + System.currentTimeMillis() + "_" + src.getName());
+                    if (src.exists() && AndroidUtilities.copyFile(src, dst)) {
+                        androidx.exifinterface.media.ExifInterface exif = new androidx.exifinterface.media.ExifInterface(dst.getAbsolutePath());
+                        String[] tagsToClear = {
+                            androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE,
+                            androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE_REF,
+                            androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE,
+                            androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE_REF,
+                            androidx.exifinterface.media.ExifInterface.TAG_GPS_ALTITUDE,
+                            androidx.exifinterface.media.ExifInterface.TAG_GPS_ALTITUDE_REF,
+                            androidx.exifinterface.media.ExifInterface.TAG_GPS_TIMESTAMP,
+                            androidx.exifinterface.media.ExifInterface.TAG_GPS_DATESTAMP,
+                            androidx.exifinterface.media.ExifInterface.TAG_MAKE,
+                            androidx.exifinterface.media.ExifInterface.TAG_MODEL,
+                            androidx.exifinterface.media.ExifInterface.TAG_SOFTWARE,
+                            androidx.exifinterface.media.ExifInterface.TAG_DATETIME,
+                            androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL,
+                            androidx.exifinterface.media.ExifInterface.TAG_DATETIME_DIGITIZED,
+                            androidx.exifinterface.media.ExifInterface.TAG_USER_COMMENT,
+                            androidx.exifinterface.media.ExifInterface.TAG_IMAGE_DESCRIPTION,
+                            androidx.exifinterface.media.ExifInterface.TAG_ARTIST,
+                            androidx.exifinterface.media.ExifInterface.TAG_COPYRIGHT
+                        };
+                        for (String tag : tagsToClear) {
+                            exif.setAttribute(tag, null);
+                        }
+                        exif.saveAttributes();
+                        path = dst.getAbsolutePath();
+                    }
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
+        }
         final File f = new File(path);
         if (!f.exists() || f.length() == 0) {
             return ERROR_TYPE_UNSUPPORTED;
@@ -9620,7 +9745,12 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             document.id = 0;
             document.date = accountInstance.getConnectionsManager().getCurrentTime();
             TLRPC.TL_documentAttributeFilename fileName = new TLRPC.TL_documentAttributeFilename();
-            fileName.file_name = name;
+            if (org.telegram.novagram.NovagramConfig.anonymizeFilenames && !isVoice) {
+                String anonBase = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+                fileName.file_name = extL.isEmpty() ? anonBase : (anonBase + "." + extL);
+            } else {
+                fileName.file_name = name;
+            }
             document.file_reference = new byte[0];
             document.attributes.add(fileName);
             document.size = f.length();
@@ -12084,7 +12214,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
         int selectedCompression = Math.round(DownloadController.getInstance(UserConfig.selectedAccount).getMaxVideoBitrate() / (100f / compressionsCount));
 
-        if (selectedCompression > compressionsCount) {
+        if (selectedCompression > compressionsCount || org.telegram.novagram.NovagramConfig.alwaysSendVideosInHD) {
             selectedCompression = compressionsCount;
         }
         boolean needCompress = false;

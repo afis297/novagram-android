@@ -162,10 +162,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public ArrayList<TLRPC.RecentMeUrl> hintDialogs = new ArrayList<>();
     public final SparseArray<ArrayList<TLRPC.Dialog>> dialogsByFolder = new SparseArray<>();
-    public final java.util.HashSet<Integer> locallyDeletedMessages = new java.util.HashSet<>();
-    public boolean isLocallyDeleted(int mid) {
-        return locallyDeletedMessages.contains(mid);
-    }
+
     private final LongSparseArray<ArrayList<TLRPC.Dialog>> dialogsByCommunity = new LongSparseArray<>();
     protected final ArrayList<TLRPC.Dialog> allDialogs = new ArrayList<>();
     public ArrayList<TLRPC.Dialog> dialogsForward = new ArrayList<>();
@@ -341,6 +338,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     private LongSparseArray<ArrayList<Integer>> reloadingMessages = new LongSparseArray<>();
 
+    private final java.util.HashSet<Long> novagramAutoArchivedNonContacts = new java.util.HashSet<>();
     private ArrayList<ReadTask> readTasks = new ArrayList<>();
     private LongSparseArray<ReadTask> readTasksMap = new LongSparseArray<>();
     private ArrayList<ReadTask> repliesReadTasks = new ArrayList<>();
@@ -724,9 +722,40 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void lockFiltersInternal() {
         boolean changed = false;
-        if (!getUserConfig().isPremium() && dialogFilters.size() - 1 > config.dialogFiltersLimitDefault.get()) {
-            int n = dialogFilters.size() - 1 - config.dialogFiltersLimitDefault.get();
-            ArrayList<DialogFilter> filtersSortedById = new ArrayList<>(dialogFilters);
+        for (int i = 0; i < dialogFilters.size(); i++) {
+            DialogFilter f = dialogFilters.get(i);
+            if (f != null && f.localOnly && f.locked) {
+                f.locked = false;
+                changed = true;
+            }
+        }
+        int serverFiltersCount = 0;
+        for (int i = 0; i < dialogFilters.size(); i++) {
+            DialogFilter f = dialogFilters.get(i);
+            if (f != null && !f.localOnly) serverFiltersCount++;
+        }
+        if (org.telegram.novagram.NovagramConfig.unlimitedLocalFolders) {
+            for (int i = 0; i < dialogFilters.size(); i++) {
+                if (dialogFilters.get(i).locked) {
+                    dialogFilters.get(i).locked = false;
+                    changed = true;
+                }
+            }
+        } else if (!getUserConfig().isPremium() && serverFiltersCount - 1 > config.dialogFiltersLimitDefault.get()) {
+            int n = serverFiltersCount - 1 - config.dialogFiltersLimitDefault.get();
+            ArrayList<DialogFilter> filtersSortedById = new ArrayList<>();
+            for (int i = 0; i < dialogFilters.size(); i++) {
+                DialogFilter f = dialogFilters.get(i);
+                if (f == null) continue;
+                if (f.localOnly) {
+                    if (f.locked) {
+                        f.locked = false;
+                        changed = true;
+                    }
+                    continue;
+                }
+                filtersSortedById.add(f);
+            }
             Collections.reverse(filtersSortedById);
             for (int i = 0; i < filtersSortedById.size(); i++) {
                 if (i < n) {
@@ -772,7 +801,17 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isPremiumUser(TLRPC.User currentUser) {
-        return currentUser != null && currentUser.premium && !isSupportUser(currentUser);
+        if (currentUser == null || isSupportUser(currentUser)) {
+            return false;
+        }
+        if (currentUser.premium) {
+            return true;
+        }
+        // Local Premium only decorates our own account: it must not fake the badge
+        // on other people's profiles.
+        return org.telegram.novagram.NovagramConfig.localPremium
+                && currentUser.id != 0
+                && currentUser.id == getUserConfig().getClientUserId();
     }
 
     public boolean didPressTranscribeButtonEnough() {
@@ -1100,6 +1139,7 @@ public class MessagesController extends BaseController implements NotificationCe
         public int maxId;
         public int maxDate;
         public long sendRequestTime;
+        public boolean bypassGhost;
     }
 
     public static class PrintingUser {
@@ -1143,6 +1183,7 @@ public class MessagesController extends BaseController implements NotificationCe
         private static int dialogFilterPointer = 10;
         public int localId = dialogFilterPointer++;
         public boolean locked;
+        public boolean localOnly;
 
         public boolean includesDialog(AccountInstance accountInstance, long dialogId) {
             MessagesController messagesController = accountInstance.getMessagesController();
@@ -2090,7 +2131,9 @@ public class MessagesController extends BaseController implements NotificationCe
 
             AndroidUtilities.runOnUIThread(() -> {
                 if (remote != 2) {
+                    ArrayList<DialogFilter> previousFilters = dialogFilters;
                     dialogFilters = filters;
+                    org.telegram.novagram.NovagramLocalFolders.mergeInto(currentAccount, dialogFilters, previousFilters);
                     dialogFiltersById.clear();
                     for (int a = 0, N = dialogFilters.size(); a < N; a++) {
                         DialogFilter filter = dialogFilters.get(a);
@@ -2369,6 +2412,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void onFilterUpdate(DialogFilter filter) {
+        if (filter != null && filter.localOnly) {
+            org.telegram.novagram.NovagramLocalFolders.upsert(currentAccount, filter);
+            getNotificationCenter().postNotificationName(NotificationCenter.dialogFiltersUpdated);
+        }
         for (int a = 0; a < 2; a++) {
             if (selectedDialogFilter[a] == filter) {
                 sortDialogs(null);
@@ -2407,6 +2454,9 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         if (dialogFilters.size() == 1 && SharedConfig.getChatSwipeAction(currentAccount) != SwipeGestureSettingsView.SWIPE_GESTURE_FOLDERS) {
             SharedConfig.updateChatListSwipeSetting(SwipeGestureSettingsView.SWIPE_GESTURE_FOLDERS);
+        }
+        if (filter.localOnly) {
+            org.telegram.novagram.NovagramLocalFolders.upsert(currentAccount, filter);
         }
         lockFiltersInternal();
     }
@@ -2453,6 +2503,28 @@ public class MessagesController extends BaseController implements NotificationCe
         TLRPC.EmojiStatus new_emoji_status = newStatus;
         if (new_emoji_status instanceof TLRPC.TL_inputEmojiStatusCollectible && gift instanceof TL_stars.TL_starGiftUnique) {
             new_emoji_status = emojiStatusCollectibleFromGift((TL_stars.TL_starGiftUnique) gift);
+        }
+
+        // Local Premium has no server-side Premium, so the server rejects emoji status
+        // updates. Keep the chosen status on the device and apply it locally.
+        if (myself && org.telegram.novagram.NovagramConfig.localPremium) {
+            long documentId = 0;
+            if (new_emoji_status instanceof TLRPC.TL_emojiStatus) {
+                documentId = ((TLRPC.TL_emojiStatus) new_emoji_status).document_id;
+            } else if (new_emoji_status instanceof TLRPC.TL_emojiStatusCollectible) {
+                documentId = ((TLRPC.TL_emojiStatusCollectible) new_emoji_status).document_id;
+            }
+            org.telegram.novagram.NovagramConfig.setLocalEmojiStatusDocumentId(documentId);
+            TLRPC.User user = getUserConfig().getCurrentUser();
+            if (user != null) {
+                user.emoji_status = documentId != 0 ? new_emoji_status : new TLRPC.TL_emojiStatusEmpty();
+                getNotificationCenter().postNotificationName(NotificationCenter.userEmojiStatusUpdated, user);
+            }
+            getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_EMOJI_STATUS);
+            if (onDone != null) {
+                onDone.run();
+            }
+            return;
         }
 
         TLObject r;
@@ -2536,6 +2608,16 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void removeFilter(DialogFilter filter) {
+        if (filter == null) return;
+        if (filter.localOnly) {
+            org.telegram.novagram.NovagramLocalFolders.delete(currentAccount, filter.id);
+            for (int a = 0; a < 2; a++) {
+                if (selectedDialogFilter[a] == filter) {
+                    selectedDialogFilter[a] = null;
+                }
+            }
+            org.telegram.novagram.NovagramConfig.setFolderTabHidden(filter.id, false);
+        }
         dialogFilters.remove(filter);
         dialogFiltersById.remove(filter.id);
         if (unreadOnlyFilterIds.remove(filter.id)) {
@@ -4842,6 +4924,9 @@ public class MessagesController extends BaseController implements NotificationCe
         if (user == null) {
             return false;
         }
+        if (user.id == getUserConfig().getClientUserId()) {
+            org.telegram.novagram.NovagramConfig.applyLocalEmojiStatus(user);
+        }
         fromCache = fromCache && user.id / 1000 != 333 && user.id != 777000;
         TLRPC.User oldUser = users.get(user.id);
         if (oldUser == user && !force) {
@@ -4988,6 +5073,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 updateStatus = true;
             }
         }
+        org.telegram.novagram.NovagramConfig.applyLocalEmojiStatus(getUserConfig().getCurrentUser());
         if (updateStatus) {
             AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_STATUS));
         }
@@ -7488,7 +7574,10 @@ public class MessagesController extends BaseController implements NotificationCe
             return;
         }
         if (messages != null) {
-            locallyDeletedMessages.addAll(messages);
+            for (int a = 0, N = messages.size(); a < N; a++) {
+                final int mid = messages.get(a);
+                org.telegram.novagram.NovagramDeletedMessages.markLocalDeleted(dialogId, mid);
+            }
         }
         ArrayList<Integer> toSend = null;
         long channelId;
@@ -10633,6 +10722,9 @@ public class MessagesController extends BaseController implements NotificationCe
                         offlineCache.onNewMessages(objects);
                     }
                 }
+                if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialogId)) {
+                    org.telegram.novagram.NovagramDeletedMessages.preserveMedia(objects);
+                }
             }
 
             Timer.done(t3);
@@ -13004,7 +13096,7 @@ public class MessagesController extends BaseController implements NotificationCe
     private void completeReadTask(ReadTask task) {
         if (org.telegram.novagram.NovagramConfig.ghostReadMessages
                 && org.telegram.novagram.NovagramKeepConfig.shouldGhost(currentAccount, task.dialogId)
-                && !org.telegram.novagram.NovagramConfig.ghostReadBypassed) {
+                && !task.bypassGhost) {
             return;
         }
         if (task.replyId != 0 && task.monoForumPeerId == 0) {
@@ -13126,6 +13218,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markDialogAsRead(long dialogId, int maxPositiveId, int maxNegativeId, int maxDate, boolean popup, long threadId, int countDiff, boolean readNow, int scheduledCount) {
+        markDialogAsRead(dialogId, maxPositiveId, maxNegativeId, maxDate, popup, threadId, countDiff, readNow, scheduledCount, false);
+    }
+
+    public void markDialogAsRead(long dialogId, int maxPositiveId, int maxNegativeId, int maxDate, boolean popup, long threadId, int countDiff, boolean readNow, int scheduledCount, boolean bypassGhost) {
         boolean createReadTask;
 
         if (threadId != 0) {
@@ -13276,6 +13372,9 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 currentReadTask.maxDate = maxDate;
                 currentReadTask.maxId = maxPositiveId;
+                if (bypassGhost) {
+                    currentReadTask.bypassGhost = true;
+                }
                 if (readNow) {
                     completeReadTask(currentReadTask);
                 }
@@ -18459,6 +18558,19 @@ public class MessagesController extends BaseController implements NotificationCe
                     } else if (baseUpdate instanceof TL_update.TL_updateUserStatus) {
                         TL_update.TL_updateUserStatus update = (TL_update.TL_updateUserStatus) baseUpdate;
                         TLRPC.User currentUser = getUser(update.user_id);
+                        if (org.telegram.novagram.NovagramConfig.trackLastSeenLocally
+                                && update.user_id > 0 && update.user_id != getUserConfig().getClientUserId()) {
+                            if (update.status instanceof TLRPC.TL_userStatusOnline) {
+                                org.telegram.novagram.NovagramLastSeen.record(currentAccount,
+                                        update.user_id, getConnectionsManager().getCurrentTime());
+                            } else if (update.status instanceof TLRPC.TL_userStatusOffline) {
+                                int wasOnline = update.status.expires;
+                                if (wasOnline > 0) {
+                                    org.telegram.novagram.NovagramLastSeen.record(currentAccount,
+                                            update.user_id, wasOnline);
+                                }
+                            }
+                        }
 
                         if (update.status instanceof TLRPC.TL_userStatusRecently) {
                             update.status.expires = -100;
@@ -20517,6 +20629,9 @@ public class MessagesController extends BaseController implements NotificationCe
                     offlineCache.onNewMessages(messages);
                 }
             }
+            if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialogId)) {
+                org.telegram.novagram.NovagramDeletedMessages.preserveMedia(messages);
+            }
         }
 
         if (lastMessage == null || scheduled) {
@@ -20624,6 +20739,16 @@ public class MessagesController extends BaseController implements NotificationCe
             dialogMessage.put(dialogId, arrayList);
             getTranslateController().checkDialogMessage(dialogId);
             changed = true;
+            if (org.telegram.novagram.NovagramConfig.autoArchiveNonContacts
+                    && !lastMessage.isOut()
+                    && DialogObject.isUserDialog(dialogId)
+                    && novagramAutoArchivedNonContacts.add(dialogId)) {
+                TLRPC.User newUser = getUser(dialogId);
+                if (newUser != null && !newUser.contact && !newUser.mutual_contact && !newUser.self
+                        && !UserObject.isBot(newUser) && !UserObject.isService(newUser.id) && !UserObject.isDeleted(newUser)) {
+                    AndroidUtilities.runOnUIThread(() -> addDialogToFolder(dialogId, 1, 0, 0));
+                }
+            }
 
             if (filterDialogsChanged) {
                 sortDialogs(null);
@@ -22455,6 +22580,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public ChannelRecommendations getChannelRecommendations(long dialogId) {
+        if (dialogId != 0 && org.telegram.novagram.NovagramConfig.hideSimilarChannels) {
+            return null;
+        }
         if (cachedChannelRecommendations == null) {
             cachedChannelRecommendations = new HashMap<>();
         }
@@ -22791,7 +22919,9 @@ public class MessagesController extends BaseController implements NotificationCe
             AndroidUtilities.runOnUIThread(() -> {
                 if (reactionTags == null) reactionTags = new LongSparseArray<>();
                 if (finalResult instanceof TLRPC.TL_messages_savedReactionsTags) {
-                    reactionTags.put(topic_id, (TLRPC.TL_messages_savedReactionsTags) finalResult);
+                    TLRPC.TL_messages_savedReactionsTags cachedTags = (TLRPC.TL_messages_savedReactionsTags) finalResult;
+                    org.telegram.novagram.NovagramTags.mergeLocalTagsIntoSavedTagsList(topic_id, cachedTags);
+                    reactionTags.put(topic_id, cachedTags);
                     getNotificationCenter().postNotificationName(NotificationCenter.savedReactionTagsUpdate, topic_id);
                 }
 
@@ -22806,11 +22936,13 @@ public class MessagesController extends BaseController implements NotificationCe
                 getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
                     if (res instanceof TLRPC.TL_messages_savedReactionsTags) {
                         TLRPC.TL_messages_savedReactionsTags tags = (TLRPC.TL_messages_savedReactionsTags) res;
+                        org.telegram.novagram.NovagramTags.mergeLocalTagsIntoSavedTagsList(topic_id, tags);
                         reactionTags.put(topic_id, tags);
                         getNotificationCenter().postNotificationName(NotificationCenter.savedReactionTagsUpdate, topic_id);
                         saveSavedReactionsTags(topic_id, tags);
                     } else if (res instanceof TLRPC.TL_messages_savedReactionsTagsNotModified && finalResult == null && req.hash == 0) {
                         TLRPC.TL_messages_savedReactionsTags emptyTags = new TLRPC.TL_messages_savedReactionsTags();
+                        org.telegram.novagram.NovagramTags.mergeLocalTagsIntoSavedTagsList(topic_id, emptyTags);
                         reactionTags.put(topic_id, emptyTags);
                         getNotificationCenter().postNotificationName(NotificationCenter.savedReactionTagsUpdate, topic_id);
                         saveSavedReactionsTags(topic_id, emptyTags);

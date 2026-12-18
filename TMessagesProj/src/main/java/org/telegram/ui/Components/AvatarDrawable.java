@@ -642,7 +642,7 @@ public class AvatarDrawable extends Drawable {
         canvas.save();
         canvas.translate(bounds.left, bounds.top);
 
-        if (drawAvatarBackground) {
+        if (drawAvatarBackground && !(avatarType == AVATAR_TYPE_ARCHIVED && archivedAvatarProgress >= 1.0f)) {
             if (rotate45Background) {
                 canvas.save();
                 canvas.rotate(-45, size / 2.0f, size / 2.0f);
@@ -650,6 +650,10 @@ public class AvatarDrawable extends Drawable {
             if (roundRadius > 0) {
                 AndroidUtilities.rectTmp.set(0, 0, size, size);
                 canvas.drawRoundRect(AndroidUtilities.rectTmp, roundRadius, roundRadius, backgroundPaint);
+            } else if (org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+                final float radius = org.telegram.novagram.NovagramAvatarCorners.radius(size);
+                AndroidUtilities.rectTmp.set(0, 0, size, size);
+                canvas.drawRoundRect(AndroidUtilities.rectTmp, radius, radius, backgroundPaint);
             } else {
                 canvas.drawCircle(size / 2.0f, size / 2.0f, size / 2.0f, backgroundPaint);
             }
@@ -661,7 +665,17 @@ public class AvatarDrawable extends Drawable {
         if (avatarType == AVATAR_TYPE_ARCHIVED) {
             if (archivedAvatarProgress != 0) {
                 backgroundPaint.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_avatar_backgroundArchived), alpha));
-                canvas.drawCircle(size / 2.0f, size / 2.0f, size / 2.0f * archivedAvatarProgress, backgroundPaint);
+                if (roundRadius > 0 || org.telegram.novagram.NovagramAvatarCorners.isCustom()) {
+                    final float half = (size / 2.0f) * archivedAvatarProgress;
+                    final float cx = size / 2.0f;
+                    AndroidUtilities.rectTmp.set(cx - half, cx - half, cx + half, cx + half);
+                    final float r = roundRadius > 0
+                            ? roundRadius * archivedAvatarProgress
+                            : org.telegram.novagram.NovagramAvatarCorners.radius(half * 2.0f);
+                    canvas.drawRoundRect(AndroidUtilities.rectTmp, r, r, backgroundPaint);
+                } else {
+                    canvas.drawCircle(size / 2.0f, size / 2.0f, size / 2.0f * archivedAvatarProgress, backgroundPaint);
+                }
                 if (Theme.dialogs_archiveAvatarDrawableRecolored) {
                     Theme.dialogs_archiveAvatarDrawable.beginApplyLayerColors();
                     Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow1", Theme.getNonAnimatedColor(Theme.key_avatar_backgroundArchived));

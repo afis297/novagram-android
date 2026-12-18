@@ -204,6 +204,12 @@ public class ProfileStoriesView extends View implements NotificationCenter.Notif
         if (isTopic) {
             return;
         }
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            circles.clear();
+            unreadCount = 0;
+            invalidate();
+            return;
+        }
         final boolean me = dialogId == UserConfig.getInstance(currentAccount).getClientUserId();
         final int now = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
         TL_stories.PeerStories userFullStories = MessagesController.getInstance(currentAccount).getStoriesController().getStoriesFromFullPeer(dialogId);
@@ -1165,6 +1171,9 @@ public class ProfileStoriesView extends View implements NotificationCenter.Notif
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (org.telegram.novagram.NovagramConfig.disableStories) {
+            return false;
+        }
         boolean hit;
         if (expandProgress < .9f) {
             hit = rect2.contains(event.getX(), event.getY());

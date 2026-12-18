@@ -1373,9 +1373,16 @@ public class Theme {
                 isDark = LIGHT;
             }
             if (isDark == UNKNOWN) {
-                String[] wallpaperLink = new String[1];
-                SparseIntArray colors = getThemeFileValues(new File(pathToFile), null, wallpaperLink);
-                checkIsDark(colors, this);
+                if (pathToFile != null || assetName != null) {
+                    String[] wallpaperLink = new String[1];
+                    SparseIntArray colors = getThemeFileValues(
+                            pathToFile != null ? new File(pathToFile) : null,
+                            assetName,
+                            wallpaperLink);
+                    checkIsDark(colors, this);
+                } else {
+                    isDark = LIGHT;
+                }
             }
             return isDark == DARK;
         }
@@ -3743,9 +3750,13 @@ public class Theme {
         amoledTheme.name = "AMOLED Dark";
         amoledTheme.assetName = "amoled.attheme";
         amoledTheme.previewBackgroundColor = 0xff000000;
-        amoledTheme.previewInColor = 0xff111111;
-        amoledTheme.previewOutColor = 0xff172431;
+        amoledTheme.previewInColor = 0xff141416;
+        amoledTheme.previewOutColor = 0xff222226;
         amoledTheme.sortIndex = 5;
+        amoledTheme.firstAccentIsDefault = false;
+        amoledTheme.currentAccentId = 0;
+        amoledTheme.setAccentColorOptions(new int[] { 0xFFF4F4F5, 0xFFE4E4E7, 0xFFD4D4D8, 0xFFA1A1AA });
+        sortAccents(amoledTheme);
         themes.add(amoledTheme);
         themesDict.put("AMOLED Dark", amoledTheme);
 
@@ -3850,26 +3861,39 @@ public class Theme {
         themeInfo = new ThemeInfo();
         themeInfo.name = "NovaGram Dark";
         themeInfo.assetName = "novagram_night.attheme";
-        themeInfo.previewBackgroundColor = 0xff1c1b18;
-        themeInfo.previewInColor = 0xff3a3730;
-        themeInfo.previewOutColor = 0xfff9c80e;
+        themeInfo.previewBackgroundColor = 0xff0b0e14;
+        themeInfo.previewInColor = 0xff1a2030;
+        themeInfo.previewOutColor = 0xff2a1f4d;
         themeInfo.sortIndex = 7;
-        themeInfo.setAccentColorOptions(
-                new int[]    { 0xFFF9C80E, 0xFFD3AA0B, 0xFFE8BC22, 0xFFB8900A, 0xFFFFD34D, 0xFFC7950A, 0xFFF2BB28, 0xFFAA8709, 0xFFE5C342, 0xFF9E7C08, 0xFFD9AE15, 0xFFBA9610, 0xFFEDBE1F, 0xFFCBA412 },
-                new int[]    { 0xFFC79B08, 0xFFAA8709, 0xFF8C6E08, 0xFF6E5606, 0xFFB8900A, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
-                new int[]    { 0xFFFFD84D, 0xFFE8BE1A, 0xFFC9A012, 0xFFA9830C, 0xFFF0CB33, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
-                new int[]    { 0xFF1c1b18, 0xFF191811, 0xFF1e1c14, 0xFF171612, 0xFF201e18, 0xFF1a1915, 0xFF1c1a12, 0xFF18170f, 0xFF1d1b13, 0xFF161510, 0xFF1f1d17, 0xFF1a1914, 0xFF1c1b16, 0xFF181712 },
-                new int[]    { 0xFF26241c, 0xFF21201a, 0xFF2a2820, 0xFF1f1e18, 0xFF2c2920, 0xFF232119, 0xFF272519, 0xFF222017, 0xFF2b2820, 0xFF1e1d16, 0xFF2a271d, 0xFF232118, 0xFF282619, 0xFF201f17 },
-                new int[]    { 0xFF151410, 0xFF12110d, 0xFF181710, 0xFF100f0b, 0xFF1a1812, 0xFF14130e, 0xFF17160f, 0xFF131209, 0xFF191710, 0xFF111009, 0xFF181610, 0xFF14130c, 0xFF171610, 0xFF131208 },
-                new int[]    { 0xFF23211a, 0xFF1e1c16, 0xFF26241e, 0xFF1b1a14, 0xFF292620, 0xFF201e18, 0xFF242219, 0xFF1f1d14, 0xFF28251e, 0xFF1c1b13, 0xFF272519, 0xFF212017, 0xFF252314, 0xFF1e1d15 },
-                new int[]    {          0,          1,          2,          3,          4,          5,          6,          7,          8,          9,         10,         11,         12,         13 },
-                new String[] {         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "" },
-                new int[]    {          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0 },
-                new int[]    {          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0 }
-                );
+        themeInfo.setAccentColorOptions(new int[] { 0xFF7C5CFF, 0xFF6A4CF0, 0xFF8E7BFF, 0xFF22D3EE });
         sortAccents(themeInfo);
         themes.add(themeInfo);
         themesDict.put("NovaGram Dark", themeInfo);
+
+        Object[][] forkThemes = {
+                { "NovaNeon", "novaneon.attheme", 0xff090b12, 0xff1a1e33, 0xff1a3b5c, 8, new int[] { 0xFF00E5FF, 0xFF38BDF8, 0xFF7C4DFF, 0xFF5EEAD4 } },
+                { "BlackGreen", "black_green.attheme", 0xff111311, 0xff161916, 0xff323933, 9, new int[] { 0xFF00FF11, 0xFF27C93F, 0xFF4ADE80, 0xFF10B981 } },
+                { "Catppuccin Mocha", "catppuccin_mocha.attheme", 0xff11111b, 0xff313244, 0xff3e3557, 10, new int[] { 0xFFCBA6F7, 0xFF89B4FA, 0xFFA6E3A1, 0xFFF38BA8 } },
+                { "Dracula", "dracula.attheme", 0xff191a21, 0xff343746, 0xff443c68, 11, new int[] { 0xFFBD93F9, 0xFFFF79C6, 0xFF8BE9FD, 0xFF50FA7B } },
+                { "NovaGold", "novagold.attheme", 0xff0d0c08, 0xff26200e, 0xff594507, 12, new int[] { 0xFFF9C80E, 0xFFFFD54F, 0xFFE0B200, 0xFFD4A008 } },
+                { "NovaGold AMOLED", "novagold_amoled.attheme", 0xff000000, 0xff1c1708, 0xff544006, 13, new int[] { 0xFFF9C80E, 0xFFFFD54F, 0xFFE0B200, 0xFFD4A008 } },
+                { "NovaAmber Soft", "novaamber_soft.attheme", 0xff0e0e10, 0xff211f19, 0xff3a3015, 14, new int[] { 0xFFD4A72C, 0xFFE5C158, 0xFFB89024, 0xFFA6801E } },
+                { "NovaAmber AMOLED", "novaamber_amoled.attheme", 0xff000000, 0xff151410, 0xff332910, 15, new int[] { 0xFFD4A72C, 0xFFE5C158, 0xFFB89024, 0xFFA6801E } },
+                { "Black", "black.attheme", 0xff09090a, 0xff1e1e22, 0xff2a2a30, 16, new int[] { 0xFFE4E4E7, 0xFFD4D4D8, 0xFFA1A1AA, 0xFF71717A } },
+        };
+        for (Object[] ft : forkThemes) {
+            ThemeInfo forkTheme = new ThemeInfo();
+            forkTheme.name = (String) ft[0];
+            forkTheme.assetName = (String) ft[1];
+            forkTheme.previewBackgroundColor = (int) ft[2];
+            forkTheme.previewInColor = (int) ft[3];
+            forkTheme.previewOutColor = (int) ft[4];
+            forkTheme.sortIndex = (int) ft[5];
+            forkTheme.setAccentColorOptions((int[]) ft[6]);
+            sortAccents(forkTheme);
+            themes.add(forkTheme);
+            themesDict.put(forkTheme.name, forkTheme);
+        }
 
         String themesString = themeConfig.getString("themes2", null);
 
@@ -4346,7 +4370,8 @@ public class Theme {
                 canStartHolidayAnimation = false;
             }
             if (dialogs_holidayDrawable == null) {
-                if (monthOfYear == 11 && dayOfMonth >= (BuildVars.DEBUG_PRIVATE_VERSION ? 29 : 31) && dayOfMonth <= 31 || monthOfYear == 0 && dayOfMonth == 1) {
+                if (monthOfYear == 11 && dayOfMonth >= (BuildVars.DEBUG_PRIVATE_VERSION ? 29 : 31) && dayOfMonth <= 31 || monthOfYear == 0 && dayOfMonth == 1
+                        || org.telegram.novagram.NovagramConfig.newYearHat) {
                     dialogs_holidayDrawable = ApplicationLoader.applicationContext.getResources().getDrawable(R.drawable.newyear);
                     dialogs_holidayDrawableOffsetX = -dp(3);
                     dialogs_holidayDrawableOffsetY = -dp(-7);
@@ -4547,7 +4572,6 @@ public class Theme {
     public static final int UI_RADIUS_STOCK = 14;
 
     public static ShapeDrawable createRoundRectDrawable(int rad, int defaultColor) {
-        rad = uiRound(rad);
         ShapeDrawable defaultDrawable = new ShapeDrawable(new RoundRectShape(new float[]{rad, rad, rad, rad, rad, rad, rad, rad}, null, null));
         defaultDrawable.getPaint().setColor(defaultColor);
         return defaultDrawable;
@@ -7083,7 +7107,12 @@ public class Theme {
             size = 0;
             FileLog.e(e);
         }
-        if (!file.exists() || size != 0 && file.length() != size) {
+        long apkTime = 0;
+        try {
+            apkTime = new File(ApplicationLoader.applicationContext.getPackageCodePath()).lastModified();
+        } catch (Exception ignore) {
+        }
+        if (!file.exists() || size != 0 && file.length() != size || file.lastModified() < apkTime) {
             try (InputStream in = ApplicationLoader.applicationContext.getAssets().open(assetName)) {
                 AndroidUtilities.copyFile(in, file);
             } catch (Exception e) {

@@ -78,6 +78,9 @@ public class WebViewRequestProps {
                 FileLog.e(e);
             }
         }
+        if (org.telegram.novagram.NovagramConfig.disableWebAppFullscreen) {
+            p.fullscreen = false;
+        }
         return p;
     }
 

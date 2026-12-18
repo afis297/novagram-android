@@ -626,12 +626,16 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         ScaleStateListAnimator.apply(aiButton);
         aiButton.setContentDescription(getString(R.string.AIEditor));
         aiButton.setOnClickListener(v -> {
+            if (org.telegram.novagram.NovagramConfig.disableAiEditor) return;
             if (listView.isInSelectionMode()) {
                 onAiStyleSelection();
             } else {
                 new RichAIComposeSheet(getContext(), currentAccount, getResourceProvider(), richMessage -> listView.addRichMessage(richMessage)).show();
             }
         });
+        if (org.telegram.novagram.NovagramConfig.disableAiEditor) {
+            aiButton.setVisibility(View.GONE);
+        }
 
         final FrameLayout blocksContainer2 = new FrameLayout(context);
         blocksContainer2.setClipToPadding(false);
@@ -985,6 +989,9 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         aiStyleButton.setContentDescription(getString(R.string.AIEditor));
         aiStyleButton.setOnClickListener(v -> onAiStyleSelection());
         formattingLayout1.addView(aiStyleButton, LayoutHelper.createLinear(38, 38, Gravity.CENTER_VERTICAL));
+        if (org.telegram.novagram.NovagramConfig.disableAiEditor) {
+            aiStyleButton.setVisibility(View.GONE);
+        }
 
         final int sendIcon = editingMessageObject != null ? R.drawable.input_done : (isInScheduleMode() ? R.drawable.input_schedule : R.drawable.send_plane_24);
         sendButton = new ChatActivityEnterView.SendButton(context, sendIcon, getResourceProvider(), true) {
@@ -1379,6 +1386,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
     }
 
     private void onAiStyleSelection() {
+        if (org.telegram.novagram.NovagramConfig.disableAiEditor) return;
         final RichEditorListView.SelectionEdit edit = listView.beginSelectionEdit();
         if (edit == null) return;
         final TL_iv.RichMessage rich = edit.extractRichMessage();

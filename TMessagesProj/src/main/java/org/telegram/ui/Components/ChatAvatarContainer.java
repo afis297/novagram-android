@@ -1017,6 +1017,9 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
 
     public void setSubtitle(CharSequence value) {
+        if (org.telegram.novagram.NovagramConfig.hideActionBarStatus) {
+            value = null;
+        }
         if (lastSubtitle == null) {
             if (subtitleTextView != null) {
                 subtitleTextView.setText(value);
@@ -1106,6 +1109,13 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
     public void updateSubtitle(boolean animated) {
         if (parentFragment == null) {
+            return;
+        }
+        if (org.telegram.novagram.NovagramConfig.hideActionBarStatus) {
+            final View subtitle = getSubtitleTextView();
+            if (subtitle != null && subtitle.getVisibility() != GONE) {
+                subtitle.setVisibility(GONE);
+            }
             return;
         }
         if (parentFragment.getChatMode() == ChatActivity.MODE_EDIT_BUSINESS_LINK) {
@@ -1328,6 +1338,9 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public static CharSequence getChatSubtitle(TLRPC.Chat chat, TLRPC.ChatFull info, int onlineCount) {
+        if (org.telegram.novagram.NovagramConfig.hideOnlineCounter) {
+            onlineCount = 0;
+        }
         CharSequence newSubtitle = null;
         if (ChatObject.isChannel(chat)) {
             if (info != null && info.participants_count != 0) {

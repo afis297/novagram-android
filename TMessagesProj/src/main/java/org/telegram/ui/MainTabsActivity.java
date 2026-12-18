@@ -151,6 +151,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     private UpdateLayoutWrapper updateLayoutWrapper;
     private FrameLayout tabsViewWrapper;
     private MainTabsLayout tabsView;
+    private String appliedTabsOrder;
     private BlurredBackgroundDrawable tabsViewBackground;
     private View fadeView;
 
@@ -331,9 +332,78 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         checkContactsTabBadge();
         checkUnreadCount(true);
         checkOptionalTabs();
+        applyTabsOrderIfNeeded();
+        refreshTabsVisibility(false);
         checkReplacedFragments(false);
 
         showAccountChangeHint();
+    }
+
+    private void refreshTabsVisibility(boolean animated) {
+        if (tabsView == null || tabs == null || fragmentView == null) {
+            return;
+        }
+        checkUi_optionalTabsVisible(animated);
+        checkUi_tabsPosition();
+        checkUi_fadeView();
+    }
+
+    private int tabIndexForKey(String key) {
+        if (key == null) return -1;
+        switch (key) {
+            case "chats": return INDEX_CHATS;
+            case "news": return INDEX_NEWS;
+            case "contacts": return INDEX_CONTACTS;
+            case "settings": return INDEX_SETTINGS;
+            case "calls": return INDEX_CALLS;
+            case "profile": return INDEX_PROFILE;
+            default: return -1;
+        }
+    }
+
+    private int[] resolveBottomTabsOrder() {
+        java.util.ArrayList<String> keys = org.telegram.novagram.NovagramConfig.getOrderedBottomTabKeys();
+        int[] order = new int[INDEX_PROFILE + 1];
+        int count = 0;
+        boolean[] used = new boolean[INDEX_PROFILE + 1];
+        for (String key : keys) {
+            int idx = tabIndexForKey(key);
+            if (idx >= 0 && !used[idx] && count < order.length) {
+                order[count++] = idx;
+                used[idx] = true;
+            }
+        }
+        for (int idx = 0; idx <= INDEX_PROFILE && count < order.length; idx++) {
+            if (!used[idx]) order[count++] = idx;
+        }
+        return order;
+    }
+
+    private void applyTabsOrderIfNeeded() {
+        if (tabsView == null || tabs == null) {
+            return;
+        }
+        String normalized = org.telegram.novagram.NovagramConfig.normalizeBottomTabOrder(org.telegram.novagram.NovagramConfig.bottomTabOrder);
+        if (appliedTabsOrder == null) {
+            appliedTabsOrder = normalized;
+            return;
+        }
+        if (appliedTabsOrder.equals(normalized)) {
+            return;
+        }
+        appliedTabsOrder = normalized;
+        try {
+            tabsView.removeAllViews();
+            int[] order = resolveBottomTabsOrder();
+            for (int index : order) {
+                final GlassTabView view = tabs[index];
+                if (view == null) continue;
+                tabsView.addView(view);
+            }
+            checkUi_optionalTabsVisible(false);
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 
     private void checkContactsTabBadge() {
@@ -392,7 +462,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsView.addTabToIgnoreClick(tabs[INDEX_CALLS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_PROFILE]);
 
-        for (final int index : TABS_ORDER) {
+        appliedTabsOrder = org.telegram.novagram.NovagramConfig.normalizeBottomTabOrder(org.telegram.novagram.NovagramConfig.bottomTabOrder);
+        int[] tabsOrder = resolveBottomTabsOrder();
+        for (final int index : tabsOrder) {
             final GlassTabView view = tabs[index];
 
             tabs[index].setOnClickListener(v -> {
@@ -415,7 +487,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             });
 
             tabsView.addView(tabs[index]);
-            tabsView.setViewVisible(view, true, false);
         }
         checkUi_optionalTabsVisible(false);
 
@@ -431,10 +502,17 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             iBlur3SourceColor);
         iBlur3FactoryGlass.setSourceRootView(viewPositionWatcher, contentView);
         iBlur3FactoryGlass.setLiquidGlassEffectAllowed(true);
+        iBlur3FactoryGlass.setFlattenInFlatMode(true);
+
+        final boolean flat = org.telegram.novagram.NovagramConfig.flatDesign;
+        if (flat) {
+            tabsView.setMaxWidth(Integer.MAX_VALUE);
+            tabsView.setPadding(dp(4), 0, dp(4), 0);
+        }
 
         tabsViewBackground = iBlur3FactoryGlass.create(tabsView, BlurredBackgroundProviderImpl.mainTabs(resourceProvider));
-        tabsViewBackground.setRadius(dp(DialogsActivity.MAIN_TABS_HEIGHT / 2f));
-        tabsViewBackground.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN - 0.334f));
+        tabsViewBackground.setRadius(flat ? 0 : dp(DialogsActivity.MAIN_TABS_HEIGHT / 2f));
+        tabsViewBackground.setPadding(flat ? 0 : dp(DialogsActivity.MAIN_TABS_MARGIN - 0.334f));
         tabsView.setBackground(tabsViewBackground);
 
         BlurredBackgroundDrawableViewFactory iBlur3FactoryFade = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
@@ -444,12 +522,18 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         BlurredBackgroundWithFadeDrawable fadeDrawable = new BlurredBackgroundWithFadeDrawable(iBlur3FactoryFade.create(fadeView, null));
         fadeDrawable.setFadeHeight(dp(60), true);
         fadeView.setBackground(fadeDrawable);
+        if (flat) {
+            fadeView.setVisibility(View.GONE);
+        }
 
         contentView.addView(fadeView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.BOTTOM));
 
         tabsViewWrapper = new FrameLayout(context);
         tabsViewWrapper.setOnClickListener(v -> {});
-        tabsViewWrapper.addView(tabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        tabsViewWrapper.addView(tabsView, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT,
+                flat ? DialogsActivity.MAIN_TABS_HEIGHT : DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         tabsViewWrapper.setClipToPadding(false);
         contentView.addView(tabsViewWrapper, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
 
@@ -472,6 +556,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
 
         final int unreadCount = MessagesStorage.getInstance(currentAccount).getMainUnreadCount();
+        if (org.telegram.novagram.NovagramConfig.hideFolderCounters) {
+            tabs[INDEX_CHATS].setCounter(null, false, animated);
+            return;
+        }
         if (unreadCount > 0) {
             final String unreadCountFmt = LocaleController.formatNumber(unreadCount, ',');
             tabs[INDEX_CHATS].setCounter(unreadCountFmt, false, animated);
@@ -546,11 +634,16 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             final ActionBarMenuSubItem folderItem = new ActionBarMenuSubItem(getParentActivity(), 2, false, false, getResourceProvider());
             folderItem.setPadding(dp(18), 0, dp(18), 0);
             CharSequence title = folder.isDefault() ? getString(R.string.FilterAllChats) : folder.name;
+            if (!folder.isDefault() && folder.localOnly) {
+                title = TextUtils.concat(title, " · ", getString(R.string.NovagramLocalFolder));
+            }
             title = Emoji.replaceEmoji(title, folderItem.getTextView().getPaint().getFontMetricsInt(), false);
             if (!folder.isDefault()) {
                 title = MessageObject.replaceAnimatedEmoji(title, folder.entities, folderItem.getTextView().getPaint().getFontMetricsInt());
             }
-            final int unreadCount = folder.isDefault()
+            final int unreadCount = org.telegram.novagram.NovagramConfig.hideFolderCounters
+                    ? 0
+                    : folder.isDefault()
                     ? MessagesStorage.getInstance(currentAccount).getMainUnreadCount()
                     : folder.unreadCount;
             if (unreadCount > 0) {
@@ -1105,6 +1198,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
         } else if (id == NotificationCenter.contactsPermissionBadgeCheck) {
             checkContactsTabBadge();
+        } else if (id == NotificationCenter.dialogsNeedReload) {
+            applyTabsOrderIfNeeded();
+            refreshTabsVisibility(false);
         } else if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged || id == NotificationCenter.callTabsVisibleToggled) {
             checkOptionalTabs(); // news_feed changed (or Premium, for "premium"), or the user's Calls tab
         }
@@ -1185,11 +1281,17 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private void checkUi_optionalTabsVisible(boolean animated) {
-        if (tabsView != null) {
-            tabsView.setViewVisible(tabs[INDEX_NEWS], newsTabShown, animated);
-            tabsView.setViewVisible(tabs[INDEX_CONTACTS], !newsTabShown, animated);
-            tabsView.setViewVisible(tabs[INDEX_SETTINGS], !callsTabShown, animated);
-            tabsView.setViewVisible(tabs[INDEX_CALLS], callsTabShown, animated);
+        if (tabsView != null && tabs != null) {
+            boolean showNews = newsTabShown && !org.telegram.novagram.NovagramConfig.hideBottomTabNews;
+            boolean showContacts = !newsTabShown && !org.telegram.novagram.NovagramConfig.hideBottomTabContacts;
+            boolean showSettings = !callsTabShown && !org.telegram.novagram.NovagramConfig.hideBottomTabSettings;
+            boolean showCalls = callsTabShown && !org.telegram.novagram.NovagramConfig.hideBottomTabCalls;
+            tabsView.setViewVisible(tabs[INDEX_CHATS], !org.telegram.novagram.NovagramConfig.hideBottomTabBar, animated);
+            tabsView.setViewVisible(tabs[INDEX_NEWS], showNews, animated);
+            tabsView.setViewVisible(tabs[INDEX_CONTACTS], showContacts, animated);
+            tabsView.setViewVisible(tabs[INDEX_SETTINGS], showSettings, animated);
+            tabsView.setViewVisible(tabs[INDEX_CALLS], showCalls, animated);
+            tabsView.setViewVisible(tabs[INDEX_PROFILE], !org.telegram.novagram.NovagramConfig.hideBottomTabProfile, animated);
         }
     }
 
@@ -1203,6 +1305,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             .add(NotificationCenter.fileLoadProgressChanged)
             .add(NotificationCenter.fileLoadFailed)
             .add(NotificationCenter.notificationsCountUpdated)
+            .add(NotificationCenter.dialogsNeedReload)
             .add(NotificationCenter.updateInterfaces)
             .add(NotificationCenter.mainUserInfoChanged)
             .add(NotificationCenter.contactsPermissionBadgeCheck)
@@ -1253,7 +1356,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         final float isProfile = 1f - MathUtils.clamp(Math.abs(POSITION_PROFILE - animatedPosition), 0, 1);
         final float hide = 1f - AndroidUtilities.getNavigationBarThirdButtonsFactor(0, 1f, navigationBarHeight);
         float alpha = (1f - isProfile * hide) * animatorTabsVisible.getFloatValue();
-        if (tabletLayout) {
+        if (tabletLayout || org.telegram.novagram.NovagramConfig.hideBottomTabBar) {
             alpha = 0.0f;
         }
 
@@ -1271,11 +1374,16 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         final float factor = animatorTabsVisible.getFloatValue();
         final float scale = lerp(0.85f, 1f, factor);
 
+        boolean hideBar = org.telegram.novagram.NovagramConfig.hideBottomTabBar;
+        if (tabsViewWrapper == null || tabsView == null) {
+            return;
+        }
+        tabsViewWrapper.setVisibility(hideBar ? View.GONE : View.VISIBLE);
         tabsViewWrapper.setTranslationY(lerp(hiddenY, normalY, factor));
-        tabsView.setClickable(factor > 1);
-        tabsView.setEnabled(factor > 1);
-        tabsView.setAlpha(factor);
-        tabsView.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);
+        tabsView.setClickable(!hideBar && factor > 1);
+        tabsView.setEnabled(!hideBar && factor > 1);
+        tabsView.setAlpha(hideBar ? 0f : factor);
+        tabsView.setVisibility(!hideBar && factor > 0 ? View.VISIBLE : View.GONE);
     }
 
     @Override

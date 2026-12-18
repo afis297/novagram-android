@@ -1123,6 +1123,8 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         containerView.addView(optionsButton, LayoutHelper.createFrame(40, 40, Gravity.TOP | Gravity.RIGHT, 0, 5, 5, 0));
         optionsButton.addSubItem(1, R.drawable.msg_share, LocaleController.getString(R.string.StickersShare));
         optionsButton.addSubItem(2, R.drawable.msg_link, LocaleController.getString(R.string.CopyLink));
+        optionsButton.addSubItem(6, R.drawable.msg_share, "Отправить стикеры в чат...");
+        optionsButton.addSubItem(7, R.drawable.msg_fave, "Добавить все в избранное");
 
         optionsButton.setOnClickListener(v -> {
             checkOptions();
@@ -1130,7 +1132,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         });
         optionsButton.setDelegate(this::onSubItemClick);
         optionsButton.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
-        optionsButton.setVisibility(inputStickerSet != null ? View.VISIBLE : View.GONE);
+        optionsButton.setVisibility((inputStickerSet != null || stickerSet != null) ? View.VISIBLE : View.GONE);
 
         RadialProgressView progressView = new RadialProgressView(context);
         emptyView.addView(progressView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
@@ -1424,6 +1426,28 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 dismiss();
                 MediaDataController.getInstance(currentAccount).toggleStickerSet(getContext(), stickerSet, 1, parentFragment, false, false);
             });
+        } else if (id == 6) {
+            if (stickerSet.documents == null || stickerSet.documents.isEmpty()
+                    || (stickerSet.set != null && (stickerSet.set.emojis || stickerSet.set.masks))) {
+                return;
+            }
+            ArrayList<TLRPC.Document> docs = new ArrayList<>(stickerSet.documents);
+            org.telegram.ui.ActionBar.BaseFragment fragment = parentFragment != null
+                    ? parentFragment : org.telegram.novagram.NovagramStickerExport.findFragment(parentActivity);
+            org.telegram.novagram.NovagramStickerExport.showChatPicker(fragment, dialogId -> {
+                org.telegram.novagram.NovagramStickerExport.confirmSendDocuments(parentActivity, currentAccount, docs, dialogId, false, () ->
+                        BulletinFactory.of((FrameLayout) containerView, resourcesProvider).createSimpleBulletin(R.raw.contact_check,
+                                "Отправка стикеров: " + docs.size()).show());
+            });
+        } else if (id == 7) {
+            if (stickerSet.documents == null || stickerSet.documents.isEmpty()
+                    || (stickerSet.set != null && (stickerSet.set.emojis || stickerSet.set.masks))) {
+                return;
+            }
+            int added = MediaDataController.getInstance(currentAccount).addAllToFavorites(
+                    new ArrayList<>(stickerSet.documents), stickerSet);
+            BulletinFactory.of((FrameLayout) containerView, resourcesProvider).createSimpleBulletin(R.raw.contact_check,
+                    added > 0 ? "Добавлено в избранное: " + added : "Уже в избранном").show();
         }
     }
 

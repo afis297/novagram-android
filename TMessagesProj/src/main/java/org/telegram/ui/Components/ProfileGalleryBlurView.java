@@ -131,6 +131,9 @@ public class ProfileGalleryBlurView extends View {
     }
 
     private void swap(int from, int to, int clear) {
+        if (org.telegram.novagram.NovagramConfig.disableProfileAvatarBlur) {
+            return;
+        }
         synchronized (lock) {
             ProfileMetaballView.BlurBitmapHolder tmp2 = nextFrame[from];
             nextFrame[from] = nextFrame[to];
