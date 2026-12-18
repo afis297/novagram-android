@@ -503,6 +503,34 @@ public class MessageObject {
         return topicId;
     }
 
+    /**
+     * Topic id for an arbitrary message in a dialog, looking up the chat/user forum flags.
+     * Returns 0 for non-forum chats, 1 for the General topic of a forum, the topic root id for
+     * forum topics, or the mono-forum peer id.
+     */
+    public static long getTopicIdForMessage(int currentAccount, TLRPC.Message message, long dialogId) {
+        if (message == null) {
+            return 0;
+        }
+        long did = dialogId != 0 ? dialogId : getDialogId(message);
+        int flags = 0;
+        if (did < 0) {
+            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-did);
+            if (ChatObject.isForum(chat)) {
+                flags |= MessagesStorage.FORUM_TYPE_CHAT;
+            }
+            if (ChatObject.isMonoForum(chat)) {
+                flags |= MessagesStorage.FORUM_TYPE_DIRECT;
+            }
+        } else if (did > 0) {
+            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(did);
+            if (UserObject.isBotForum(user)) {
+                flags |= MessagesStorage.FORUM_TYPE_BOT;
+            }
+        }
+        return getTopicId(currentAccount, message, flags);
+    }
+
     @Deprecated
     public static long getTopicId(int currentAccount, TLRPC.Message message, boolean sureIsForum) {
         return getTopicId(currentAccount, message, sureIsForum, false);

@@ -16054,6 +16054,9 @@ public class MessagesStorage extends BaseController {
                 ArrayList<TopicsController.TopicUpdate> topicUpdatesInUi = null;
                 ArrayList<TLRPC.Message> deletedMessages = currentUser == dialogId || dialogId == 0 ? new ArrayList<>() : null;
                 LongSparseArray<HashMap<Integer, TLRPC.Message>> keptContents = new LongSparseArray<>();
+                // Per-message keep decision (mid -> topicId) so forum topics in the same chat
+                // can follow different deleted-message rules.
+                HashMap<Long, HashMap<Integer, Long>> keptTopicsByDialog = new HashMap<>();
 
                 if (dialogId != 0) {
                     cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, data, read_state, out, mention, mid FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, dialogId));
@@ -16089,6 +16092,14 @@ public class MessagesStorage extends BaseController {
                             }
                         }
                         if (!DialogObject.isEncryptedDialog(did) && !deleteFiles && did != currentUser) {
+                            if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                                HashMap<Integer, Long> keepMap = keptTopicsByDialog.get(did);
+                                if (keepMap == null) {
+                                    keepMap = new HashMap<>();
+                                    keptTopicsByDialog.put(did, keepMap);
+                                }
+                                keepMap.put(mid, 0L);
+                            }
                             continue;
                         }
                         NativeByteBuffer data = cursor.byteBufferValue(1);
@@ -16098,21 +16109,32 @@ public class MessagesStorage extends BaseController {
                             if (deletedMessages != null) {
                                 deletedMessages.add(message);
                             }
-                            if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                            long messageTopicId = 0;
+                            try {
+                                messageTopicId = MessageObject.getTopicIdForMessage(currentAccount, message, did);
+                            } catch (Throwable ignored) {
+                            }
+                            boolean keepMessage = org.telegram.novagram.NovagramKeepConfig.keepDeleted(did, messageTopicId);
+                            if (keepMessage) {
                                 HashMap<Integer, TLRPC.Message> kept = keptContents.get(did);
                                 if (kept == null) {
                                     kept = new HashMap<>();
                                     keptContents.put(did, kept);
                                 }
                                 kept.put(mid, message);
+                                HashMap<Integer, Long> keepMap = keptTopicsByDialog.get(did);
+                                if (keepMap == null) {
+                                    keepMap = new HashMap<>();
+                                    keptTopicsByDialog.put(did, keepMap);
+                                }
+                                keepMap.put(mid, messageTopicId);
                             }
                             data.reuse();
                             if (DialogObject.isEncryptedDialog(did) || deleteFiles) {
-                                if (!org.telegram.novagram.NovagramKeepConfig.keepDeleted(did) || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
+                                if (!keepMessage || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
                                     addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
                                 }
                             }
-
                             if (did == currentUser) {
                                 long savedDialogId = MessageObject.getSavedDialogId(currentUser, message);
                                 if (savedDialogId != 0) {
@@ -16124,6 +16146,13 @@ public class MessagesStorage extends BaseController {
                                     mids2.add(mid);
                                 }
                             }
+                        } else if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                            HashMap<Integer, Long> keepMap = keptTopicsByDialog.get(did);
+                            if (keepMap == null) {
+                                keepMap = new HashMap<>();
+                                keptTopicsByDialog.put(did, keepMap);
+                            }
+                            keepMap.put(mid, 0L);
                         }
                     }
                 } catch (Exception e) {
@@ -16150,16 +16179,24 @@ public class MessagesStorage extends BaseController {
                         if (data != null) {
                             TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
                             message.readAttachPath(data, getUserConfig().clientUserId);
-                            if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                            topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(did));
+                            boolean keepMessage = org.telegram.novagram.NovagramKeepConfig.keepDeleted(did, topicId);
+                            if (keepMessage) {
                                 HashMap<Integer, TLRPC.Message> kept = keptContents.get(did);
                                 if (kept == null) {
                                     kept = new HashMap<>();
                                     keptContents.put(did, kept);
                                 }
                                 kept.put(mid, message);
+                                HashMap<Integer, Long> keepMap = keptTopicsByDialog.get(did);
+                                if (keepMap == null) {
+                                    keepMap = new HashMap<>();
+                                    keptTopicsByDialog.put(did, keepMap);
+                                }
+                                keepMap.put(mid, topicId);
                             }
                             data.reuse();
-                            if (!org.telegram.novagram.NovagramKeepConfig.keepDeleted(did) || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
+                            if (!keepMessage || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
                                 addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
                             }
                             if (message.action instanceof TLRPC.TL_messageActionTopicCreate) {
@@ -16168,7 +16205,13 @@ public class MessagesStorage extends BaseController {
                                 }
                                 topicsToDelete.add(TopicKey.of(did, message.id));
                             }
-                            topicId = MessageObject.getTopicId(currentAccount, message, getForumTypeFlags(did));
+                        } else if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                            HashMap<Integer, Long> keepMap = keptTopicsByDialog.get(did);
+                            if (keepMap == null) {
+                                keepMap = new HashMap<>();
+                                keptTopicsByDialog.put(did, keepMap);
+                            }
+                            keepMap.put(mid, 0L);
                         }
                         if (topicId != 0) {
                             TopicKey topicKey = TopicKey.of(did, topicId);
@@ -16363,19 +16406,25 @@ public class MessagesStorage extends BaseController {
                         cursor.dispose();
                         cursor = null;
                     }
-                    if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
+                    {
+                        HashMap<Integer, Long> keptTopicMap = keptTopicsByDialog.get(did);
+                        HashMap<Integer, TLRPC.Message> keptMessagesForDialog = keptContents.get(did);
                         ArrayList<Integer> midsToDelete = new ArrayList<>();
                         ArrayList<Integer> midsKept = new ArrayList<>();
                         for (int i = 0; i < mids.size(); i++) {
                             int mid = mids.get(i);
-                            if (org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
+                            Long keepTopic = keptTopicMap != null ? keptTopicMap.get(mid) : null;
+                            boolean keep = keepTopic != null
+                                    && !org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid);
+                            if (keep) {
+                                TLRPC.Message keptMessage = keptMessagesForDialog != null
+                                        ? keptMessagesForDialog.get(mid) : null;
+                                org.telegram.novagram.NovagramDeletedMessages.markKept(
+                                        did, mid, keptMessage, keepTopic);
+                                midsKept.add(mid);
+                            } else {
                                 midsToDelete.add(mid);
                                 org.telegram.novagram.NovagramDeletedMessages.forgetKept(did, mid);
-                            } else {
-                                HashMap<Integer, TLRPC.Message> kept = keptContents.get(did);
-                                TLRPC.Message keptMessage = kept != null ? kept.get(mid) : null;
-                                org.telegram.novagram.NovagramDeletedMessages.markKept(did, mid, keptMessage);
-                                midsKept.add(mid);
                             }
                         }
                         if (!midsKept.isEmpty()) {
@@ -16394,15 +16443,6 @@ public class MessagesStorage extends BaseController {
                             database.executeFast(String.format(Locale.US, "DELETE FROM polls_v2 WHERE mid IN(%s) AND uid = %d", delIds, did)).stepThis().dispose();
                             database.executeFast(String.format(Locale.US, "DELETE FROM widget_state WHERE mid IN(%s) AND uid = %d", delIds, did)).stepThis().dispose();
                             database.executeFast(String.format(Locale.US, "DELETE FROM widget_heights WHERE mid IN(%s) AND uid = %d", delIds, did)).stepThis().dispose();
-                        }
-                    } else {
-                        database.executeFast(String.format(Locale.US, "DELETE FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                        database.executeFast(String.format(Locale.US, "DELETE FROM messages_topics WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                        database.executeFast(String.format(Locale.US, "DELETE FROM polls_v2 WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                        database.executeFast(String.format(Locale.US, "DELETE FROM widget_state WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                        database.executeFast(String.format(Locale.US, "DELETE FROM widget_heights WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
-                        for (int i = 0; i < mids.size(); i++) {
-                            org.telegram.novagram.NovagramDeletedMessages.forgetKept(did, mids.get(i));
                         }
                     }
                     database.executeFast(String.format(Locale.US, "DELETE FROM bot_keyboard WHERE mid IN(%s) AND uid = %d", ids, did)).stepThis().dispose();
@@ -17822,11 +17862,20 @@ public class MessagesStorage extends BaseController {
                                     if (oldMessage.out && !message.out) {
                                         message.out = oldMessage.out;
                                     }
-                                    if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialogId) && !message.out && oldMessage != null && !org.telegram.novagram.NovagramE2EE.isEncrypted(message.message)) {
+                                    long editTopicId = 0;
+                                    try {
+                                        editTopicId = MessageObject.getTopicIdForMessage(
+                                                currentAccount, message, dialogId);
+                                    } catch (Throwable ignored) {
+                                    }
+                                    if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialogId, editTopicId)
+                                            && !message.out && oldMessage != null
+                                            && !org.telegram.novagram.NovagramE2EE.isEncrypted(message.message)) {
                                         boolean oldHasContent = !android.text.TextUtils.isEmpty(oldMessage.message)
                                                 || (oldMessage.media != null && !(oldMessage.media instanceof TLRPC.TL_messageMediaEmpty));
                                         if (oldHasContent) {
-                                            org.telegram.novagram.NovagramEditHistory.record(dialogId, message.id, oldMessage);
+                                            org.telegram.novagram.NovagramEditHistory.record(
+                                                    dialogId, message.id, oldMessage, editTopicId);
                                         }
                                     }
                                     if (!sameMedia) {

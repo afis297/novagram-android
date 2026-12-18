@@ -1,14 +1,20 @@
 package org.telegram.ui;
 
+import android.text.TextUtils;
 import android.view.View;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.TopicsController;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.UserObject;
+import org.telegram.novagram.NovagramKeepConfig;
 import org.telegram.novagram.NovagramOfflineCache;
 import org.telegram.novagram.NovagramOfflinePreloader;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.UItem;
@@ -17,6 +23,8 @@ import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -526,16 +534,27 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
         final NovagramOfflinePreloader preloader = NovagramOfflinePreloader.getInstance();
         final boolean optedIn = cache.isChatOptedIn(target.dialogId);
         final String name = chatName(target.account, target.dialogId);
+        final boolean hasTopics = chatSupportsTopics(target.account, target.dialogId);
+        final int deletedMode = NovagramKeepConfig.getDeletedMode(target.dialogId);
+        final int editedMode = NovagramKeepConfig.getEditedMode(target.dialogId);
 
-        CharSequence[] options = new CharSequence[]{
-                preloader.isPreloading(target.account, target.dialogId)
-                        ? LocaleController.getString(R.string.NovagramOffStopDownload)
-                        : LocaleController.getString(R.string.NovagramOffDownloadAgain),
-                optedIn
-                        ? LocaleController.getString(R.string.NovagramOffDisableAccess)
-                        : LocaleController.getString(R.string.NovagramOffEnableAccess),
-                LocaleController.getString(R.string.NovagramOffDeleteChatCache)
-        };
+        final ArrayList<CharSequence> optionsList = new ArrayList<>();
+        optionsList.add(preloader.isPreloading(target.account, target.dialogId)
+                ? LocaleController.getString(R.string.NovagramOffStopDownload)
+                : LocaleController.getString(R.string.NovagramOffDownloadAgain));
+        optionsList.add(optedIn
+                ? LocaleController.getString(R.string.NovagramOffDisableAccess)
+                : LocaleController.getString(R.string.NovagramOffEnableAccess));
+        optionsList.add(LocaleController.getString(R.string.NovagramOffSavingDeleted)
+                + ": " + savingModeText(deletedMode));
+        optionsList.add(LocaleController.getString(R.string.NovagramOffSavingEdited)
+                + ": " + savingModeText(editedMode));
+        if (hasTopics) {
+            optionsList.add(LocaleController.getString(R.string.NovagramOffTopicRules));
+        }
+        final int deleteIndex = optionsList.size();
+        optionsList.add(LocaleController.getString(R.string.NovagramOffDeleteChatCache));
+        final CharSequence[] options = optionsList.toArray(new CharSequence[0]);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle(name);
@@ -555,10 +574,202 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
                 }
                 cache.setChatOptedIn(target.dialogId, !optedIn);
             } else if (which == 2) {
+                showSavingModeDialog(target.dialogId, 0, true, name);
+                return;
+            } else if (which == 3) {
+                showSavingModeDialog(target.dialogId, 0, false, name);
+                return;
+            } else if (hasTopics && which == 4) {
+                showTopicRulesDialog(target.account, target.dialogId, name);
+                return;
+            } else if (which == deleteIndex) {
                 cache.clearChatCacheAsync(target.account, target.dialogId);
             }
             AndroidUtilities.runOnUIThread(this::refreshStats, 500);
             updateList();
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        showDialog(builder.create());
+    }
+
+    private String savingModeText(int mode) {
+        if (mode == 1) {
+            return LocaleController.getString(R.string.NovagramOffSavingAlways);
+        } else if (mode == 2) {
+            return LocaleController.getString(R.string.NovagramOffSavingNever);
+        }
+        return LocaleController.getString(R.string.NovagramOffSavingInherit);
+    }
+
+    private void showSavingModeDialog(long dialogId, long topicId, boolean deleted, String chatTitle) {
+        final int current = deleted
+                ? NovagramKeepConfig.getDeletedMode(dialogId, topicId)
+                : NovagramKeepConfig.getEditedMode(dialogId, topicId);
+        final CharSequence[] labels = new CharSequence[]{
+                (current == 0 ? "✓ " : "") + LocaleController.getString(R.string.NovagramOffSavingInherit),
+                (current == 1 ? "✓ " : "") + LocaleController.getString(R.string.NovagramOffSavingAlways),
+                (current == 2 ? "✓ " : "") + LocaleController.getString(R.string.NovagramOffSavingNever)
+        };
+        final String kind = LocaleController.getString(deleted
+                ? R.string.NovagramOffSavingDeleted
+                : R.string.NovagramOffSavingEdited);
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(chatTitle + " — " + kind);
+        builder.setItems(labels, (dialog, which) -> {
+            if (deleted) {
+                NovagramKeepConfig.setDeletedMode(dialogId, topicId, which);
+            } else {
+                NovagramKeepConfig.setEditedMode(dialogId, topicId, which);
+            }
+            updateList();
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        showDialog(builder.create());
+    }
+
+    private boolean chatSupportsTopics(int account, long dialogId) {
+        try {
+            if (dialogId < 0) {
+                TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+                if (chat != null && (ChatObject.isForum(chat) || ChatObject.isMonoForum(chat))) {
+                    return true;
+                }
+            } else if (dialogId > 0) {
+                TLRPC.User user = MessagesController.getInstance(account).getUser(dialogId);
+                if (UserObject.isBotForum(user)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (NovagramKeepConfig.hasAnyTopicOverride(dialogId)) {
+            return true;
+        }
+        try {
+            List<NovagramOfflineCache.CachedMessage> cached =
+                    NovagramOfflineCache.getInstance().getCachedMessages(account, dialogId);
+            for (NovagramOfflineCache.CachedMessage cm : cached) {
+                if (cm != null && cm.topicId > 0) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private String topicLabel(long topicId) {
+        if (topicId == 1) {
+            return LocaleController.getString(R.string.NovagramOffTopicGeneral);
+        }
+        return LocaleController.formatString(R.string.NovagramOffTopicNumber, (int) topicId);
+    }
+
+    private String topicTitle(TLRPC.TL_forumTopic topic) {
+        if (topic == null) {
+            return "";
+        }
+        if (!TextUtils.isEmpty(topic.title)) {
+            return topic.title;
+        }
+        return topicLabel(topic.id);
+    }
+
+    private void showTopicRulesDialog(int account, long dialogId, String chatTitle) {
+        final LinkedHashMap<Long, String> topics = new LinkedHashMap<>();
+        boolean regularForum = false;
+        try {
+            if (dialogId < 0) {
+                TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+                regularForum = ChatObject.isForum(chat);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            TopicsController controller = MessagesController.getInstance(account).getTopicsController();
+            ArrayList<TLRPC.TL_forumTopic> list = controller.getTopics(-dialogId);
+            if (list != null) {
+                for (TLRPC.TL_forumTopic topic : list) {
+                    if (topic != null && topic.id != 0) {
+                        topics.put((long) topic.id, topicTitle(topic));
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            List<NovagramOfflineCache.CachedMessage> cached =
+                    NovagramOfflineCache.getInstance().getCachedMessages(account, dialogId);
+            for (NovagramOfflineCache.CachedMessage cm : cached) {
+                if (cm != null && cm.topicId > 0 && !topics.containsKey((long) cm.topicId)) {
+                    topics.put((long) cm.topicId, topicLabel(cm.topicId));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        for (Long topicId : NovagramKeepConfig.getTopicOverrideIds(dialogId)) {
+            if (!topics.containsKey(topicId)) {
+                topics.put(topicId, topicLabel(topicId));
+            }
+        }
+        if (regularForum && !topics.containsKey(1L)) {
+            topics.put(1L, topicLabel(1));
+        }
+        if (topics.isEmpty()) {
+            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+            builder.setTitle(LocaleController.getString(R.string.NovagramOffTopicRulesTitle));
+            builder.setMessage(LocaleController.getString(R.string.NovagramOffTopicRulesEmpty));
+            builder.setPositiveButton(LocaleController.getString(R.string.OK), null);
+            showDialog(builder.create());
+            return;
+        }
+
+        final ArrayList<Long> ids = new ArrayList<>(topics.keySet());
+        final CharSequence[] labels = new CharSequence[ids.size()];
+        for (int i = 0; i < ids.size(); i++) {
+            long topicId = ids.get(i);
+            int deletedMode = NovagramKeepConfig.getDeletedMode(dialogId, topicId);
+            int editedMode = NovagramKeepConfig.getEditedMode(dialogId, topicId);
+            labels[i] = topics.get(topicId) + " — " + LocaleController.formatString(
+                    R.string.NovagramOffSavingRules,
+                    savingModeText(deletedMode), savingModeText(editedMode));
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(LocaleController.getString(R.string.NovagramOffTopicRulesTitle));
+        builder.setItems(labels, (dialog, which) -> {
+            long topicId = ids.get(which);
+            showTopicActionsDialog(account, dialogId, topicId, topics.get(topicId), chatTitle);
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        showDialog(builder.create());
+    }
+
+    private void showTopicActionsDialog(
+            int account, long dialogId, long topicId, String topicName, String chatTitle) {
+        final int deletedMode = NovagramKeepConfig.getDeletedMode(dialogId, topicId);
+        final int editedMode = NovagramKeepConfig.getEditedMode(dialogId, topicId);
+        final CharSequence[] options = new CharSequence[]{
+                LocaleController.getString(R.string.NovagramOffSavingDeleted)
+                        + ": " + savingModeText(deletedMode),
+                LocaleController.getString(R.string.NovagramOffSavingEdited)
+                        + ": " + savingModeText(editedMode),
+                LocaleController.getString(R.string.NovagramOffTopicReset),
+                LocaleController.getString(R.string.NovagramOffTopicBack)
+        };
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(topicName);
+        builder.setItems(options, (dialog, which) -> {
+            if (which == 0) {
+                showSavingModeDialog(dialogId, topicId, true, chatTitle + " / " + topicName);
+            } else if (which == 1) {
+                showSavingModeDialog(dialogId, topicId, false, chatTitle + " / " + topicName);
+            } else if (which == 2) {
+                NovagramKeepConfig.clearTopicOverrides(dialogId, topicId);
+                updateList();
+                showTopicRulesDialog(account, dialogId, chatTitle);
+            } else if (which == 3) {
+                showTopicRulesDialog(account, dialogId, chatTitle);
+            }
         });
         builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
         showDialog(builder.create());

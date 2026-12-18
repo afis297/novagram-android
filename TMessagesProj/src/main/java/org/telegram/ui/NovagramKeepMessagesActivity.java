@@ -92,20 +92,11 @@ public class NovagramKeepMessagesActivity extends UniversalFragment {
         if (TextUtils.isEmpty(name)) {
             return null;
         }
-        final int mode = NovagramKeepConfig.getMode(dialog.id);
         final int ghostMode = NovagramKeepConfig.getGhostMode(dialog.id);
-        String subtitleStr;
-        switch (mode) {
-            case 1:
-                subtitleStr = LocaleController.getString(R.string.NovagramPerChatAlways);
-                break;
-            case 2:
-                subtitleStr = LocaleController.getString(R.string.NovagramPerChatNever);
-                break;
-            default:
-                subtitleStr = LocaleController.getString(R.string.NovagramPerChatInherit);
-                break;
-        }
+        String subtitleStr = LocaleController.formatString(
+                R.string.NovagramOffSavingRules,
+                savingModeText(NovagramKeepConfig.getDeletedMode(dialog.id)),
+                savingModeText(NovagramKeepConfig.getEditedMode(dialog.id)));
         if (ghostMode == 1) {
             subtitleStr += " • Призрак: всегда";
         } else if (ghostMode == 2) {
@@ -169,9 +160,11 @@ public class NovagramKeepMessagesActivity extends UniversalFragment {
         }
         final long dialogId = (Long) item.object;
         CharSequence[] options = new CharSequence[]{
-                "Сохранение: " + LocaleController.getString(R.string.NovagramPerChatInherit),
-                "Сохранение: " + LocaleController.getString(R.string.NovagramPerChatAlways),
-                "Сохранение: " + LocaleController.getString(R.string.NovagramPerChatNever),
+                LocaleController.getString(R.string.NovagramOffSavingDeleted) + ": "
+                        + savingModeText(NovagramKeepConfig.getDeletedMode(dialogId)),
+                LocaleController.getString(R.string.NovagramOffSavingEdited) + ": "
+                        + savingModeText(NovagramKeepConfig.getEditedMode(dialogId)),
+                LocaleController.getString(R.string.NovagramPerChatReset),
                 "Призрак: по умолчанию",
                 "Призрак: всегда",
                 "Призрак: выкл"
@@ -179,10 +172,52 @@ public class NovagramKeepMessagesActivity extends UniversalFragment {
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle(peerName(UserConfig.selectedAccount, dialogId));
         builder.setItems(options, (dialog, which) -> {
-            if (which < 3) {
-                NovagramKeepConfig.setMode(dialogId, which);
+            if (which == 0) {
+                showSavingModePicker(dialogId, true);
+                return;
+            } else if (which == 1) {
+                showSavingModePicker(dialogId, false);
+                return;
+            } else if (which == 2) {
+                NovagramKeepConfig.setMode(dialogId, 0);
             } else {
                 NovagramKeepConfig.setGhostMode(dialogId, which - 3);
+            }
+            if (listView != null && listView.adapter != null) {
+                listView.adapter.update(true);
+            }
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        showDialog(builder.create());
+    }
+
+    private String savingModeText(int mode) {
+        if (mode == 1) {
+            return LocaleController.getString(R.string.NovagramOffSavingAlways);
+        } else if (mode == 2) {
+            return LocaleController.getString(R.string.NovagramOffSavingNever);
+        }
+        return LocaleController.getString(R.string.NovagramOffSavingInherit);
+    }
+
+    private void showSavingModePicker(long dialogId, boolean deleted) {
+        final int current = deleted
+                ? NovagramKeepConfig.getDeletedMode(dialogId)
+                : NovagramKeepConfig.getEditedMode(dialogId);
+        CharSequence[] labels = new CharSequence[]{
+                (current == 0 ? "✓ " : "") + LocaleController.getString(R.string.NovagramOffSavingInherit),
+                (current == 1 ? "✓ " : "") + LocaleController.getString(R.string.NovagramOffSavingAlways),
+                (current == 2 ? "✓ " : "") + LocaleController.getString(R.string.NovagramOffSavingNever)
+        };
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(LocaleController.getString(deleted
+                ? R.string.NovagramOffSavingDeleted
+                : R.string.NovagramOffSavingEdited));
+        builder.setItems(labels, (dialog, which) -> {
+            if (deleted) {
+                NovagramKeepConfig.setDeletedMode(dialogId, which);
+            } else {
+                NovagramKeepConfig.setEditedMode(dialogId, which);
             }
             if (listView != null && listView.adapter != null) {
                 listView.adapter.update(true);

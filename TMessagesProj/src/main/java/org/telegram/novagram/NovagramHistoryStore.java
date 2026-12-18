@@ -1125,11 +1125,33 @@ public final class NovagramHistoryStore {
     // --------------------------------------------------------------------- snapshot building
 
     public static String snapshotFromMessage(TLRPC.Message message, long dialogId) {
-        JSONObject json = snapshotObject(message, dialogId);
+        long did = dialogId != 0 ? dialogId
+                : (message != null ? MessageObject.getDialogId(message) : 0);
+        long topicId = 0;
+        try {
+            topicId = MessageObject.getTopicIdForMessage(currentAccount(), message, did);
+        } catch (Throwable ignored) {
+        }
+        return snapshotFromMessage(message, dialogId, topicId);
+    }
+
+    public static String snapshotFromMessage(TLRPC.Message message, long dialogId, long topicId) {
+        JSONObject json = snapshotObject(message, dialogId, topicId);
         return json != null ? json.toString() : "{}";
     }
 
     public static JSONObject snapshotObject(TLRPC.Message message, long dialogId) {
+        long did = dialogId != 0 ? dialogId
+                : (message != null ? MessageObject.getDialogId(message) : 0);
+        long topicId = 0;
+        try {
+            topicId = MessageObject.getTopicIdForMessage(currentAccount(), message, did);
+        } catch (Throwable ignored) {
+        }
+        return snapshotObject(message, dialogId, topicId);
+    }
+
+    public static JSONObject snapshotObject(TLRPC.Message message, long dialogId, long topicId) {
         if (message == null) {
             return null;
         }
@@ -1140,7 +1162,7 @@ public final class NovagramHistoryStore {
             json.put("u", currentAccount());
             json.put("p", String.valueOf(wireDialog));
             json.put("m", String.valueOf(message.id));
-            json.put("tp", 0);
+            json.put("tp", topicId);
             json.put("g", String.valueOf(message.grouped_id));
             long from = toWirePeerId(MessageObject.getPeerId(message.from_id));
             json.put("f", String.valueOf(from));

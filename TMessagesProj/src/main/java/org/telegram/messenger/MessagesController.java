@@ -10974,7 +10974,8 @@ public class MessagesController extends BaseController implements NotificationCe
                         }
                     }
                 }
-                if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialogId)) {
+                if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialogId)
+                        || org.telegram.novagram.NovagramKeepConfig.hasAnyTopicOverride(dialogId)) {
                     org.telegram.novagram.NovagramDeletedMessages.preserveMedia(objects);
                 }
             }
@@ -20916,7 +20917,8 @@ public class MessagesController extends BaseController implements NotificationCe
                     offlineCache.onNewMessages(messages);
                 }
             }
-            if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialogId)) {
+            if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialogId)
+                    || org.telegram.novagram.NovagramKeepConfig.hasAnyTopicOverride(dialogId)) {
                 org.telegram.novagram.NovagramDeletedMessages.preserveMedia(messages);
             }
         }

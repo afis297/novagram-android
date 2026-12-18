@@ -16,30 +16,40 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Per-chat overrides for keeping deleted and edited messages.
+ * Per-chat and per-topic overrides for keeping deleted and edited messages.
  *
- * <p>Three sets, all keyed by dialogId and stored as one StringSet each:
+ * <p>Rules are stored per level:
  * <ul>
- *   <li>{@code deletedOff} – chats where deleted messages are NOT kept (global switch stays on)</li>
- *   <li>{@code editedOff} – chats where edited messages are NOT kept</li>
- *   <li>{@code enabled} – chats where keeping is explicitly ON even when the global switch is off</li>
+ *   <li>dialog-level sets keyed by dialogId (legacy behaviour, applies to the whole chat)</li>
+ *   <li>topic-level sets keyed by {@code "dialogId:topicId"} for forum / bot-forum topics</li>
  * </ul>
- *
- * <p>The default is "inherit the global switch", which is why the negative sets are the primary
- * storage: a chat with no entry behaves exactly as before this feature existed.
+ * A topic override wins over its dialog override, which in turn wins over the global switch.
+ * The default is "inherit", so every existing chat keeps behaving exactly as before.
  */
 public class NovagramKeepConfig {
 
     private static final String PREFS_NAME = "novagram_keep_messages";
     private static final String KEY_DELETED_OFF = "deleted_off";
     private static final String KEY_EDITED_OFF = "edited_off";
+    /** Legacy combined "always keep" set; migrated into both per-kind sets on load. */
     private static final String KEY_ENABLED = "enabled";
+    private static final String KEY_DELETED_ALWAYS = "deleted_always";
+    private static final String KEY_EDITED_ALWAYS = "edited_always";
+    private static final String KEY_TOPIC_DELETED_OFF = "topic_deleted_off";
+    private static final String KEY_TOPIC_EDITED_OFF = "topic_edited_off";
+    private static final String KEY_TOPIC_DELETED_ALWAYS = "topic_deleted_always";
+    private static final String KEY_TOPIC_EDITED_ALWAYS = "topic_edited_always";
     private static final String KEY_GHOST_ALWAYS = "ghost_always";
     private static final String KEY_GHOST_NEVER = "ghost_never";
 
     private static final Set<Long> deletedOff = ConcurrentHashMap.newKeySet();
     private static final Set<Long> editedOff = ConcurrentHashMap.newKeySet();
-    private static final Set<Long> enabled = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> deletedAlways = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> editedAlways = ConcurrentHashMap.newKeySet();
+    private static final Set<String> topicDeletedOff = ConcurrentHashMap.newKeySet();
+    private static final Set<String> topicEditedOff = ConcurrentHashMap.newKeySet();
+    private static final Set<String> topicDeletedAlways = ConcurrentHashMap.newKeySet();
+    private static final Set<String> topicEditedAlways = ConcurrentHashMap.newKeySet();
     private static final Set<Long> ghostAlways = ConcurrentHashMap.newKeySet();
     private static final Set<Long> ghostNever = ConcurrentHashMap.newKeySet();
 
@@ -56,7 +66,16 @@ public class NovagramKeepConfig {
         SharedPreferences p = prefs();
         loadInto(deletedOff, p.getStringSet(KEY_DELETED_OFF, null));
         loadInto(editedOff, p.getStringSet(KEY_EDITED_OFF, null));
-        loadInto(enabled, p.getStringSet(KEY_ENABLED, null));
+        loadInto(deletedAlways, p.getStringSet(KEY_DELETED_ALWAYS, null));
+        loadInto(editedAlways, p.getStringSet(KEY_EDITED_ALWAYS, null));
+        Set<Long> legacy = new HashSet<>();
+        loadInto(legacy, p.getStringSet(KEY_ENABLED, null));
+        deletedAlways.addAll(legacy);
+        editedAlways.addAll(legacy);
+        loadStringsInto(topicDeletedOff, p.getStringSet(KEY_TOPIC_DELETED_OFF, null));
+        loadStringsInto(topicEditedOff, p.getStringSet(KEY_TOPIC_EDITED_OFF, null));
+        loadStringsInto(topicDeletedAlways, p.getStringSet(KEY_TOPIC_DELETED_ALWAYS, null));
+        loadStringsInto(topicEditedAlways, p.getStringSet(KEY_TOPIC_EDITED_ALWAYS, null));
         loadInto(ghostAlways, p.getStringSet(KEY_GHOST_ALWAYS, null));
         loadInto(ghostNever, p.getStringSet(KEY_GHOST_NEVER, null));
         loaded = true;
@@ -75,6 +94,18 @@ public class NovagramKeepConfig {
         }
     }
 
+    private static void loadStringsInto(Set<String> target, Set<String> raw) {
+        target.clear();
+        if (raw == null) {
+            return;
+        }
+        for (String s : raw) {
+            if (s != null && s.indexOf(':') > 0) {
+                target.add(s);
+            }
+        }
+    }
+
     private static synchronized void save() {
         if (ApplicationLoader.applicationContext == null) {
             return;
@@ -82,7 +113,13 @@ public class NovagramKeepConfig {
         prefs().edit()
                 .putStringSet(KEY_DELETED_OFF, toSet(deletedOff))
                 .putStringSet(KEY_EDITED_OFF, toSet(editedOff))
-                .putStringSet(KEY_ENABLED, toSet(enabled))
+                .putStringSet(KEY_DELETED_ALWAYS, toSet(deletedAlways))
+                .putStringSet(KEY_EDITED_ALWAYS, toSet(editedAlways))
+                .putStringSet(KEY_ENABLED, new HashSet<>())
+                .putStringSet(KEY_TOPIC_DELETED_OFF, new HashSet<>(topicDeletedOff))
+                .putStringSet(KEY_TOPIC_EDITED_OFF, new HashSet<>(topicEditedOff))
+                .putStringSet(KEY_TOPIC_DELETED_ALWAYS, new HashSet<>(topicDeletedAlways))
+                .putStringSet(KEY_TOPIC_EDITED_ALWAYS, new HashSet<>(topicEditedAlways))
                 .putStringSet(KEY_GHOST_ALWAYS, toSet(ghostAlways))
                 .putStringSet(KEY_GHOST_NEVER, toSet(ghostNever))
                 .apply();
@@ -96,66 +133,310 @@ public class NovagramKeepConfig {
         return result;
     }
 
-    /** Whether deleted messages are kept in this chat. */
-    public static synchronized boolean keepDeleted(long dialogId) {
+    private static String topicKey(long dialogId, long topicId) {
+        return dialogId + ":" + topicId;
+    }
+
+    private static Long dialogFromTopicKey(String key) {
+        if (key == null) {
+            return null;
+        }
+        int colon = key.indexOf(':');
+        if (colon <= 0) {
+            return null;
+        }
+        try {
+            return Long.parseLong(key.substring(0, colon));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static boolean isTopicKeyForChat(String key, long dialogId) {
+        Long id = dialogFromTopicKey(key);
+        return id != null && id == dialogId;
+    }
+
+    /** Whether deleted messages are kept in this chat (whole dialog, no topic override). */
+    public static boolean keepDeleted(long dialogId) {
+        return keepDeleted(dialogId, 0);
+    }
+
+    /**
+     * Whether deleted messages are kept in this chat/topic.
+     * topicId == 0 means the whole dialog; a non-zero topic checks its own override first and
+     * falls back to the dialog override and then the global switch.
+     */
+    public static synchronized boolean keepDeleted(long dialogId, long topicId) {
         ensureLoaded();
+        if (topicId != 0) {
+            String tk = topicKey(dialogId, topicId);
+            if (topicDeletedOff.contains(tk)) {
+                return false;
+            }
+            if (topicDeletedAlways.contains(tk)) {
+                return true;
+            }
+        }
         if (deletedOff.contains(dialogId)) {
             return false;
         }
-        return enabled.contains(dialogId) || NovagramConfig.saveDeletedMessages;
+        if (deletedAlways.contains(dialogId)) {
+            return true;
+        }
+        return NovagramConfig.saveDeletedMessages;
     }
 
-    /** Whether edited messages are kept in this chat. */
-    public static synchronized boolean keepEdited(long dialogId) {
+    /** Whether edited messages are kept in this chat (whole dialog, no topic override). */
+    public static boolean keepEdited(long dialogId) {
+        return keepEdited(dialogId, 0);
+    }
+
+    /** Whether edited messages are kept in this chat/topic. */
+    public static synchronized boolean keepEdited(long dialogId, long topicId) {
         ensureLoaded();
+        if (topicId != 0) {
+            String tk = topicKey(dialogId, topicId);
+            if (topicEditedOff.contains(tk)) {
+                return false;
+            }
+            if (topicEditedAlways.contains(tk)) {
+                return true;
+            }
+        }
         if (editedOff.contains(dialogId)) {
             return false;
         }
-        return enabled.contains(dialogId) || NovagramConfig.saveEditedMessages;
+        if (editedAlways.contains(dialogId)) {
+            return true;
+        }
+        return NovagramConfig.saveEditedMessages;
     }
 
-    /** True when this chat has an explicit override instead of inheriting the global switch. */
+    /** True when this chat (or one of its topics) has an explicit keep override. */
     public static synchronized boolean hasOverride(long dialogId) {
         ensureLoaded();
-        return enabled.contains(dialogId) || deletedOff.contains(dialogId) || editedOff.contains(dialogId);
+        if (deletedAlways.contains(dialogId) || editedAlways.contains(dialogId)
+                || deletedOff.contains(dialogId) || editedOff.contains(dialogId)) {
+            return true;
+        }
+        return hasAnyTopicOverride(dialogId);
     }
 
-    /** State of a chat's override: 0 = inherit, 1 = always on, 2 = always off. */
-    public static synchronized int getMode(long dialogId) {
+    /** True when a topic has an explicit override. */
+    public static synchronized boolean hasTopicOverride(long dialogId, long topicId) {
         ensureLoaded();
-        if (enabled.contains(dialogId)) {
-            return 1;
+        if (topicId == 0) {
+            return false;
         }
-        if (deletedOff.contains(dialogId) || editedOff.contains(dialogId)) {
-            return 2;
+        String tk = topicKey(dialogId, topicId);
+        return topicDeletedAlways.contains(tk) || topicEditedAlways.contains(tk)
+                || topicDeletedOff.contains(tk) || topicEditedOff.contains(tk);
+    }
+
+    /** True when any topic of this dialog has an explicit override. */
+    public static synchronized boolean hasAnyTopicOverride(long dialogId) {
+        ensureLoaded();
+        for (String key : topicDeletedAlways) {
+            if (isTopicKeyForChat(key, dialogId)) return true;
         }
+        for (String key : topicEditedAlways) {
+            if (isTopicKeyForChat(key, dialogId)) return true;
+        }
+        for (String key : topicDeletedOff) {
+            if (isTopicKeyForChat(key, dialogId)) return true;
+        }
+        for (String key : topicEditedOff) {
+            if (isTopicKeyForChat(key, dialogId)) return true;
+        }
+        return false;
+    }
+
+    /** Explicit deleted-message mode at the dialog level: 0 inherit, 1 always, 2 never. */
+    public static int getDeletedMode(long dialogId) {
+        return getDeletedMode(dialogId, 0);
+    }
+
+    /** Explicit deleted-message mode at the dialog (topicId == 0) or topic level. */
+    public static synchronized int getDeletedMode(long dialogId, long topicId) {
+        ensureLoaded();
+        if (topicId != 0) {
+            String tk = topicKey(dialogId, topicId);
+            if (topicDeletedAlways.contains(tk)) return 1;
+            if (topicDeletedOff.contains(tk)) return 2;
+            return 0;
+        }
+        if (deletedAlways.contains(dialogId)) return 1;
+        if (deletedOff.contains(dialogId)) return 2;
         return 0;
     }
 
-    /** Applies a mode from {@link #getMode} to one chat. */
-    public static synchronized void setMode(long dialogId, int mode) {
+    /** Explicit edited-message mode at the dialog level: 0 inherit, 1 always, 2 never. */
+    public static int getEditedMode(long dialogId) {
+        return getEditedMode(dialogId, 0);
+    }
+
+    /** Explicit edited-message mode at the dialog (topicId == 0) or topic level. */
+    public static synchronized int getEditedMode(long dialogId, long topicId) {
         ensureLoaded();
+        if (topicId != 0) {
+            String tk = topicKey(dialogId, topicId);
+            if (topicEditedAlways.contains(tk)) return 1;
+            if (topicEditedOff.contains(tk)) return 2;
+            return 0;
+        }
+        if (editedAlways.contains(dialogId)) return 1;
+        if (editedOff.contains(dialogId)) return 2;
+        return 0;
+    }
+
+    /** Applies a deleted-message mode (0 inherit, 1 always, 2 never) to a dialog or topic. */
+    public static synchronized void setDeletedMode(long dialogId, long topicId, int mode) {
+        ensureLoaded();
+        if (topicId != 0) {
+            String tk = topicKey(dialogId, topicId);
+            topicDeletedAlways.remove(tk);
+            topicDeletedOff.remove(tk);
+            if (mode == 1) {
+                topicDeletedAlways.add(tk);
+            } else if (mode == 2) {
+                topicDeletedOff.add(tk);
+            }
+            save();
+            return;
+        }
+        deletedAlways.remove(dialogId);
         deletedOff.remove(dialogId);
-        editedOff.remove(dialogId);
-        enabled.remove(dialogId);
         if (mode == 1) {
-            enabled.add(dialogId);
+            deletedAlways.add(dialogId);
         } else if (mode == 2) {
             deletedOff.add(dialogId);
+        }
+        save();
+    }
+
+    /** Applies an edited-message mode (0 inherit, 1 always, 2 never) to a dialog or topic. */
+    public static synchronized void setEditedMode(long dialogId, long topicId, int mode) {
+        ensureLoaded();
+        if (topicId != 0) {
+            String tk = topicKey(dialogId, topicId);
+            topicEditedAlways.remove(tk);
+            topicEditedOff.remove(tk);
+            if (mode == 1) {
+                topicEditedAlways.add(tk);
+            } else if (mode == 2) {
+                topicEditedOff.add(tk);
+            }
+            save();
+            return;
+        }
+        editedAlways.remove(dialogId);
+        editedOff.remove(dialogId);
+        if (mode == 1) {
+            editedAlways.add(dialogId);
+        } else if (mode == 2) {
             editedOff.add(dialogId);
         }
         save();
     }
 
-    /** Chats with an explicit override, for the settings list. */
+    public static void setDeletedMode(long dialogId, int mode) {
+        setDeletedMode(dialogId, 0, mode);
+    }
+
+    public static void setEditedMode(long dialogId, int mode) {
+        setEditedMode(dialogId, 0, mode);
+    }
+
+    /** Combined dialog-level mode kept for existing callers: 0 inherit, 1 always, 2 never. */
+    public static synchronized int getMode(long dialogId) {
+        return getMode(dialogId, 0);
+    }
+
+    /** Combined mode at dialog or topic level: 1 only if both kinds are always, 2 if both never. */
+    public static synchronized int getMode(long dialogId, long topicId) {
+        ensureLoaded();
+        int deleted = getDeletedMode(dialogId, topicId);
+        int edited = getEditedMode(dialogId, topicId);
+        if (deleted == 1 && edited == 1) return 1;
+        if (deleted == 2 && edited == 2) return 2;
+        return 0;
+    }
+
+    /** Applies a combined mode from {@link #getMode} to one chat (or topic when topicId != 0). */
+    public static void setMode(long dialogId, int mode) {
+        setMode(dialogId, 0, mode);
+    }
+
+    /** Applies a combined mode to a chat or one of its topics. */
+    public static void setMode(long dialogId, long topicId, int mode) {
+        setDeletedMode(dialogId, topicId, mode);
+        setEditedMode(dialogId, topicId, mode);
+    }
+
+    /** Topic ids of this dialog that have any explicit keep override. */
+    public static synchronized Set<Long> getTopicOverrideIds(long dialogId) {
+        ensureLoaded();
+        Set<Long> result = new HashSet<>();
+        addTopicIds(result, topicDeletedAlways, dialogId);
+        addTopicIds(result, topicEditedAlways, dialogId);
+        addTopicIds(result, topicDeletedOff, dialogId);
+        addTopicIds(result, topicEditedOff, dialogId);
+        return result;
+    }
+
+    private static void addTopicIds(Set<Long> result, Set<String> keys, long dialogId) {
+        for (String key : keys) {
+            Long id = dialogFromTopicKey(key);
+            if (id != null && id == dialogId) {
+                int colon = key.indexOf(':');
+                if (colon > 0 && colon + 1 < key.length()) {
+                    try {
+                        result.add(Long.parseLong(key.substring(colon + 1)));
+                    } catch (NumberFormatException ignore) {
+                    }
+                }
+            }
+        }
+    }
+
+    /** Clears all keep overrides for one topic. */
+    public static synchronized void clearTopicOverrides(long dialogId, long topicId) {
+        ensureLoaded();
+        if (topicId == 0) {
+            return;
+        }
+        String tk = topicKey(dialogId, topicId);
+        boolean changed = topicDeletedAlways.remove(tk) | topicEditedAlways.remove(tk)
+                | topicDeletedOff.remove(tk) | topicEditedOff.remove(tk);
+        if (changed) {
+            save();
+        }
+    }
+
+    /** Chats (and chats with topic overrides) with an explicit keep/ghost override. */
     public static synchronized Set<Long> getOverriddenChats() {
         ensureLoaded();
-        Set<Long> result = new HashSet<>(enabled);
+        Set<Long> result = new HashSet<>(deletedAlways);
+        result.addAll(editedAlways);
         result.addAll(deletedOff);
         result.addAll(editedOff);
+        addTopicDialogs(result, topicDeletedAlways);
+        addTopicDialogs(result, topicEditedAlways);
+        addTopicDialogs(result, topicDeletedOff);
+        addTopicDialogs(result, topicEditedOff);
         result.addAll(ghostAlways);
         result.addAll(ghostNever);
         return result;
+    }
+
+    private static void addTopicDialogs(Set<Long> result, Set<String> keys) {
+        for (String key : keys) {
+            Long dialogId = dialogFromTopicKey(key);
+            if (dialogId != null) {
+                result.add(dialogId);
+            }
+        }
     }
 
     /** True when this chat has an explicit Ghost Mode override. */
@@ -265,26 +546,33 @@ public class NovagramKeepConfig {
     }
 
     /**
-     * Serialises the per-chat overrides for the LAN sync. Only the overrides travel: chats that
-     * inherit the global switches add nothing, so the payload stays proportional to what the user
-     * actually changed rather than to the number of dialogs.
+     * Serialises the per-chat and per-topic overrides for LAN sync. Only explicit overrides
+     * travel, so the payload stays proportional to what the user actually changed.
      */
     public static synchronized org.json.JSONObject exportJson() {
         ensureLoaded();
         org.json.JSONObject json = new org.json.JSONObject();
         try {
-            json.put("always", toJsonArray(enabled));
+            Set<Long> both = new HashSet<>(deletedAlways);
+            both.retainAll(editedAlways);
+            json.put("always", toJsonArray(both));
+            json.put("deleted_always", toJsonArray(deletedAlways));
+            json.put("edited_always", toJsonArray(editedAlways));
             json.put("deleted_off", toJsonArray(deletedOff));
             json.put("edited_off", toJsonArray(editedOff));
+            json.put("topic_deleted_always", toJsonArray(topicDeletedAlways));
+            json.put("topic_edited_always", toJsonArray(topicEditedAlways));
+            json.put("topic_deleted_off", toJsonArray(topicDeletedOff));
+            json.put("topic_edited_off", toJsonArray(topicEditedOff));
         } catch (org.json.JSONException e) {
             FileLog.e(e);
         }
         return json;
     }
 
-    private static org.json.JSONArray toJsonArray(Set<Long> source) {
+    private static org.json.JSONArray toJsonArray(Set<?> source) {
         org.json.JSONArray arr = new org.json.JSONArray();
-        for (Long id : source) {
+        for (Object id : source) {
             arr.put(String.valueOf(id));
         }
         return arr;
@@ -297,32 +585,58 @@ public class NovagramKeepConfig {
         }
         ensureLoaded();
         int merged = 0;
-        merged += mergeInto(enabled, json.optJSONArray("always"), true);
-        merged += mergeInto(deletedOff, json.optJSONArray("deleted_off"), false);
-        merged += mergeInto(editedOff, json.optJSONArray("edited_off"), false);
+        merged += mergeInto(deletedAlways, deletedOff, json.optJSONArray("always"));
+        merged += mergeInto(editedAlways, editedOff, json.optJSONArray("always"));
+        merged += mergeInto(deletedAlways, deletedOff, json.optJSONArray("deleted_always"));
+        merged += mergeInto(editedAlways, editedOff, json.optJSONArray("edited_always"));
+        merged += mergeInto(deletedOff, deletedAlways, json.optJSONArray("deleted_off"));
+        merged += mergeInto(editedOff, editedAlways, json.optJSONArray("edited_off"));
+        merged += mergeTopicInto(topicDeletedAlways, topicDeletedOff, json.optJSONArray("topic_deleted_always"));
+        merged += mergeTopicInto(topicEditedAlways, topicEditedOff, json.optJSONArray("topic_edited_always"));
+        merged += mergeTopicInto(topicDeletedOff, topicDeletedAlways, json.optJSONArray("topic_deleted_off"));
+        merged += mergeTopicInto(topicEditedOff, topicEditedAlways, json.optJSONArray("topic_edited_off"));
         if (merged > 0) {
             save();
         }
         return merged;
     }
 
-    private static int mergeInto(Set<Long> target, org.json.JSONArray arr, boolean exclusive) {
+    private static int mergeInto(Set<Long> target, Set<Long> opposite, org.json.JSONArray arr) {
         if (arr == null) {
             return 0;
         }
         int merged = 0;
         for (int i = 0; i < arr.length(); i++) {
-            long dialogId = arr.optLong(i, 0);
-            if (dialogId == 0) {
-                continue;
+            long dialogId;
+            try {
+                dialogId = Long.parseLong(arr.optString(i, "0"));
+            } catch (NumberFormatException e) {
+                dialogId = arr.optLong(i, 0);
             }
-            if (exclusive && (deletedOff.contains(dialogId) || editedOff.contains(dialogId))) {
-                continue;
-            }
-            if (!exclusive && enabled.contains(dialogId)) {
+            if (dialogId == 0 || opposite.contains(dialogId)) {
                 continue;
             }
             if (target.add(dialogId)) {
+                merged++;
+            }
+        }
+        return merged;
+    }
+
+    private static int mergeTopicInto(Set<String> target, Set<String> opposite, org.json.JSONArray arr) {
+        if (arr == null) {
+            return 0;
+        }
+        int merged = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            String key = arr.optString(i, "");
+            if (dialogFromTopicKey(key) == null) {
+                continue;
+            }
+            if (opposite.contains(key)) {
+                continue;
+            }
+            if (target.add(key)) {
                 merged++;
             }
         }

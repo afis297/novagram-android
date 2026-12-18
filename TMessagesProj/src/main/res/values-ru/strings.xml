@@ -301,6 +301,7 @@
     <string name="NovagramPerChatInherit">Как в настройках NovaGram</string>
     <string name="NovagramPerChatAlways">Всегда сохранять</string>
     <string name="NovagramPerChatNever">Не сохранять</string>
+    <string name="NovagramPerChatReset">Сбросить правило чата</string>
     <string name="NovagramKeepSync">Синхронизация с десктопом</string>
     <string name="NovagramKeepSyncInfo">Передаёт правила чатов и сохранённые удалённые сообщения на другое устройство в той же сети Wi-Fi. Синхронизация идёт в фоне каждый час</string>
     <string name="NovagramKeepSyncHostHint">Адрес, например 192.168.1.10</string>
@@ -338,6 +339,19 @@
     <string name="NovagramOffEnableAccess">Включить офлайн-доступ</string>
     <string name="NovagramOffDeleteChatCache">Удалить кеш чата</string>
     <string name="NovagramOffStop">Остановить</string>
+    <string name="NovagramOffSavingDeleted">Удалённые сообщения</string>
+    <string name="NovagramOffSavingEdited">Изменённые сообщения</string>
+    <string name="NovagramOffSavingInherit">По умолчанию</string>
+    <string name="NovagramOffSavingAlways">Всегда сохранять</string>
+    <string name="NovagramOffSavingNever">Не сохранять</string>
+    <string name="NovagramOffTopicRules">Правила для топиков…</string>
+    <string name="NovagramOffTopicRulesTitle">Сохранение по топикам</string>
+    <string name="NovagramOffTopicRulesEmpty">Топики не найдены. Откройте форум или включите его офлайн-кеш.</string>
+    <string name="NovagramOffTopicGeneral">Общая</string>
+    <string name="NovagramOffTopicNumber">Топик %1$d</string>
+    <string name="NovagramOffTopicReset">Сбросить правила топика</string>
+    <string name="NovagramOffTopicBack">Назад к топикам</string>
+    <string name="NovagramOffSavingRules">Сохранение: удалённые %1$s, изменённые %2$s</string>
     <string name="NovagramOffResetTo">Сбросить к %1$s</string>
     <string name="NovagramOffTitle">Офлайн-режим</string>
     <string name="NovagramOffLimitsInfo">Старые сообщения и самые большие чаты удаляются автоматически при превышении лимитов.</string>

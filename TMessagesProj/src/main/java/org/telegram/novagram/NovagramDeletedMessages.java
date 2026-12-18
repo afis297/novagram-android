@@ -232,6 +232,11 @@ public class NovagramDeletedMessages {
 
     /** Records a kept message together with the full snapshot the clients can restore. */
     public static synchronized void markKept(long dialogId, int mid, TLRPC.Message message) {
+        markKept(dialogId, mid, message, resolveTopicId(dialogId, message));
+    }
+
+    /** Records a kept message in the given topic (topicId == 0 for non-forum chats). */
+    public static synchronized void markKept(long dialogId, int mid, TLRPC.Message message, long topicId) {
         ensureLoaded();
         String key = key(dialogId, mid);
         if (localDeleted.containsKey(key)) {
@@ -253,7 +258,7 @@ public class NovagramDeletedMessages {
                 message.attachPath = copiedPath;
             }
             try {
-                snapshot = NovagramHistoryStore.snapshotFromMessage(message, dialogId);
+                snapshot = NovagramHistoryStore.snapshotFromMessage(message, dialogId, topicId);
                 blob = NovagramHistoryStore.blobFromMessage(message);
             } finally {
                 if (copiedPath != null) {
@@ -262,11 +267,23 @@ public class NovagramDeletedMessages {
             }
         }
         int account = NovagramHistoryStore.currentAccount();
-        NovagramHistoryStore.upsertKept(account, dialogId, mid, ts, 0, snapshot, blob);
+        NovagramHistoryStore.upsertKept(account, dialogId, mid, ts, topicId, snapshot, blob);
         kept.put(key, ts);
         try {
             NovagramOfflineCache.getInstance().markMessageDeleted(account, dialogId, mid);
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static long resolveTopicId(long dialogId, TLRPC.Message message) {
+        if (message == null) {
+            return 0;
+        }
+        try {
+            return MessageObject.getTopicIdForMessage(
+                    NovagramHistoryStore.currentAccount(), message, dialogId);
+        } catch (Throwable ignore) {
+            return 0;
         }
     }
 
@@ -325,8 +342,15 @@ public class NovagramDeletedMessages {
             }
             int account = mo.currentAccount;
             long dialogId = mo.getDialogId();
-            if (dialogId == 0 || DialogObject.isEncryptedDialog(dialogId)
-                    || !NovagramKeepConfig.keepDeleted(dialogId)) {
+            if (dialogId == 0 || DialogObject.isEncryptedDialog(dialogId)) {
+                continue;
+            }
+            long topicId = 0;
+            try {
+                topicId = MessageObject.getTopicIdForMessage(account, mo.messageOwner, dialogId);
+            } catch (Throwable ignored) {
+            }
+            if (!NovagramKeepConfig.keepDeleted(dialogId, topicId)) {
                 continue;
             }
             try {
@@ -605,6 +629,7 @@ public class NovagramDeletedMessages {
                     Long previous = kept.get(key);
                     boolean markerChanged = previous == null || previous < entry.timestamp;
                     boolean contentChanged = value.has("x") || value.has("mt") || value.has("mp");
+                    long topicId = value.optLong("tp", 0L);
                     String snapshot = null;
                     byte[] blob = null;
                     if (contentChanged) {
@@ -626,7 +651,7 @@ public class NovagramDeletedMessages {
                             }
                         }
                         NovagramHistoryStore.upsertKept(
-                                account, entry.dialogId, entry.mid, ts, 0,
+                                account, entry.dialogId, entry.mid, ts, topicId,
                                 contentChanged ? snapshot : null, blob);
                         kept.put(key, ts);
                         result.kept.add(new Entry(entry.dialogId, entry.mid, ts));

@@ -28150,8 +28150,15 @@ public class ChatActivity extends BaseFragment implements
                         unreadCountChanged = true;
                     }
                 }
-                if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialog_id) && !org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(dialog_id, mid)) {
-                    org.telegram.novagram.NovagramDeletedMessages.markKept(dialog_id, mid, obj.messageOwner);
+                long keepDeletedTopicId = 0;
+                try {
+                    keepDeletedTopicId = MessageObject.getTopicIdForMessage(currentAccount, obj.messageOwner, dialog_id);
+                } catch (Throwable ignored) {
+                }
+                if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialog_id, keepDeletedTopicId)
+                        && !org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(dialog_id, mid)) {
+                    org.telegram.novagram.NovagramDeletedMessages.markKept(
+                            dialog_id, mid, obj.messageOwner, keepDeletedTopicId);
                     obj.isDeleted = true;
                     obj.deleted = false;
                     int index = chatAdapter != null && chatAdapter.isFiltered && filteredMessagesDict != null ? chatAdapter.filteredMessages.indexOf(filteredMessagesDict.get(mid)) : messages.indexOf(obj);
@@ -28495,11 +28502,22 @@ public class ChatActivity extends BaseFragment implements
             }
 
             addToPolls(messageObject, old);
-            if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialog_id) && !messageObject.isOut() && old != null && old.messageOwner != null && messageObject.messageOwner != null && !org.telegram.novagram.NovagramE2EE.isEncrypted(messageObject.messageOwner.message)) {
+            long keepEditedTopicId = 0;
+            try {
+                keepEditedTopicId = messageObject.messageOwner != null
+                        ? MessageObject.getTopicIdForMessage(currentAccount, messageObject.messageOwner, dialog_id)
+                        : 0;
+            } catch (Throwable ignored) {
+            }
+            if (org.telegram.novagram.NovagramKeepConfig.keepEdited(dialog_id, keepEditedTopicId)
+                    && !messageObject.isOut() && old != null && old.messageOwner != null
+                    && messageObject.messageOwner != null
+                    && !org.telegram.novagram.NovagramE2EE.isEncrypted(messageObject.messageOwner.message)) {
                 boolean oldHasContent = !android.text.TextUtils.isEmpty(old.messageOwner.message)
                         || (old.messageOwner.media != null && !(old.messageOwner.media instanceof TLRPC.TL_messageMediaEmpty));
                 if (oldHasContent) {
-                    org.telegram.novagram.NovagramEditHistory.record(dialog_id, messageObject.getId(), old.messageOwner);
+                    org.telegram.novagram.NovagramEditHistory.record(
+                            dialog_id, messageObject.getId(), old.messageOwner, keepEditedTopicId);
                 }
             }
             if (old.richCheckboxEcho && messageObject.type == MessageObject.TYPE_ARTICLE && old.richLayout != null && messageObject.messageOwner != null) {

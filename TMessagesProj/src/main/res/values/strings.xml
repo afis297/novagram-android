@@ -11609,6 +11609,7 @@
     <string name="NovagramPerChatInherit">Same as in NovaGram settings</string>
     <string name="NovagramPerChatAlways">Always keep</string>
     <string name="NovagramPerChatNever">Never keep</string>
+    <string name="NovagramPerChatReset">Reset chat rules</string>
     <string name="NovagramKeepSync">Sync with desktop</string>
     <string name="NovagramKeepSyncInfo">Shares chat rules and kept deleted messages with another device on the same Wi-Fi. Runs hourly in the background</string>
     <string name="NovagramKeepSyncHostHint">Address, e.g. 192.168.1.10</string>
@@ -11646,6 +11647,19 @@
     <string name="NovagramOffEnableAccess">Enable offline access</string>
     <string name="NovagramOffDeleteChatCache">Delete chat cache</string>
     <string name="NovagramOffStop">Stop</string>
+    <string name="NovagramOffSavingDeleted">Deleted messages</string>
+    <string name="NovagramOffSavingEdited">Edited messages</string>
+    <string name="NovagramOffSavingInherit">Default</string>
+    <string name="NovagramOffSavingAlways">Always keep</string>
+    <string name="NovagramOffSavingNever">Never keep</string>
+    <string name="NovagramOffTopicRules">Topic rules…</string>
+    <string name="NovagramOffTopicRulesTitle">Saving rules for topics</string>
+    <string name="NovagramOffTopicRulesEmpty">No topics found. Open the forum or enable its offline cache first.</string>
+    <string name="NovagramOffTopicGeneral">General</string>
+    <string name="NovagramOffTopicNumber">Topic %1$d</string>
+    <string name="NovagramOffTopicReset">Reset topic rules</string>
+    <string name="NovagramOffTopicBack">Back to topics</string>
+    <string name="NovagramOffSavingRules">Saving: deleted %1$s, edited %2$s</string>
     <string name="NovagramOffResetTo">Reset to %1$s</string>
     <string name="NovagramOffTitle">Offline mode</string>
     <string name="NovagramOffLimitsInfo">Oldest messages and the largest chats are dropped automatically when limits are exceeded.</string>

@@ -28,6 +28,19 @@ public final class NovagramEditHistory {
 
     /** Stores the message as it was before the edit. Returns the revision id or 0. */
     public static long record(long dialogId, int mid, TLRPC.Message oldMessage) {
+        long topicId = 0;
+        if (oldMessage != null) {
+            try {
+                topicId = org.telegram.messenger.MessageObject.getTopicIdForMessage(
+                        NovagramHistoryStore.currentAccount(), oldMessage, dialogId);
+            } catch (Throwable ignored) {
+            }
+        }
+        return record(dialogId, mid, oldMessage, topicId);
+    }
+
+    /** Stores the message as it was before the edit in a specific topic. */
+    public static long record(long dialogId, int mid, TLRPC.Message oldMessage, long topicId) {
         if (oldMessage == null || dialogId == 0 || mid == 0) {
             return 0;
         }
@@ -37,7 +50,7 @@ public final class NovagramEditHistory {
         if (!hasText && !hasMedia) {
             return 0;
         }
-        JSONObject snapshot = NovagramHistoryStore.snapshotObject(oldMessage, dialogId);
+        JSONObject snapshot = NovagramHistoryStore.snapshotObject(oldMessage, dialogId, topicId);
         if (snapshot == null) {
             return 0;
         }
@@ -53,7 +66,7 @@ public final class NovagramEditHistory {
                 NovagramHistoryStore.currentAccount(),
                 dialogId,
                 mid,
-                snapshot.optLong("tp", 0L),
+                snapshot.optLong("tp", topicId),
                 snapshot.optInt("ed", 0),
                 snapshot.optInt("cr", (int) NovagramHistoryStore.nowSeconds()),
                 snapshot.toString(),
