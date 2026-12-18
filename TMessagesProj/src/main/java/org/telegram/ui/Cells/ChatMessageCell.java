@@ -15989,7 +15989,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     private boolean hasSelectionOverlay() {
         int selectionOverlayColor = getSelectionOverlayColor();
-        return selectionOverlayColor != 0 && selectionOverlayColor != 0xffff0000;
+        // Overlay is drawn on top of the message content, so opaque values would hide the text.
+        return selectionOverlayColor != 0 && selectionOverlayColor != 0xffff0000 && Color.alpha(selectionOverlayColor) != 0xff;
     }
 
     public boolean isDrawSelectionBackground() {

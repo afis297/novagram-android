@@ -8313,6 +8313,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 getSavedMessagesController().deleteAllDialogs();
             }
             getMessagesStorage().deleteDialog(did, onlyHistory);
+            clearOfflineCacheForDialog(did);
             return;
         }
         for (int i = 0; i < sendAsPeers.size(); i++) {
@@ -8359,6 +8360,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 getSavedMessagesController().deleteAllDialogs();
             }
             getMessagesStorage().deleteDialog(did, onlyHistory);
+            clearOfflineCacheForDialog(did);
             TLRPC.Dialog dialog = dialogs_dict.get(did);
             if (onlyHistory == 0 || onlyHistory == 3) {
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogDeleted, did, 0);
@@ -9813,12 +9815,176 @@ public class MessagesController extends BaseController implements NotificationCe
         loadMessagesInternal(dialogId, mergeDialogId, loadInfo, count, max_id, offset_date, fromCache, midDate, classGuid, load_type, last_message_id, mode, threadMessageId, loadIndex, first_unread, unread_count, last_date, queryFromServer, mentionsCount, true, true, isTopic, null, 0L);
     }
 
+    private int getOfflineReadMaxBase(long dialogId, long threadMessageId, boolean isTopic) {
+        int readMax = 0;
+        try {
+            TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+            Integer cached = dialogs_read_inbox_max.get(dialogId);
+            if (dialog != null) {
+                readMax = Math.max(readMax, dialog.read_inbox_max_id);
+                // If SQLite lost the message rows (normal cache still holds them), the stored
+                // read marker can be more reliable than an inferred one.
+                if (dialog.read_inbox_max_id <= 0 && dialog.top_message > 0 && dialog.unread_count > 0 && dialog.unread_count < dialog.top_message) {
+                    readMax = Math.max(readMax, dialog.top_message - dialog.unread_count);
+                }
+            }
+            if (cached != null) {
+                readMax = Math.max(readMax, cached);
+            }
+            readMax = Math.max(readMax, org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId));
+            if (isTopic && threadMessageId > 0 && dialogId < 0) {
+                TLRPC.TL_forumTopic topic = getTopicsController().findTopic(-dialogId, threadMessageId);
+                if (topic != null && topic.read_inbox_max_id > readMax) {
+                    readMax = topic.read_inbox_max_id;
+                }
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+        return readMax;
+    }
+
+    /** Number of unread incoming messages actually present in the offline JSON snapshot. */
+    private int countOfflineUnreadForDialog(int account, long dialogId, int readMax, long threadMessageId) {
+        if (dialogId == 0) {
+            return 0;
+        }
+        try {
+            List<org.telegram.novagram.NovagramOfflineCache.CachedMessage> list =
+                    org.telegram.novagram.NovagramOfflineCache.getInstance().getCachedMessages(account, dialogId);
+            int count = 0;
+            int tid = threadMessageId > 0 ? (int) threadMessageId : 0;
+            for (int i = 0; i < list.size(); i++) {
+                org.telegram.novagram.NovagramOfflineCache.CachedMessage cm = list.get(i);
+                if (cm == null || cm.messageId <= 0 || cm.out || cm.deleted || cm.messageId <= readMax) {
+                    continue;
+                }
+                if (tid > 0 && cm.topicId != tid && !(tid == 1 && cm.topicId == 0)) {
+                    continue;
+                }
+                count++;
+            }
+            return count;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return 0;
+        }
+    }
+
+    private int getOfflineMaxCachedMessageId(int account, long dialogId, long threadMessageId) {
+        try {
+            List<org.telegram.novagram.NovagramOfflineCache.CachedMessage> list =
+                    org.telegram.novagram.NovagramOfflineCache.getInstance().getCachedMessages(account, dialogId);
+            int maxId = 0;
+            int tid = threadMessageId > 0 ? (int) threadMessageId : 0;
+            for (int i = 0; i < list.size(); i++) {
+                org.telegram.novagram.NovagramOfflineCache.CachedMessage cm = list.get(i);
+                if (cm == null || cm.messageId <= maxId || cm.messageId <= 0) {
+                    continue;
+                }
+                if (tid > 0 && cm.topicId != tid && !(tid == 1 && cm.topicId == 0)) {
+                    continue;
+                }
+                maxId = cm.messageId;
+            }
+            return maxId;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return 0;
+        }
+    }
+
+    private void clearOfflineCacheForDialog(long dialogId) {
+        try {
+            org.telegram.novagram.NovagramOfflineCache cache = org.telegram.novagram.NovagramOfflineCache.getInstance();
+            cache.clearPendingReadUpTo(currentAccount, dialogId, Integer.MAX_VALUE);
+            cache.clearChatCacheAsync(currentAccount, dialogId);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+    }
+
     private void loadMessagesInternal(long dialogId, long mergeDialogId, boolean loadInfo, int count, int max_id, int offset_date, boolean fromCache, int minDate, int classGuid, int load_type, int last_message_id, int mode, long threadMessageId, int loadIndex, int first_unread, int unread_count, int last_date, boolean queryFromServer, int mentionsCount, boolean loadDialog, boolean processMessages, boolean isTopic, Timer loaderLogger, long hash) {
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("load messages in chat " + dialogId + " topic_id " + threadMessageId + " count " + count + " max_id " + max_id + " cache " + fromCache + " mindate = " + minDate + " guid " + classGuid + " load_type " + load_type + " last_message_id " + last_message_id + " mode " + mode + " index " + loadIndex + " firstUnread " + first_unread + " unread_count " + unread_count + " last_date " + last_date + " queryFromServer " + queryFromServer + " isTopic " + isTopic);
         }
         if (BuildVars.LOGS_ENABLED && loaderLogger == null && mode == 0) {
             loaderLogger = new Timer("MessageLoaderLogger dialogId=" + dialogId + " index=" + loadIndex + " count=" + count);
+        }
+        final org.telegram.novagram.NovagramOfflineCache offlineCache = org.telegram.novagram.NovagramOfflineCache.getInstance();
+        final boolean offlineConnection = !ApplicationLoader.isNetworkOnline()
+                || getConnectionsManager().getConnectionState() != ConnectionsManager.ConnectionStateConnected;
+        // Offline opted-in chats must be answered from the JSON snapshot regardless of what
+        // SQLite currently holds (or whether the dialog is in dialogs_dict at all). Keeping this
+        // before the storage branch also avoids delayed/empty SQLite pages and guarantees the
+        // result is processed off the storage queue (processLoadedMessages can wait on it).
+        if (offlineConnection
+                && !DialogObject.isEncryptedDialog(dialogId)
+                && offlineCache.isChatOptedIn(dialogId)
+                && (threadMessageId == 0 || isTopic)
+                && mode != ChatActivity.MODE_SCHEDULED
+                && mode != ChatActivity.MODE_QUICK_REPLIES
+                && mode != ChatActivity.MODE_WELCOME_MESSAGES
+                && mode != ChatActivity.MODE_PINNED) {
+            final long offlineThreadId = isTopic ? threadMessageId : 0;
+            final int offlineBaseReadMax = getOfflineReadMaxBase(dialogId, threadMessageId, isTopic);
+            final int offlineLoadType = load_type;
+            final int offlineMaxId = max_id;
+            final int offlineOffsetDate = offset_date;
+            final int offlineCount = count;
+            final int offlineFirstUnreadArg = first_unread;
+            final int offlineUnreadCountArg = unread_count;
+            final int offlineLastDate = last_date;
+            final boolean offlineQueryFromServer = queryFromServer;
+            final int offlineMentionsCount = mentionsCount;
+            final long offlineMergeDialogId = mergeDialogId;
+            final int offlineLastMessageId = last_message_id;
+            final int offlineMode = mode;
+            final long offlineThreadMessageId = threadMessageId;
+            final int offlineLoadIndex = loadIndex;
+            final boolean offlineProcessMessages = processMessages;
+            final boolean offlineIsTopic = isTopic;
+            final int offlineClassGuid = classGuid;
+            final int offlineMinDate = minDate;
+            final Timer offlineLoaderLogger = loaderLogger;
+            getMessagesStorage().getStorageQueue().postRunnable(() -> {
+                int offlineReadMax = Math.max(offlineBaseReadMax, getMessagesStorage().getDialogReadMaxSync(false, dialogId));
+                int offlineUnread = offlineLoadType == LOAD_FROM_UNREAD
+                        ? countOfflineUnreadForDialog(currentAccount, dialogId, offlineReadMax, offlineThreadId)
+                        : offlineUnreadCountArg;
+                int fetchLoadType = offlineLoadType;
+                int fetchMaxId = offlineMaxId;
+                if (offlineLoadType == LOAD_FROM_UNREAD && offlineUnread == 0) {
+                    // Nothing unread is cached (or all cached messages are already read): show the
+                    // newest page instead of the single anchor message LOAD_FROM_UNREAD can return.
+                    fetchLoadType = LOAD_BACKWARD;
+                    fetchMaxId = 0;
+                }
+                TLRPC.messages_Messages offlineRes = offlineCache.getCachedMessagesAsTL(currentAccount, dialogId, fetchMaxId, offlineCount, fetchLoadType, offlineReadMax, offlineThreadId, offlineOffsetDate);
+                if (offlineRes == null) {
+                    offlineRes = new TLRPC.TL_messages_messages();
+                }
+                if (offlineRes == null || offlineRes.messages == null || offlineRes.messages.isEmpty()) {
+                    // JSON snapshot can be missing/corrupt before the first preload or after a kill;
+                    // fall back to SQLite cache instead of showing an empty offline chat.
+                    getMessagesStorage().getMessages(dialogId, offlineMergeDialogId, loadInfo, offlineCount, offlineMaxId, offlineOffsetDate, offlineMinDate, offlineClassGuid, offlineLoadType, offlineMode, offlineThreadMessageId, offlineLoadIndex, offlineProcessMessages, offlineIsTopic, offlineLoaderLogger);
+                    return;
+                }
+                final TLRPC.messages_Messages result = offlineRes;
+                final int resultSize = result.messages != null ? result.messages.size() : 0;
+                final boolean endReached = resultSize < offlineCount;
+                int finalLastMessageId = offlineLastMessageId;
+                if (offlineLoadType == LOAD_FROM_UNREAD && finalLastMessageId == 0) {
+                    // ChatActivity uses a non-zero last_message_id to enable forward pagination;
+                    // without it a LOAD_FROM_UNREAD page never loads newer cached messages.
+                    finalLastMessageId = getOfflineMaxCachedMessageId(currentAccount, dialogId, offlineThreadId);
+                }
+                final int lastMessageIdToPass = finalLastMessageId;
+                final int firstUnreadToPass = offlineLoadType == LOAD_FROM_UNREAD && offlineReadMax > 0 ? offlineReadMax : offlineFirstUnreadArg;
+                final int unreadToPass = offlineLoadType == LOAD_FROM_UNREAD ? offlineUnread : offlineUnreadCountArg;
+                Utilities.stageQueue.postRunnable(() -> processLoadedMessages(result, resultSize, dialogId, offlineMergeDialogId, offlineCount, offlineMaxId, offlineOffsetDate, false, offlineClassGuid, firstUnreadToPass, lastMessageIdToPass, unreadToPass, offlineLastDate, offlineLoadType, endReached, offlineMode, offlineThreadMessageId, offlineLoadIndex, offlineQueryFromServer, offlineMentionsCount, offlineProcessMessages, offlineIsTopic, null));
+            });
+            return;
         }
         if ((threadMessageId == 0 || isTopic || mode == ChatActivity.MODE_SUGGESTIONS || mode == ChatActivity.MODE_SAVED || mode == ChatActivity.MODE_QUICK_REPLIES || mode == ChatActivity.MODE_WELCOME_MESSAGES) && mode != ChatActivity.MODE_PINNED && (fromCache || DialogObject.isEncryptedDialog(dialogId))) {
             getMessagesStorage().getMessages(dialogId, mergeDialogId, loadInfo, count, max_id, offset_date, minDate, classGuid, load_type, mode, threadMessageId, loadIndex, processMessages, isTopic, loaderLogger);
@@ -10018,24 +10184,48 @@ public class MessagesController extends BaseController implements NotificationCe
                 boolean offline = !ApplicationLoader.isNetworkOnline()
                         || getConnectionsManager().getConnectionState() != ConnectionsManager.ConnectionStateConnected;
                 if (offline) {
-                    if (org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dialogId)) {
+                    if (offlineCache.isChatOptedIn(dialogId)) {
                         final int offlineLoadType = load_type;
-                        final TLRPC.Dialog offlineDialog = dialogs_dict.get(dialogId);
-                        final Integer cachedReadMax = dialogs_read_inbox_max.get(dialogId);
-                        final int baseReadMax = offlineDialog != null ? offlineDialog.read_inbox_max_id
-                                : cachedReadMax != null ? cachedReadMax : 0;
-                        final int offlineReadMax = Math.max(baseReadMax,
-                                org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId));
+                        final int offlineBaseReadMax = getOfflineReadMaxBase(dialogId, threadMessageId, isTopic);
+                        final long offlineThreadId = isTopic ? threadMessageId : 0;
+                        final int offlineMaxId = max_id;
+                        final int offlineOffsetDate = offset_date;
+                        final int offlineCount = count;
+                        final int offlineFirstUnreadArg = first_unread;
+                        final int offlineUnreadCountArg = unread_count;
+                        final int offlineLastDate = last_date;
+                        final boolean offlineQueryFromServer = queryFromServer;
+                        final int offlineMentionsCount = mentionsCount;
+                        final long offlineMergeDialogId = mergeDialogId;
+                        final int offlineLastMessageId = last_message_id;
+                        final int offlineMode = mode;
+                        final long offlineThreadMessageId = threadMessageId;
+                        final int offlineLoadIndex = loadIndex;
+                        final boolean offlineProcessMessages = processMessages;
+                        final boolean offlineIsTopic = isTopic;
+                        final int offlineClassGuid = classGuid;
                         getMessagesStorage().getStorageQueue().postRunnable(() -> {
-                            TLRPC.messages_Messages offlineRes = org.telegram.novagram.NovagramOfflineCache.getInstance().getCachedMessagesAsTL(currentAccount, dialogId, max_id, count, offlineLoadType, offlineReadMax, isTopic ? threadMessageId : 0, offset_date);
+                            int offlineReadMax = Math.max(offlineBaseReadMax, getMessagesStorage().getDialogReadMaxSync(false, dialogId));
+                            int offlineUnread = offlineLoadType == LOAD_FROM_UNREAD
+                                    ? countOfflineUnreadForDialog(currentAccount, dialogId, offlineReadMax, offlineThreadId)
+                                    : offlineUnreadCountArg;
+                            TLRPC.messages_Messages offlineRes = offlineCache.getCachedMessagesAsTL(currentAccount, dialogId, offlineMaxId, offlineCount, offlineLoadType, offlineReadMax, offlineThreadId, offlineOffsetDate);
                             if (offlineRes == null) {
                                 offlineRes = new TLRPC.TL_messages_messages();
                             }
-                            boolean endReached = offlineRes.messages.size() < count;
+                            final TLRPC.messages_Messages result = offlineRes;
+                            final int resultSize = result.messages != null ? result.messages.size() : 0;
+                            final boolean endReached = resultSize < offlineCount;
                             int offlineFirstUnread = offlineLoadType == LOAD_FROM_UNREAD && offlineReadMax > 0
-                                    ? offlineReadMax : first_unread;
-                            // Keep the unread anchor so ChatActivity scrolls to the first unread item.
-                            processLoadedMessages(offlineRes, offlineRes.messages.size(), dialogId, mergeDialogId, count, max_id, offset_date, false, classGuid, offlineFirstUnread, last_message_id, unread_count, last_date, load_type, endReached, mode, threadMessageId, loadIndex, queryFromServer, mentionsCount, processMessages, isTopic, null);
+                                    ? offlineReadMax : offlineFirstUnreadArg;
+                            final int firstUnreadFinal = offlineFirstUnread;
+                            final int unreadFinal = offlineLoadType == LOAD_FROM_UNREAD ? offlineUnread : offlineUnreadCountArg;
+                            int finalLastMessageId = offlineLastMessageId;
+                            if (offlineLoadType == LOAD_FROM_UNREAD && finalLastMessageId == 0) {
+                                finalLastMessageId = getOfflineMaxCachedMessageId(currentAccount, dialogId, offlineThreadId);
+                            }
+                            final int lastMessageIdFinal = finalLastMessageId;
+                            Utilities.stageQueue.postRunnable(() -> processLoadedMessages(result, resultSize, dialogId, offlineMergeDialogId, offlineCount, offlineMaxId, offlineOffsetDate, false, offlineClassGuid, firstUnreadFinal, lastMessageIdFinal, unreadFinal, offlineLastDate, offlineLoadType, endReached, offlineMode, offlineThreadMessageId, offlineLoadIndex, offlineQueryFromServer, offlineMentionsCount, offlineProcessMessages, offlineIsTopic, null));
                         });
                         return;
                     }
@@ -10326,10 +10516,14 @@ public class MessagesController extends BaseController implements NotificationCe
         } else {
             reload = resCount == 0 && (!isInitialLoading || (SystemClock.elapsedRealtime() - lastServerQueryTime.get(dialogId, 0L)) > 60 * 1000 || (isCache && isTopic));
         }
-        if (!ApplicationLoader.isNetworkOnline()) {
+        if (!ApplicationLoader.isNetworkOnline()
+                || getConnectionsManager().getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
             reload = false;
         }
         boolean usedOfflineFallback = false;
+        int offlineFirstUnreadOverride = first_unread;
+        int offlineUnreadCountOverride = unread_count;
+        int lastMessageIdOverride = last_message_id;
         if (!DialogObject.isEncryptedDialog(dialogId) && isCache && reload) {
             if (mode == ChatActivity.MODE_SCHEDULED) {
                 lastScheduledServerQueryTime.put(dialogId, SystemClock.elapsedRealtime());
@@ -10417,6 +10611,17 @@ public class MessagesController extends BaseController implements NotificationCe
                     TLRPC.messages_Messages offlineRes = org.telegram.novagram.NovagramOfflineCache.getInstance().getCachedMessagesAsTL(currentAccount, dialogId, max_id, count, load_type, rm0, isTopic ? threadMessageId : 0, offset_date);
                     if (offlineRes != null && !offlineRes.messages.isEmpty()) {
                         usedOfflineFallback = true;
+                        // Lossy JSON messages must neither be written back to SQLite nor have their
+                        // unread flags overwritten from the possibly stale SQLite read marker.
+                        synthetic = true;
+                        if (load_type == LOAD_FROM_UNREAD) {
+                            offlineFirstUnreadOverride = rm0;
+                            offlineUnreadCountOverride = countOfflineUnreadForDialog(currentAccount, dialogId, rm0, isTopic ? threadMessageId : 0);
+                            int cachedTop = getOfflineMaxCachedMessageId(currentAccount, dialogId, isTopic ? threadMessageId : 0);
+                            if (cachedTop > lastMessageIdOverride) {
+                                lastMessageIdOverride = cachedTop;
+                            }
+                        }
                         messagesRes.messages.addAll(offlineRes.messages);
                         if (offlineRes.users != null) {
                             messagesRes.users.addAll(offlineRes.users);
@@ -10437,8 +10642,12 @@ public class MessagesController extends BaseController implements NotificationCe
                     }
                 }
                 if (messagesRes.messages.isEmpty()) {
-                    if (hasOfflineFallback && (load_type == 0 || load_type == 1)) {
+                    if (hasOfflineFallback) {
                         usedOfflineFallback = true;
+                    } else if (!ApplicationLoader.isNetworkOnline() || getConnectionsManager().getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
+                        // Offline with no cache at all: still deliver an empty end page so the chat
+                        // finishes loading instead of spinning forever.
+                        synthetic = true;
                     } else {
                         return;
                     }
@@ -10488,6 +10697,14 @@ public class MessagesController extends BaseController implements NotificationCe
                 // The merged result now carries lossy offline messages, so the SQLite write further
                 // down must not persist this array.
                 synthetic = true;
+                if (load_type == LOAD_FROM_UNREAD) {
+                    offlineFirstUnreadOverride = rm1;
+                    offlineUnreadCountOverride = countOfflineUnreadForDialog(currentAccount, dialogId, rm1, isTopic ? threadMessageId : 0);
+                    int cachedTop = getOfflineMaxCachedMessageId(currentAccount, dialogId, isTopic ? threadMessageId : 0);
+                    if (cachedTop > lastMessageIdOverride) {
+                        lastMessageIdOverride = cachedTop;
+                    }
+                }
                 messagesRes.messages.addAll(offlineRes.messages);
                 offlineEnd = offlineRes.messages.size() < remainingCount;
                 if (offlineRes.users != null) {
@@ -10508,16 +10725,37 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
             }
         }
-        final boolean finalIsEnd = offlineEnd || (isCache && (!ApplicationLoader.isNetworkOnline() || getConnectionsManager().getConnectionState() != ConnectionsManager.ConnectionStateConnected) && messagesRes.messages.size() < count);
+        final boolean finalIsEnd = offlineEnd
+                || ((!ApplicationLoader.isNetworkOnline() || getConnectionsManager().getConnectionState() != ConnectionsManager.ConnectionStateConnected)
+                    && (messagesRes.messages.isEmpty() || (isCache && messagesRes.messages.size() < count)));
         // Results that contain offline JSON (or were answered by the offline fallback) must be shown
         // as non-cache. Otherwise ChatActivity treats a short/empty forward page as a truncated SQLite
         // cache: it never sets forwardEndReached and keeps the "loading down" spinner forever.
         final boolean uiIsCache = isCache && !synthetic && !usedOfflineFallback;
+        final int pendingReadMaxForResult = org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId);
+        if (synthetic || usedOfflineFallback) {
+            int offlineReadForMap = Math.max(pendingReadMaxForResult, getOfflineReadMaxBase(dialogId, threadMessageId, isTopic));
+            if (offlineReadForMap > 0) {
+                Integer currentRead = dialogs_read_inbox_max.get(dialogId);
+                if (currentRead == null || currentRead < offlineReadForMap) {
+                    dialogs_read_inbox_max.put(dialogId, offlineReadForMap);
+                }
+            }
+        }
         int size = messagesRes.messages.size();
         if (!isCache) {
             Integer inboxValue = dialogs_read_inbox_max.get(dialogId);
             if (inboxValue == null) {
                 inboxValue = getMessagesStorage().getDialogReadMax(false, dialogId);
+                dialogs_read_inbox_max.put(dialogId, inboxValue);
+            }
+            TLRPC.Dialog readDialog = dialogs_dict.get(dialogId);
+            if (readDialog != null && readDialog.read_inbox_max_id > inboxValue) {
+                inboxValue = readDialog.read_inbox_max_id;
+                dialogs_read_inbox_max.put(dialogId, inboxValue);
+            }
+            if (pendingReadMaxForResult > inboxValue) {
+                inboxValue = pendingReadMaxForResult;
                 dialogs_read_inbox_max.put(dialogId, inboxValue);
             }
 
@@ -10542,10 +10780,12 @@ public class MessagesController extends BaseController implements NotificationCe
                     if (message.action instanceof TLRPC.TL_messageActionChatMigrateTo || message.action instanceof TLRPC.TL_messageActionChannelCreate) {
                         message.unread = false;
                         message.media_unread = false;
-                    } else if (threadMessageId == 0) {
-                        message.unread = (message.out ? outboxValue : inboxValue) < message.id;
-                    } else {
-                        message.unread = true;
+                    } else if (!synthetic) {
+                        if (threadMessageId == 0) {
+                            message.unread = (message.out ? outboxValue : inboxValue) < message.id;
+                        } else {
+                            message.unread = true;
+                        }
                     }
                 }
             }
@@ -10562,8 +10802,9 @@ public class MessagesController extends BaseController implements NotificationCe
         }
 
         if (!needProcess && DialogObject.isEncryptedDialog(dialogId)) {
+            final int lastMessageIdForResult = lastMessageIdOverride;
             AndroidUtilities.runOnUIThread(() -> {
-                getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoadWithoutProcess, classGuid, messagesRes.messages.size(), isCache, finalIsEnd, last_message_id);
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoadWithoutProcess, classGuid, messagesRes.messages.size(), isCache, finalIsEnd, lastMessageIdForResult);
             });
             return;
         }
@@ -10657,6 +10898,9 @@ public class MessagesController extends BaseController implements NotificationCe
         Timer.done(t1);
         Timer.Task t2 = Timer.start(loaderLogger, "processLoadedMessages: runOnUIThread");
         final boolean syntheticResult = synthetic;
+        final int effectiveFirstUnread = offlineFirstUnreadOverride;
+        final int effectiveUnreadCount = offlineUnreadCountOverride;
+        final int effectiveLastMessageId = lastMessageIdOverride;
         AndroidUtilities.runOnUIThread(() -> {
             Timer.done(t2);
             Timer.Task t3 = Timer.start(loaderLogger, "processLoadedMessages: post runOnUIThread");
@@ -10674,13 +10918,17 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (load_type == LOAD_FROM_UNREAD && (queryFromServer || syntheticResult)) {
                     for (int a = 0; a < messagesRes.messages.size(); a++) {
                         TLRPC.Message message = messagesRes.messages.get(a);
-                        if ((!message.out || message.from_scheduled) && message.id > first_unread && message.id < first_unread_final) {
+                        if (syntheticResult) {
+                            if (message.unread && (!message.out || message.from_scheduled) && message.id > effectiveFirstUnread && message.id < first_unread_final) {
+                                first_unread_final = message.id;
+                            }
+                        } else if ((!message.out || message.from_scheduled) && message.id > effectiveFirstUnread && message.id < first_unread_final) {
                             first_unread_final = message.id;
                         }
                     }
                 }
                 if (first_unread_final == Integer.MAX_VALUE) {
-                    first_unread_final = first_unread;
+                    first_unread_final = syntheticResult && load_type == LOAD_FROM_UNREAD ? 0 : effectiveFirstUnread;
                 }
             }
             if (mode == 1 && count == 1) {
@@ -10698,13 +10946,13 @@ public class MessagesController extends BaseController implements NotificationCe
                 getMediaDataController().loadReplyMessagesForMessages(objects, dialogId, mode, threadMessageId, () -> {
                     Timer.done(t5);
                     if (!needProcess) {
-                        getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoadWithoutProcess, classGuid, resCount, uiIsCache, finalIsEnd, last_message_id);
+                        getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoadWithoutProcess, classGuid, resCount, uiIsCache, finalIsEnd, effectiveLastMessageId);
                     } else {
-                        getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, count, objects, uiIsCache, finalFirst_unread_final, last_message_id, unread_count, last_date, load_type, finalIsEnd, classGuid, loadIndex, max_id, mentionsCount, mode);
+                        getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, count, objects, uiIsCache, finalFirst_unread_final, effectiveLastMessageId, effectiveUnreadCount, last_date, load_type, finalIsEnd, classGuid, loadIndex, max_id, mentionsCount, mode);
                     }
                 }, classGuid, loaderLogger);
             } else {
-                getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, count, objects, uiIsCache, first_unread_final, last_message_id, unread_count, last_date, load_type, finalIsEnd, classGuid, loadIndex, max_id, mentionsCount, mode);
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDidLoad, dialogId, count, objects, uiIsCache, first_unread_final, effectiveLastMessageId, effectiveUnreadCount, last_date, load_type, finalIsEnd, classGuid, loadIndex, max_id, mentionsCount, mode);
             }
 
             if (!messagesToReload.isEmpty()) {
@@ -10714,12 +10962,16 @@ public class MessagesController extends BaseController implements NotificationCe
                 reloadWebPages(dialogId, webpagesToReload, mode);
             }
 
-            if (objects != null && !objects.isEmpty() && ApplicationLoader.isNetworkOnline()) {
-                org.telegram.novagram.NovagramOfflineCache offlineCache = org.telegram.novagram.NovagramOfflineCache.getInstance();
-                if (offlineCache.isChatOptedIn(dialogId)) {
-                    boolean wifiCheck = !offlineCache.isOnlyWifi() || org.telegram.novagram.NovagramProxyHelper.isWifi();
-                    if (wifiCheck) {
-                        offlineCache.onNewMessages(objects);
+            final boolean cacheWriteConnectionReady = ApplicationLoader.isNetworkOnline()
+                    && getConnectionsManager().getConnectionState() == ConnectionsManager.ConnectionStateConnected;
+            if (objects != null && !objects.isEmpty() && cacheWriteConnectionReady) {
+                if (!syntheticResult && mode == ChatActivity.MODE_DEFAULT) {
+                    org.telegram.novagram.NovagramOfflineCache offlineCache = org.telegram.novagram.NovagramOfflineCache.getInstance();
+                    if (offlineCache.isChatOptedIn(dialogId)) {
+                        boolean wifiCheck = !offlineCache.isOnlyWifi() || org.telegram.novagram.NovagramProxyHelper.isWifi();
+                        if (wifiCheck) {
+                            offlineCache.onNewMessages(objects);
+                        }
                     }
                 }
                 if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialogId)) {
@@ -13238,25 +13490,54 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 dialogs_read_inbox_max.put(dialogId, Math.max(value, maxPositiveId));
 
-                getMessagesStorage().processPendingRead(dialogId, maxPositiveId, maxNegativeId, scheduledCount, countDiff);
                 final boolean readOffline = !ApplicationLoader.isNetworkOnline()
                         || getConnectionsManager().getConnectionState() != ConnectionsManager.ConnectionStateConnected;
+                int offlineRemaining = -1;
+                if (readOffline && maxPositiveId > 0 && maxPositiveId != Integer.MAX_VALUE
+                        && org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dialogId)) {
+                    // Offline JSON snapshots are not in SQLite, so the SQLite unread_count can be a
+                    // server value much larger than what is actually cached/readable. Keep both the
+                    // pending marker and the in-memory dialog badge in sync with the cached rows.
+                    int readBoundary = Math.max(maxPositiveId, value);
+                    readBoundary = Math.max(readBoundary,
+                            org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId));
+                    offlineRemaining = countOfflineUnreadForDialog(currentAccount, dialogId, readBoundary, 0);
+                }
+                int storageCountDiff = countDiff;
+                TLRPC.Dialog dialogBeforeRead = null;
+                try {
+                    dialogBeforeRead = dialogs_dict.get(dialogId);
+                } catch (Throwable ignored) {
+                }
+                if (offlineRemaining >= 0) {
+                    if (dialogBeforeRead != null && dialogBeforeRead.unread_count > offlineRemaining) {
+                        storageCountDiff = Math.max(storageCountDiff, dialogBeforeRead.unread_count - offlineRemaining);
+                    }
+                } else if (storageCountDiff == 0 && dialogBeforeRead != null && dialogBeforeRead.unread_count > 0) {
+                    // countDiff == 0 means "read the whole dialog" at the call sites; pass the old
+                    // value so SQLite drops the badge as well instead of leaving it stuck.
+                    storageCountDiff = dialogBeforeRead.unread_count;
+                }
+                getMessagesStorage().processPendingRead(dialogId, maxPositiveId, maxNegativeId, scheduledCount, storageCountDiff);
+                final int offlineRemainingFinal = offlineRemaining;
                 if (readOffline) {
                     // The server never hears about this read while offline, and Telegram drops queued
                     // read tasks on restart, so persist it and send it once the connection is back.
                     org.telegram.novagram.NovagramOfflineCache.getInstance()
-                            .rememberPendingRead(currentAccount, dialogId, maxPositiveId, 0);
+                            .rememberPendingRead(currentAccount, dialogId, maxPositiveId, offlineRemainingFinal >= 0 ? offlineRemainingFinal : 0);
                 }
                 getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
                     TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
                     if (dialog != null) {
                         int prevCount = dialog.unread_count;
-                        if (countDiff == 0 || maxPositiveId >= dialog.top_message) {
+                        if (offlineRemainingFinal >= 0) {
+                            dialog.unread_count = offlineRemainingFinal;
+                        } else if (countDiff == 0 || maxPositiveId >= dialog.top_message) {
                             dialog.unread_count = 0;
                         } else {
                             dialog.unread_count = Math.max(dialog.unread_count - countDiff, 0);
                             if (maxPositiveId != Integer.MIN_VALUE && dialog.unread_count > dialog.top_message - maxPositiveId) {
-                                dialog.unread_count = dialog.top_message - maxPositiveId;
+                                dialog.unread_count = Math.max(dialog.top_message - maxPositiveId, 0);
                             }
                         }
 
@@ -14727,6 +15008,11 @@ public class MessagesController extends BaseController implements NotificationCe
         FeedReports.loggedOut(currentAccount);
         SharedPrefsHelper.cleanupAccount(currentAccount);
         org.telegram.novagram.NovagramServers.clearServerForAccount(currentAccount);
+        try {
+            org.telegram.novagram.NovagramOfflineCache.getInstance().clearAccountCacheAsync(currentAccount);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
 
         boolean shouldHandle = true;
         ArrayList<NotificationCenter.NotificationCenterDelegate> observers = getNotificationCenter().getObservers(NotificationCenter.appDidLogout);
@@ -19851,6 +20137,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     long key = clearHistoryMessagesFinal.keyAt(a);
                     int id = clearHistoryMessagesFinal.valueAt(a);
                     long did = -key;
+                    clearOfflineCacheForDialog(did);
                     getNotificationCenter().postNotificationName(NotificationCenter.historyCleared, did, id);
                     ArrayList<MessageObject> objs = dialogMessage.get(did);
                     if (objs != null) {

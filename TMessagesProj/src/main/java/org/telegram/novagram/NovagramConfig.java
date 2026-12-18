@@ -196,7 +196,7 @@ public class NovagramConfig {
     private static final String KEY_DISABLE_LIQUID_GLASS = "disable_liquid_glass";
     private static final String KEY_DISABLE_ANIMATIONS = "disable_animations";
     private static final String KEY_HIDE_BOTTOM_TAB_BAR = "hide_bottom_tab_bar";
-    private static final String KEY_BOTTOM_TAB_ORDER = "bottom_tab_order";
+    private static final String KEY_BOTTOM_TAB_ORDER = "bottom_tab_order_v2";
     private static final String KEY_HIDE_BOTTOM_TAB_NEWS = "hide_bottom_tab_news";
     private static final String KEY_HIDE_BOTTOM_TAB_CONTACTS = "hide_bottom_tab_contacts";
     private static final String KEY_HIDE_BOTTOM_TAB_SETTINGS = "hide_bottom_tab_settings";
@@ -386,7 +386,7 @@ public class NovagramConfig {
     public static boolean disableLiquidGlass = false;
     public static boolean disableAnimations = false;
     public static boolean hideBottomTabBar = false;
-    public static String bottomTabOrder = "chats,news,contacts,settings,calls,profile";
+    public static String bottomTabOrder = "news,chats,contacts,settings,calls,profile";
     public static boolean hideBottomTabNews = false;
     public static boolean hideBottomTabContacts = false;
     public static boolean hideBottomTabSettings = false;
@@ -652,8 +652,8 @@ public class NovagramConfig {
             disableLiquidGlass = prefs.getBoolean(KEY_DISABLE_LIQUID_GLASS, false);
             disableAnimations = prefs.getBoolean(KEY_DISABLE_ANIMATIONS, false);
             hideBottomTabBar = prefs.getBoolean(KEY_HIDE_BOTTOM_TAB_BAR, false);
-            bottomTabOrder = prefs.getString(KEY_BOTTOM_TAB_ORDER, "chats,news,contacts,settings,calls,profile");
-            if (bottomTabOrder == null) bottomTabOrder = "chats,news,contacts,settings,calls,profile";
+            bottomTabOrder = prefs.getString(KEY_BOTTOM_TAB_ORDER, "news,chats,contacts,settings,calls,profile");
+            if (bottomTabOrder == null) bottomTabOrder = "news,chats,contacts,settings,calls,profile";
             hideBottomTabNews = prefs.getBoolean(KEY_HIDE_BOTTOM_TAB_NEWS, false);
             hideBottomTabContacts = prefs.getBoolean(KEY_HIDE_BOTTOM_TAB_CONTACTS, false);
             hideBottomTabSettings = prefs.getBoolean(KEY_HIDE_BOTTOM_TAB_SETTINGS, false);
@@ -874,7 +874,7 @@ public class NovagramConfig {
             editor.putBoolean(KEY_DISABLE_LIQUID_GLASS, disableLiquidGlass);
             editor.putBoolean(KEY_DISABLE_ANIMATIONS, disableAnimations);
             editor.putBoolean(KEY_HIDE_BOTTOM_TAB_BAR, hideBottomTabBar);
-            editor.putString(KEY_BOTTOM_TAB_ORDER, bottomTabOrder != null ? bottomTabOrder : "chats,news,contacts,settings,calls,profile");
+            editor.putString(KEY_BOTTOM_TAB_ORDER, bottomTabOrder != null ? bottomTabOrder : "news,chats,contacts,settings,calls,profile");
             editor.putBoolean(KEY_HIDE_BOTTOM_TAB_NEWS, hideBottomTabNews);
             editor.putBoolean(KEY_HIDE_BOTTOM_TAB_CONTACTS, hideBottomTabContacts);
             editor.putBoolean(KEY_HIDE_BOTTOM_TAB_SETTINGS, hideBottomTabSettings);
@@ -2164,7 +2164,7 @@ public class NovagramConfig {
         }
     }
 
-    private static final String[] BOTTOM_TAB_KEYS = {"chats", "news", "contacts", "settings", "calls", "profile"};
+    private static final String[] BOTTOM_TAB_KEYS = {"news", "chats", "contacts", "settings", "calls", "profile"};
 
     public static String normalizeBottomTabOrder(String order) {
         StringBuilder result = new StringBuilder();
@@ -2502,7 +2502,7 @@ public class NovagramConfig {
         disableAnimations = s.optBoolean("disableAnimations", disableAnimations);
         hideBottomTabBar = s.optBoolean("hideBottomTabBar", hideBottomTabBar);
         bottomTabOrder = optStr(s, "bottomTabOrder", bottomTabOrder);
-        if (bottomTabOrder == null) bottomTabOrder = "chats,news,contacts,settings,calls,profile";
+        if (bottomTabOrder == null) bottomTabOrder = "news,chats,contacts,settings,calls,profile";
         hideBottomTabNews = s.optBoolean("hideBottomTabNews", hideBottomTabNews);
         hideBottomTabContacts = s.optBoolean("hideBottomTabContacts", hideBottomTabContacts);
         hideBottomTabSettings = s.optBoolean("hideBottomTabSettings", hideBottomTabSettings);

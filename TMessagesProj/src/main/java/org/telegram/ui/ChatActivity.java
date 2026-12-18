@@ -16757,6 +16757,12 @@ public class ChatActivity extends BaseFragment implements
             firstLoading = true;
             loading = true;
             loadingForward = false;
+            firstUnreadSent = false;
+            newUnreadMessageCount = 0;
+            prevSetUnreadCount = Integer.MIN_VALUE;
+            if (sideControlsButtonsLayout != null) {
+                sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, 0, false);
+            }
         }
         waitingForReplyMessageLoad = false;
         startLoadFromMessageId = 0;
@@ -17689,11 +17695,26 @@ public class ChatActivity extends BaseFragment implements
                         }
                     }
                 }
-                if (forwardEndReached[0] && maxPositiveUnreadId == minMessageId[0] || maxNegativeUnreadId == minMessageId[0]) {
+                if (forwardEndReached[0] && (maxPositiveUnreadId == minMessageId[0] || maxNegativeUnreadId == minMessageId[0])) {
                     newUnreadMessageCount = 0;
                 } else {
                     newUnreadMessageCount -= counterDecrement;
                     if (newUnreadMessageCount < 0) {
+                        newUnreadMessageCount = 0;
+                    }
+                }
+                if (forwardEndReached[0] && newUnreadMessageCount > 0) {
+                    // All newer messages are loaded and none of the loaded incoming messages remain
+                    // unread: the cached/loaded unread block is exhausted, never leave the button stuck.
+                    boolean hasUnread = false;
+                    for (int a = 0; a < messages.size(); a++) {
+                        MessageObject loadedMessage = messages.get(a);
+                        if (loadedMessage != null && loadedMessage.getId() > 0 && !loadedMessage.isOut() && loadedMessage.isUnread()) {
+                            hasUnread = true;
+                            break;
+                        }
+                    }
+                    if (!hasUnread) {
                         newUnreadMessageCount = 0;
                     }
                 }
@@ -17705,7 +17726,7 @@ public class ChatActivity extends BaseFragment implements
                 getMessagesController().markDialogAsRead(dialog_id, maxPositiveUnreadId, maxNegativeUnreadId, maxUnreadDate, false, threadId, counterDecrement, maxPositiveUnreadId == minMessageId[0] || maxNegativeUnreadId == minMessageId[0], scheduledRead);
                 firstUnreadSent = true;
             } else if (!firstUnreadSent && currentEncryptedChat == null) {
-                if (chatLayoutManager.findFirstVisibleItemPosition() == 0) {
+                if (chatLayoutManager.findFirstVisibleItemPosition() == 0 && !messages.isEmpty() && minMessageId[0] > 0) {
                     newUnreadMessageCount = 0;
                     if (inLayout) {
                         AndroidUtilities.runOnUIThread(this::inlineUpdate2);
@@ -23100,13 +23121,12 @@ public class ChatActivity extends BaseFragment implements
                         if (scrollToMessagePosition == -10000 || scrollToMessagePosition == -9000) {
                             canShowPagedownButton = true;
                             updatePagedownButtonVisibility(true);
-                            if (unread_to_load != 0) {
-                                if (sideControlsButtonsLayout != null) {
-                                    if (prevSetUnreadCount != newUnreadMessageCount) {
-                                        sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN,  newUnreadMessageCount = unread_to_load, openAnimationEnded);
-                                        prevSetUnreadCount = newUnreadMessageCount;
-                                    }
-                                }
+                            if (sideControlsButtonsLayout != null && (prevSetUnreadCount != unread_to_load || newUnreadMessageCount != unread_to_load)) {
+                                newUnreadMessageCount = unread_to_load;
+                                prevSetUnreadCount = newUnreadMessageCount;
+                                sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, newUnreadMessageCount, openAnimationEnded);
+                            } else {
+                                newUnreadMessageCount = unread_to_load;
                             }
                         }
                         scrollToMessagePosition = -10000;
@@ -23721,7 +23741,7 @@ public class ChatActivity extends BaseFragment implements
                     int messageId = obj.getId();
                     if (!obj.isOut() && messageId > 0 && messageId <= threadMaxInboxReadId) {
                         if (!obj.isUnread()) {
-                            break;
+                            continue;
                         }
                         obj.setIsRead();
                         if (chatAdapter != null) {
@@ -23737,7 +23757,7 @@ public class ChatActivity extends BaseFragment implements
                     int messageId = obj.getId();
                     if (obj.isOut() && messageId > 0 && messageId <= threadMaxOutboxReadId) {
                         if (!obj.isUnread()) {
-                            break;
+                            continue;
                         }
                         obj.setIsRead();
                         if (chatAdapter != null) {
@@ -23768,7 +23788,7 @@ public class ChatActivity extends BaseFragment implements
                         MessageObject obj = messages.get(a);
                         if (!obj.isOut() && obj.getId() > 0 && obj.getId() <= (int) messageId) {
                             if (!obj.isUnread()) {
-                                break;
+                                continue;
                             }
                             obj.setIsRead();
                             if (chatAdapter != null) {
@@ -27301,7 +27321,7 @@ public class ChatActivity extends BaseFragment implements
                         newMentionsCount++;
                     }
                 }
-                if (!isAd) {
+                if (!isAd && !obj.isOut() && obj.isUnread()) {
                     newUnreadMessageCount++;
                 }
                 if (obj.type == 10 || obj.type == MessageObject.TYPE_ACTION_PHOTO) {
@@ -27679,7 +27699,7 @@ public class ChatActivity extends BaseFragment implements
                         newMentionsCount++;
                     }
                 }
-                if (!isAd) {
+                if (!isAd && !obj.isOut() && obj.isUnread()) {
                     newUnreadMessageCount++;
                 }
                 if (obj.type == 10 || obj.type == MessageObject.TYPE_ACTION_PHOTO) {
@@ -28077,6 +28097,7 @@ public class ChatActivity extends BaseFragment implements
         boolean updateScheduled = false;
         boolean hasChatInBack = false;
         boolean updatedReplies = false;
+        boolean unreadCountChanged = false;
 
         if (threadMessageObject != null && !isTopic && parentLayout != null) {
             for (int a = 0, N = parentLayout.getFragmentStack().size() - 1; a < N; a++) {
@@ -28120,6 +28141,15 @@ public class ChatActivity extends BaseFragment implements
                 updateReplyMessageOwners(mid, null);
             }
             if (obj != null) {
+                if (!obj.isOut() && obj.isUnread() && chatMode != MODE_SCHEDULED) {
+                    // Deleted/kept messages leave the unread block; they must not keep the side
+                    // button count (or a kept preserved bubble) marked unread.
+                    obj.setIsRead();
+                    if (newUnreadMessageCount > 0) {
+                        newUnreadMessageCount--;
+                        unreadCountChanged = true;
+                    }
+                }
                 if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(dialog_id) && !org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(dialog_id, mid)) {
                     org.telegram.novagram.NovagramDeletedMessages.markKept(dialog_id, mid, obj.messageOwner);
                     obj.isDeleted = true;
@@ -28266,6 +28296,10 @@ public class ChatActivity extends BaseFragment implements
                     updated = true;
                 }
             }
+        }
+        if (unreadCountChanged && sideControlsButtonsLayout != null && prevSetUnreadCount != newUnreadMessageCount) {
+            prevSetUnreadCount = newUnreadMessageCount;
+            sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, newUnreadMessageCount, true);
         }
         if (updatedReplies) {
             updateReplyMessageHeader(true);

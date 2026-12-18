@@ -126,6 +126,9 @@ public class NovagramOfflineCache {
         public int docDuration;
         public String stickerEmoji;
         public int topicId;
+        /** Channel post signature (kept separate from the real author name). */
+        public String postAuthor;
+        public boolean post;
         /** Deleted message kept by the archive; never trimmed by read-tail/limit cleanup. */
         public boolean deleted;
 
@@ -168,6 +171,8 @@ public class NovagramOfflineCache {
                 if (docDuration > 0) obj.put("docDuration", docDuration);
                 if (stickerEmoji != null && !stickerEmoji.isEmpty()) obj.put("stickerEmoji", stickerEmoji);
                 if (topicId != 0) obj.put("topicId", topicId);
+                if (postAuthor != null && !postAuthor.isEmpty()) obj.put("postAuthor", postAuthor);
+                if (post) obj.put("post", true);
                 if (deleted) obj.put("deleted", true);
                 return obj;
             } catch (Exception e) {
@@ -226,6 +231,8 @@ public class NovagramOfflineCache {
             msg.docDuration = obj.optInt("docDuration", 0);
             msg.stickerEmoji = obj.optString("stickerEmoji");
             msg.topicId = obj.optInt("topicId", 0);
+            msg.postAuthor = obj.optString("postAuthor");
+            msg.post = obj.optBoolean("post", false);
             msg.deleted = obj.optBoolean("deleted", false);
             return msg;
         }
@@ -332,24 +339,6 @@ public class NovagramOfflineCache {
         purgeEncryptedChatSnapshotsAsync();
     }
 
-    private boolean snapshotContainsE2eePlaintext(File file) {
-        try {
-            String jsonStr = readFileUtf8(file);
-            if (jsonStr == null || jsonStr.isEmpty()) {
-                return false;
-            }
-            JSONArray arr = new JSONArray(jsonStr);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject obj = arr.optJSONObject(i);
-                if (obj != null && obj.optString("text", "").startsWith("🔒 ")) {
-                    return true;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
-    }
-
     /**
      * Deletes snapshots whose dialog id is a secret chat. Secret chats must never be cached on disk
      * in plaintext; this cleans up files written before the live-path guard was added.
@@ -384,7 +373,7 @@ public class NovagramOfflineCache {
                         } catch (NumberFormatException e) {
                             continue;
                         }
-                        if (DialogObject.isEncryptedDialog(dialogId) || snapshotContainsE2eePlaintext(file)) {
+                        if (DialogObject.isEncryptedDialog(dialogId)) {
                             FileLog.e("Offline cache: removing secret/E2EE chat snapshot " + name);
                             safeDelete(file);
                         }
@@ -583,6 +572,9 @@ public class NovagramOfflineCache {
                 if (msg != null) {
                     list.add(msg);
                 }
+            }
+            if (list.isEmpty()) {
+                return;
             }
             writeChatMessages(account, dialogId, list);
         } catch (Throwable e) {
@@ -812,6 +804,8 @@ public class NovagramOfflineCache {
                 if (dialogId < 0 && ChatObject.isForum(MessagesController.getInstance(message.currentAccount).getChat(-dialogId))) {
                     cm.topicId = (int) MessageObject.getTopicId(message.currentAccount, message.messageOwner, true);
                 }
+                cm.postAuthor = message.messageOwner.post_author;
+                cm.post = message.messageOwner.post;
                 cm.senderName = resolveSenderName(message);
 
                 if (message.messageOwner.media != null) {
@@ -887,6 +881,66 @@ public class NovagramOfflineCache {
                 list.add(cm);
             }
 
+            // Some senders are not loaded into MessagesController's in-memory dictionary when the
+            // live update arrives. Fill their names from SQLite in one batched lookup per account
+            // so future snapshots persist the author name reliably.
+            Map<Integer, Set<Long>> missingNamesByAccount = new HashMap<>();
+            for (Map.Entry<Long, List<CachedMessage>> entry : perDialog.entrySet()) {
+                List<CachedMessage> list = entry.getValue();
+                for (int i = 0; i < list.size(); i++) {
+                    CachedMessage cm = list.get(i);
+                    if (cm != null && cm.fromId > 0 && (cm.senderName == null || cm.senderName.isEmpty())) {
+                        Set<Long> ids = missingNamesByAccount.get(cm.account);
+                        if (ids == null) {
+                            ids = new HashSet<>();
+                            missingNamesByAccount.put(cm.account, ids);
+                        }
+                        ids.add(cm.fromId);
+                    }
+                }
+            }
+            if (!missingNamesByAccount.isEmpty()) {
+                Map<Integer, Map<Long, String>> resolvedByAccount = new HashMap<>();
+                for (Map.Entry<Integer, Set<Long>> entry : missingNamesByAccount.entrySet()) {
+                    int acc = entry.getKey();
+                    try {
+                        ArrayList<TLRPC.User> users = MessagesStorage.getInstance(acc)
+                                .getUsersFromDatabaseSync(new ArrayList<>(entry.getValue()));
+                        Map<Long, String> names = new HashMap<>();
+                        for (int i = 0; i < users.size(); i++) {
+                            TLRPC.User user = users.get(i);
+                            if (user == null || user.id == 0 || UserObject.isDeleted(user)) continue;
+                            String name = UserObject.getUserName(user);
+                            if (!isMissingSenderName(name)) {
+                                names.put(user.id, name);
+                            }
+                        }
+                        resolvedByAccount.put(acc, names);
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
+                }
+                if (!resolvedByAccount.isEmpty()) {
+                    for (Map.Entry<Long, List<CachedMessage>> entry : perDialog.entrySet()) {
+                        List<CachedMessage> list = entry.getValue();
+                        for (int i = 0; i < list.size(); i++) {
+                            CachedMessage cm = list.get(i);
+                            if (cm == null || cm.fromId <= 0
+                                    || (cm.senderName != null && !cm.senderName.isEmpty())) {
+                                continue;
+                            }
+                            Map<Long, String> names = resolvedByAccount.get(cm.account);
+                            if (names != null) {
+                                String name = names.get(cm.fromId);
+                                if (name != null && !name.isEmpty()) {
+                                    cm.senderName = name;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             for (Map.Entry<Long, List<CachedMessage>> entry : perDialog.entrySet()) {
                 long dId = entry.getKey();
                 int acc = dialogAccount.get(dId);
@@ -916,21 +970,19 @@ public class NovagramOfflineCache {
         if (message == null || message.messageOwner == null) {
             return "";
         }
-        if (message.messageOwner.post_author != null && !message.messageOwner.post_author.isEmpty()) {
-            return message.messageOwner.post_author;
-        }
         long fromId = MessageObject.getPeerId(message.messageOwner.from_id);
         if (fromId == 0) {
             // Private chat: the peer is the author of the incoming message.
             fromId = message.getDialogId();
         }
+        String resolved = "";
         if (fromId > 0) {
             try {
                 TLRPC.User user = MessagesController.getInstance(message.currentAccount).getUser(fromId);
-                if (user != null && !UserObject.isDeleted(user)) {
+                if (user != null && !UserObject.isDeleted(user) && !isPlaceholderUser(user)) {
                     String name = UserObject.getUserName(user);
-                    if (name != null && !name.isEmpty()) {
-                        return name;
+                    if (!isMissingSenderName(name)) {
+                        resolved = name;
                     }
                 }
             } catch (Throwable ignored) {
@@ -938,13 +990,21 @@ public class NovagramOfflineCache {
         } else if (fromId < 0) {
             try {
                 TLRPC.Chat chat = MessagesController.getInstance(message.currentAccount).getChat(-fromId);
-                if (chat != null && chat.title != null) {
-                    return chat.title;
+                if (chat != null && !isMissingSenderName(chat.title)) {
+                    resolved = chat.title;
                 }
             } catch (Throwable ignored) {
             }
         }
-        return "";
+        if (isMissingSenderName(resolved)) {
+            // post_author is the channel signature, kept as the separate msg.post_author field;
+            // use it only as a display-name fallback when the real author/chat is unavailable.
+            String postAuthor = message.messageOwner.post_author;
+            if (!isMissingSenderName(postAuthor)) {
+                resolved = postAuthor.trim();
+            }
+        }
+        return resolved;
     }
 
     /** Remembers everything needed to rebuild the photo location without the original messages. */
@@ -1151,9 +1211,48 @@ public class NovagramOfflineCache {
     private String snapshotCacheKey;
     private List<CachedMessage> snapshotCacheList;
 
+    /** Small positive caches so scrolling pages does not hit SQLite for the same peer every time. */
+    private static final int RESOLVED_CACHE_LIMIT = 2000;
+    private final Map<String, TLRPC.User> resolvedUserCache = new ConcurrentHashMap<>();
+    private final Map<String, TLRPC.Chat> resolvedChatCache = new ConcurrentHashMap<>();
+    private final Set<String> resolvedDeletedUserKeys = ConcurrentHashMap.newKeySet();
+
     private void invalidateSnapshotCache() {
         snapshotCacheKey = null;
         snapshotCacheList = null;
+    }
+
+    /**
+     * Synthetic placeholder users created from snapshot senderName have min=true and no access
+     * hash. They must never be treated as a real account resolved from memory/network.
+     */
+    public static boolean isPlaceholderUser(TLRPC.User user) {
+        return user != null && user.min && user.access_hash == 0;
+    }
+
+    /**
+     * Empty, literal "DELETED" and localized HiddenName ("Deleted Account"/"Удалённый аккаунт")
+     * are sentinels, not real author names, and must not be persisted/trusted as senderName.
+     */
+    public static boolean isMissingSenderName(String name) {
+        if (name == null) {
+            return true;
+        }
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) {
+            return true;
+        }
+        if ("DELETED".equalsIgnoreCase(trimmed)
+                || "Deleted Account".equalsIgnoreCase(trimmed)
+                || "Удалённый аккаунт".equalsIgnoreCase(trimmed)) {
+            return true;
+        }
+        String hiddenName = null;
+        try {
+            hiddenName = UserObject.getUserName(null);
+        } catch (Throwable ignored) {
+        }
+        return hiddenName != null && !hiddenName.isEmpty() && hiddenName.equalsIgnoreCase(trimmed);
     }
 
     /**
@@ -1265,35 +1364,34 @@ public class NovagramOfflineCache {
         return getCachedMessagesInternal(account, dialogId);
     }
 
-    private synchronized List<CachedMessage> getCachedMessagesInternal(int account, long dialogId) {
-        File file = getChatFile(account, dialogId);
-        if (!file.exists()) {
-            File legacy = getLegacyChatFile(dialogId);
-            if (legacy.exists()) {
-                file = legacy;
-            } else {
-                return new ArrayList<>();
-            }
+    private static File tempFileFor(File file) {
+        return new File(file.getParentFile(), file.getName() + ".tmp");
+    }
+
+    private void rememberSnapshot(File file, List<CachedMessage> list) {
+        snapshotCacheKey = file.getAbsolutePath() + ":" + file.length() + ":" + file.lastModified();
+        snapshotCacheList = list;
+    }
+
+    /**
+     * Parses a snapshot file. Returns null when the file is missing, oversized, unreadable or
+     * malformed; an empty JSON array is a valid empty snapshot.
+     */
+    private List<CachedMessage> parseCachedMessagesFile(File file) {
+        if (file == null || !file.exists()) {
+            return null;
         }
-        if (file.length() > MAX_CHAT_FILE_BYTES) {
-            // A snapshot over the hard cap can never be read back; drop it so the next sync rewrites
-            // a clean, size-capped file instead of showing an empty chat forever.
-            FileLog.e("Offline cache: dropping oversized snapshot " + file.getName() + " (" + file.length() + " bytes)");
-            safeDelete(file);
-            invalidateSnapshotCache();
-            return new ArrayList<>();
+        long length = file.length();
+        if (length <= 0 || length > MAX_CHAT_FILE_BYTES) {
+            return null;
         }
-        String cacheKey = file.getAbsolutePath() + ":" + file.length() + ":" + file.lastModified();
-        if (cacheKey.equals(snapshotCacheKey) && snapshotCacheList != null) {
-            return new ArrayList<>(snapshotCacheList);
-        }
-        List<CachedMessage> list = new ArrayList<>();
         String jsonStr = readFileUtf8(file);
         if (jsonStr == null || jsonStr.isEmpty()) {
-            return list;
+            return null;
         }
         try {
             JSONArray arr = new JSONArray(jsonStr);
+            List<CachedMessage> list = new ArrayList<>(arr.length());
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.optJSONObject(i);
                 if (obj == null) {
@@ -1304,17 +1402,118 @@ public class NovagramOfflineCache {
                     list.add(msg);
                 }
             }
-            snapshotCacheKey = cacheKey;
-            snapshotCacheList = list;
+            return list;
         } catch (Throwable e) {
-            // A truncated/corrupted chat file must not break message loading: drop it so the next
-            // save rewrites a clean snapshot.
             FileLog.e(e);
-            safeDelete(file);
-            invalidateSnapshotCache();
+            return null;
+        }
+    }
+
+    /**
+     * Recovers a valid snapshot left in the ".tmp" sibling by an interrupted atomic write. Only
+     * promotes it when it parses completely; never replaces a valid primary snapshot.
+     */
+    private List<CachedMessage> recoverSnapshotFromTemp(File primary, File temp) {
+        if (temp == null || !temp.exists()) {
+            return null;
+        }
+        List<CachedMessage> parsed = parseCachedMessagesFile(temp);
+        if (parsed == null) {
+            return null;
+        }
+        boolean promoted = false;
+        try {
+            promoted = temp.renameTo(primary);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+        FileLog.e("Offline cache: recovered snapshot " + primary.getName() + " from " + temp.getName()
+                + (promoted ? "" : " (rename failed)"));
+        invalidateSnapshotCache();
+        if (promoted) {
+            rememberSnapshot(primary, parsed);
+        }
+        return parsed;
+    }
+
+    /** Keeps an unreadable snapshot aside instead of silently deleting it. */
+    private void quarantineInvalidSnapshot(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+        try {
+            File bad = new File(file.getParentFile(), file.getName() + ".corrupt");
+            if (bad.exists()) {
+                safeDelete(bad);
+            }
+            if (file.renameTo(bad)) {
+                FileLog.e("Offline cache: moved unreadable snapshot " + file.getName() + " to " + bad.getName());
+            } else {
+                FileLog.e("Offline cache: unable to move unreadable snapshot " + file.getName());
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+        invalidateSnapshotCache();
+    }
+
+    private synchronized List<CachedMessage> getCachedMessagesInternal(int account, long dialogId) {
+        File newFile = getChatFile(account, dialogId);
+        File legacy = getLegacyChatFile(dialogId);
+        File file = newFile.exists() ? newFile : (legacy.exists() ? legacy : null);
+        if (file == null) {
+            // The primary file may be missing if the first write was interrupted before rename.
+            List<CachedMessage> recovered = recoverSnapshotFromTemp(newFile, tempFileFor(newFile));
+            if (recovered != null) {
+                return new ArrayList<>(recovered);
+            }
+            recovered = recoverSnapshotFromTemp(legacy, tempFileFor(legacy));
+            if (recovered != null) {
+                return new ArrayList<>(recovered);
+            }
             return new ArrayList<>();
         }
-        return new ArrayList<>(list);
+        String cacheKey = file.getAbsolutePath() + ":" + file.length() + ":" + file.lastModified();
+        if (cacheKey.equals(snapshotCacheKey) && snapshotCacheList != null) {
+            return new ArrayList<>(snapshotCacheList);
+        }
+        List<CachedMessage> list = parseCachedMessagesFile(file);
+        if (list != null) {
+            rememberSnapshot(file, list);
+            return new ArrayList<>(list);
+        }
+        if (file.length() > MAX_CHAT_FILE_BYTES) {
+            FileLog.e("Offline cache: oversized snapshot " + file.getName() + " (" + file.length() + " bytes)");
+        }
+        // Truncated/corrupted/oversized primary: try the atomic-write temp sibling first, then the
+        // other legacy/new location before moving the bad file aside.
+        List<CachedMessage> recovered = recoverSnapshotFromTemp(file, tempFileFor(file));
+        if (recovered != null) {
+            return new ArrayList<>(recovered);
+        }
+        if (file == newFile) {
+            if (legacy.exists()) {
+                List<CachedMessage> legacyList = parseCachedMessagesFile(legacy);
+                if (legacyList != null) {
+                    quarantineInvalidSnapshot(newFile);
+                    rememberSnapshot(legacy, legacyList);
+                    return new ArrayList<>(legacyList);
+                }
+            }
+            recovered = recoverSnapshotFromTemp(legacy, tempFileFor(legacy));
+            if (recovered != null) {
+                quarantineInvalidSnapshot(newFile);
+                return new ArrayList<>(recovered);
+            }
+        } else {
+            recovered = recoverSnapshotFromTemp(newFile, tempFileFor(newFile));
+            if (recovered != null) {
+                quarantineInvalidSnapshot(legacy);
+                return new ArrayList<>(recovered);
+            }
+        }
+        quarantineInvalidSnapshot(file);
+        return new ArrayList<>();
     }
 
     /**
@@ -1533,52 +1732,190 @@ public class NovagramOfflineCache {
         return true;
     }
 
+    private static final long BACKFILL_SENDER_NAMES_INTERVAL_MS = 5 * 60_000L;
+    private final Map<Integer, Long> lastBackfillSenderRun = new ConcurrentHashMap<>();
+
     /**
-     * Fills in senderName for snapshots written before the name was persisted. They were produced by
-     * an older build and stay nameless forever otherwise, which is exactly the "every author is
-     * DELETED" symptom. Runs on the cache executor because every file is rewritten once.
+     * Runs sender-name repair lazily on first offline/online page load for an account. Throttled
+     * so scrolling or opening chats does not repeatedly scan every snapshot.
+     */
+    public void maybeBackfillSenderNamesAsync(int account) {
+        long now = System.currentTimeMillis();
+        Long last = lastBackfillSenderRun.get(account);
+        if (last != null && now - last < BACKFILL_SENDER_NAMES_INTERVAL_MS) {
+            return;
+        }
+        lastBackfillSenderRun.put(account, now);
+        backfillSenderNamesAsync(account);
+    }
+
+    private void collectDialogIdsFromDir(File dir, Set<Long> out) {
+        if (dir == null) {
+            return;
+        }
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            String name = file.getName();
+            if (!file.isFile() || !name.startsWith("chat_") || !name.endsWith(".json")) {
+                continue;
+            }
+            try {
+                out.add(Long.parseLong(name.substring(5, name.length() - 5)));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+    }
+
+    /**
+     * Fills in senderName for snapshots written before the name was persisted, replaces localized
+     * "Deleted Account"/"DELETED" sentinel values with real names from memory/SQLite, and keeps
+     * genuinely deleted accounts empty so the UI renders the DELETED fallback. Also covers legacy
+     * snapshots stored directly in the cache root.
      */
     public void backfillSenderNamesAsync(int account) {
         cacheExecutor.execute(() -> {
             try {
-                File dir = new File(getOfflineCacheBaseDir(), "acc_" + account);
-                File[] files = dir.listFiles();
-                if (files == null) {
+                Set<Long> dialogIds = new HashSet<>();
+                File accDir = new File(getOfflineCacheBaseDir(), "acc_" + account);
+                collectDialogIdsFromDir(accDir, dialogIds);
+                collectDialogIdsFromDir(getOfflineCacheBaseDir(), dialogIds);
+                if (dialogIds.isEmpty()) {
                     return;
                 }
                 MessagesController controller = MessagesController.getInstance(account);
-                for (File file : files) {
-                    String name = file.getName();
-                    if (!name.startsWith("chat_") || !name.endsWith(".json")) {
-                        continue;
-                    }
-                    long dialogId;
-                    try {
-                        dialogId = Long.parseLong(name.substring(5, name.length() - 5));
-                    } catch (NumberFormatException e) {
-                        continue;
-                    }
-                    List<CachedMessage> list = getCachedMessages(account, dialogId);
-                    if (list.isEmpty()) {
-                        continue;
-                    }
-                    boolean changed = false;
-                    for (int i = 0; i < list.size(); i++) {
-                        CachedMessage cm = list.get(i);
-                        if (cm == null || cm.senderName != null && !cm.senderName.isEmpty() || cm.fromId == 0) {
+                for (Long dialogIdObj : dialogIds) {
+                    long dialogId = dialogIdObj;
+                    // Hold the cache monitor for the whole read-modify-write so a coalesced live
+                    // save flushed concurrently cannot overwrite the repaired names.
+                    synchronized (this) {
+                        List<CachedMessage> list = getCachedMessages(account, dialogId);
+                        if (list.isEmpty()) {
                             continue;
                         }
-                        // Peer name resolves both the chat peer and every other user; the in-memory
-                        // dictionary is warm here because this runs on reconnect, after the
-                        // dialog list and getUsers replies have been applied.
-                        String resolved = controller.getPeerName(cm.fromId);
-                        if (resolved != null && !resolved.isEmpty() && !"DELETED".equals(resolved)) {
-                            cm.senderName = resolved;
-                            changed = true;
+                        Map<Long, String> memNames = new HashMap<>();
+                        Set<Long> memDeletedIds = new HashSet<>();
+                        Set<Long> missingUserIds = new HashSet<>();
+                        Set<Long> missingChatIds = new HashSet<>();
+                        for (int i = 0; i < list.size(); i++) {
+                            CachedMessage cm = list.get(i);
+                            if (cm == null || cm.fromId == 0) {
+                                continue;
+                            }
+                            long fromId = cm.fromId;
+                            if (fromId > 0) {
+                                TLRPC.User memUser = controller.getUser(fromId);
+                                if (memUser != null) {
+                                    if (UserObject.isDeleted(memUser)) {
+                                        memDeletedIds.add(fromId);
+                                        continue;
+                                    }
+                                    if (isPlaceholderUser(memUser)) {
+                                        missingUserIds.add(fromId);
+                                        continue;
+                                    }
+                                    String name = UserObject.getUserName(memUser);
+                                    if (!isMissingSenderName(name)) {
+                                        memNames.put(fromId, name);
+                                    }
+                                    continue;
+                                }
+                                if (isMissingSenderName(cm.senderName)) {
+                                    missingUserIds.add(fromId);
+                                }
+                            } else {
+                                TLRPC.Chat memChat = controller.getChat(-fromId);
+                                if (memChat != null && !isMissingSenderName(memChat.title)) {
+                                    memNames.put(fromId, memChat.title);
+                                } else if (isMissingSenderName(cm.senderName)) {
+                                    missingChatIds.add(-fromId);
+                                }
+                            }
                         }
-                    }
-                    if (changed) {
-                        writeChatMessages(account, dialogId, list);
+                        Map<Long, String> dbNames = new HashMap<>();
+                        Set<Long> dbDeletedIds = new HashSet<>();
+                        if (!missingUserIds.isEmpty()) {
+                            try {
+                                ArrayList<TLRPC.User> users = MessagesStorage.getInstance(account)
+                                        .getUsersFromDatabaseSync(new ArrayList<>(missingUserIds));
+                                for (int i = 0; i < users.size(); i++) {
+                                    TLRPC.User user = users.get(i);
+                                    if (user == null || user.id == 0) continue;
+                                    if (UserObject.isDeleted(user)) {
+                                        dbDeletedIds.add(user.id);
+                                        continue;
+                                    }
+                                    String name = UserObject.getUserName(user);
+                                    if (!isMissingSenderName(name)) {
+                                        dbNames.put(user.id, name);
+                                    }
+                                }
+                            } catch (Throwable e) {
+                                FileLog.e(e);
+                            }
+                        }
+                        if (!missingChatIds.isEmpty()) {
+                            try {
+                                ArrayList<TLRPC.Chat> chats = MessagesStorage.getInstance(account)
+                                        .getChatsFromDatabaseSync(new ArrayList<>(missingChatIds));
+                                for (int i = 0; i < chats.size(); i++) {
+                                    TLRPC.Chat chat = chats.get(i);
+                                    if (chat != null && chat.id != 0 && !isMissingSenderName(chat.title)) {
+                                        dbNames.put(-chat.id, chat.title);
+                                    }
+                                }
+                            } catch (Throwable e) {
+                                FileLog.e(e);
+                            }
+                        }
+                        boolean changed = false;
+                        for (int i = 0; i < list.size(); i++) {
+                            CachedMessage cm = list.get(i);
+                            if (cm == null) {
+                                continue;
+                            }
+                            if (cm.fromId == 0) {
+                                if (isMissingSenderName(cm.senderName)) {
+                                    String fallback = isMissingSenderName(cm.postAuthor) ? "" : cm.postAuthor.trim();
+                                    if (!fallback.equals(cm.senderName == null ? "" : cm.senderName)) {
+                                        cm.senderName = fallback;
+                                        changed = true;
+                                    }
+                                }
+                                continue;
+                            }
+                            String resolved = memNames.get(cm.fromId);
+                            if (isMissingSenderName(resolved)) {
+                                resolved = dbNames.get(cm.fromId);
+                            }
+                            if (!isMissingSenderName(resolved)) {
+                                if (!resolved.equals(cm.senderName)) {
+                                    cm.senderName = resolved;
+                                    changed = true;
+                                }
+                            } else if (memDeletedIds.contains(cm.fromId) || dbDeletedIds.contains(cm.fromId)) {
+                                if (cm.senderName != null && !cm.senderName.isEmpty()) {
+                                    cm.senderName = "";
+                                    changed = true;
+                                }
+                            } else if (isMissingSenderName(cm.senderName)) {
+                                if (!isMissingSenderName(cm.postAuthor)) {
+                                    String fallback = cm.postAuthor.trim();
+                                    if (!fallback.equals(cm.senderName == null ? "" : cm.senderName)) {
+                                        cm.senderName = fallback;
+                                        changed = true;
+                                    }
+                                } else if (cm.senderName != null && !cm.senderName.isEmpty()) {
+                                    cm.senderName = "";
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if (changed) {
+                            writeChatMessages(account, dialogId, list);
+                        }
                     }
                 }
             } catch (Throwable e) {
@@ -1775,10 +2112,60 @@ public class NovagramOfflineCache {
         if (dialogId == 0 || maxId <= 0) {
             return;
         }
+        String key = KEY_PENDING_READ_PREFIX + account + "_" + dialogId;
+        int oldMax = 0;
+        int oldUnread = 0;
+        try {
+            String val = getPrefs().getString(key, null);
+            if (val != null && !val.isEmpty()) {
+                String[] parts = val.split(",");
+                oldMax = Integer.parseInt(parts[0]);
+                oldUnread = parts.length > 1 ? Math.max(0, Integer.parseInt(parts[1])) : 0;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (oldMax > maxId) {
+            // A later read marker is already stored: never move the pending read backwards.
+            return;
+        }
+        int newUnread = Math.max(0, unreadCountAfter);
+        if (oldMax == maxId && newUnread == 0 && oldUnread > 0) {
+            // The four-arg caller does not always know the remaining unread count yet; keep the
+            // actual value written by processPendingRead instead of clobbering it with a placeholder.
+            newUnread = oldUnread;
+        } else if (oldMax == maxId && oldUnread > 0 && newUnread > 0) {
+            newUnread = Math.min(oldUnread, newUnread);
+        }
         getPrefs().edit()
-                .putString(KEY_PENDING_READ_PREFIX + account + "_" + dialogId,
-                        maxId + "," + unreadCountAfter)
+                .putString(key, maxId + "," + newUnread)
                 .apply();
+    }
+
+    /**
+     * Updates the remaining unread count for an already remembered pending read marker. Called
+     * from processPendingRead after the DB transaction, where the exact remaining count is known.
+     */
+    public void updatePendingReadRemaining(int account, long dialogId, int maxId, int unreadCountAfter) {
+        if (dialogId == 0 || maxId <= 0) {
+            return;
+        }
+        String key = KEY_PENDING_READ_PREFIX + account + "_" + dialogId;
+        try {
+            String val = getPrefs().getString(key, null);
+            if (val == null || val.isEmpty()) {
+                return;
+            }
+            int comma = val.indexOf(',');
+            int storedMax = Integer.parseInt(comma >= 0 ? val.substring(0, comma) : val);
+            if (storedMax != maxId) {
+                return;
+            }
+            int remaining = Math.max(0, unreadCountAfter);
+            getPrefs().edit()
+                    .putString(key, storedMax + "," + remaining)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -1971,12 +2358,12 @@ public class NovagramOfflineCache {
     private static String peerSenderName(List<CachedMessage> list, long dialogId) {
         for (CachedMessage cm : list) {
             if (cm == null) continue;
-            if (cm.fromId == dialogId && cm.senderName != null && !cm.senderName.isEmpty()) {
+            if (cm.fromId == dialogId && !isMissingSenderName(cm.senderName)) {
                 return cm.senderName;
             }
         }
         for (CachedMessage cm : list) {
-            if (cm != null && cm.senderName != null && !cm.senderName.isEmpty()) {
+            if (cm != null && !cm.out && !isMissingSenderName(cm.senderName)) {
                 return cm.senderName;
             }
         }
@@ -1997,7 +2384,7 @@ public class NovagramOfflineCache {
             return;
         }
         String name = senderName != null ? senderName.trim() : "";
-        if (name.isEmpty()) {
+        if (isMissingSenderName(name)) {
             return;
         }
         names.put(userId, name);
@@ -2008,6 +2395,26 @@ public class NovagramOfflineCache {
         user.last_name = space > 0 ? name.substring(space + 1) : "";
         user.min = true;
         out.add(user);
+    }
+
+    private static void addUserIfAbsent(List<TLRPC.User> out, Set<Long> addedIds, TLRPC.User user) {
+        if (out == null || addedIds == null || user == null) {
+            return;
+        }
+        if (user.id != 0 && !addedIds.add(user.id)) {
+            return;
+        }
+        out.add(user);
+    }
+
+    private static void addChatIfAbsent(List<TLRPC.Chat> out, Set<Long> addedIds, TLRPC.Chat chat) {
+        if (out == null || addedIds == null || chat == null) {
+            return;
+        }
+        if (chat.id != 0 && !addedIds.add(chat.id)) {
+            return;
+        }
+        out.add(chat);
     }
 
     public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType) {
@@ -2047,6 +2454,9 @@ public class NovagramOfflineCache {
 
     public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType, int readMax, long threadMessageId, int offsetDate) {
         SyntheticMessages res = new SyntheticMessages();
+        // Offline reads made earlier may not have reached SQLite yet; respect the persisted pending
+        // read marker so unread flags and LOAD_FROM_UNREAD use the actual local read boundary.
+        readMax = Math.max(readMax, getPendingReadMax(account, dialogId));
         List<CachedMessage> list = getCachedMessages(account, dialogId);
         if (threadMessageId > 0) {
             int tid = (int) threadMessageId;
@@ -2082,22 +2492,26 @@ public class NovagramOfflineCache {
             }
             list = new ArrayList<>(list.subList(start, end));
         } else if (loadType == 2 && readMax > 0 && count > 0) {
-            // list is newest-first: index 0 is newest, index > start is older (read).
-            // Slice [max(0, end - count), end) to keep firstUnread and newer unread messages below it.
+            // LOAD_FROM_UNREAD: list is newest-first, so indices below anchor are newer unread
+            // messages and indices above it are older/read. Centre the page on the first-unread
+            // boundary (like LOAD_AROUND_MESSAGE) instead of taking only messages older than it.
             int firstUnread = readMax + 1;
-            int anchor = -1;
+            int anchorIndex = -1;
             for (int i = 0; i < list.size(); i++) {
                 if (list.get(i).messageId <= firstUnread) {
-                    anchor = i;
+                    anchorIndex = i;
                     break;
                 }
             }
-            if (anchor < 0) {
-                anchor = list.size() - 1;
+            if (anchorIndex < 0) {
+                anchorIndex = list.size() - 1;
             }
-            int end = Math.min(list.size(), anchor + 1);
-            int begin = Math.max(0, end - count);
-            list = new ArrayList<>(list.subList(begin, end));
+            int start = Math.max(0, anchorIndex - count / 2);
+            int end = Math.min(list.size(), start + count);
+            if (end - start < count) {
+                start = Math.max(0, end - count);
+            }
+            list = new ArrayList<>(list.subList(start, end));
         } else if (loadType == 4 && offsetDate > 0 && count > 0) {
             // LOAD_AROUND_DATE: list is newest-first, so the first entry at or before the requested
             // date is the anchor; centre the window on it like LOAD_AROUND_MESSAGE.
@@ -2121,37 +2535,178 @@ public class NovagramOfflineCache {
             // LOAD_FORWARD: iterate oldest-first so we take the `count` messages immediately newer than maxId.
             Collections.reverse(list);
         }
+        // Narrow to the actual returned page before resolving senders/chats: otherwise scrolling a
+        // long chat (loadType 0/1) collected every sender id in the whole snapshot on every page.
+        List<CachedMessage> page = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            CachedMessage cm = list.get(i);
+            if (cm == null || cm.messageId <= 0) continue;
+            if (loadType == 0 && maxId > 0 && cm.messageId >= maxId) continue;
+            if (loadType == 1 && maxId > 0 && cm.messageId <= maxId) continue;
+            if (count > 0 && page.size() >= count) break;
+            page.add(cm);
+        }
+        if (loadType == 1) {
+            // page was collected oldest-first for forward pagination; TL results are newest-first.
+            Collections.reverse(page);
+        }
+        list = page;
+
         // Sender names as stored in the snapshot, keyed by user id. Filled lazily below and used to
-        // rebuild a placeholder user when the real one is not in MessagesController's memory.
+        // rebuild a placeholder user when the real one is not in memory or SQLite.
         Map<Long, String> senderNames = new HashMap<>();
 
         long myUid = UserConfig.getInstance(account).getClientUserId();
+        MessagesController controller = MessagesController.getInstance(account);
+        MessagesStorage storage = MessagesStorage.getInstance(account);
+        String accountCachePrefix = account + "_";
 
+        // Resolve every user and chat referenced by this page (peer + senders) from memory first,
+        // then from the small positive cache, then synchronously from the local SQLite cache.
+        Map<Long, TLRPC.User> memoryPlaceholders = new HashMap<>();
+        Set<Long> neededUserIds = new HashSet<>();
+        if (dialogId > 0 && dialogId != myUid) {
+            neededUserIds.add(dialogId);
+        }
+        for (int i = 0; i < list.size(); i++) {
+            CachedMessage cm = list.get(i);
+            if (cm == null) continue;
+            long fromId = cm.fromId != 0 ? cm.fromId : (cm.out ? myUid : (cm.dialogId > 0 ? cm.dialogId : 0));
+            if (fromId > 0 && fromId != myUid) {
+                neededUserIds.add(fromId);
+            }
+        }
+        Map<Long, TLRPC.User> resolvedUsers = new HashMap<>();
+        Set<Long> deletedUserIds = new HashSet<>();
+        List<Long> dbUserIds = new ArrayList<>();
+        for (Long id : neededUserIds) {
+            String cacheKey = accountCachePrefix + id;
+            TLRPC.User user = controller.getUser(id);
+            if (isPlaceholderUser(user)) {
+                // A synthetic snapshot placeholder must not shadow the real SQLite user.
+                memoryPlaceholders.put(id, user);
+                user = null;
+            }
+            if (user != null) {
+                if (UserObject.isDeleted(user)) {
+                    deletedUserIds.add(id);
+                } else {
+                    resolvedUsers.put(id, user);
+                }
+                continue;
+            }
+            if (resolvedDeletedUserKeys.contains(cacheKey)) {
+                deletedUserIds.add(id);
+                continue;
+            }
+            TLRPC.User cached = resolvedUserCache.get(cacheKey);
+            if (cached != null && !isPlaceholderUser(cached)) {
+                if (UserObject.isDeleted(cached)) {
+                    deletedUserIds.add(id);
+                } else {
+                    resolvedUsers.put(id, cached);
+                }
+                continue;
+            }
+            dbUserIds.add(id);
+        }
+        if (!dbUserIds.isEmpty()) {
+            try {
+                ArrayList<TLRPC.User> dbUsers = storage.getUsersFromDatabaseSync(dbUserIds);
+                for (int i = 0; i < dbUsers.size(); i++) {
+                    TLRPC.User user = dbUsers.get(i);
+                    if (user == null || user.id == 0) continue;
+                    String cacheKey = accountCachePrefix + user.id;
+                    if (UserObject.isDeleted(user)) {
+                        deletedUserIds.add(user.id);
+                        if (resolvedDeletedUserKeys.size() < RESOLVED_CACHE_LIMIT) {
+                            resolvedDeletedUserKeys.add(cacheKey);
+                        }
+                    } else if (!resolvedUsers.containsKey(user.id)) {
+                        resolvedUsers.put(user.id, user);
+                        resolvedUserCache.put(cacheKey, user);
+                    }
+                }
+                if (resolvedUserCache.size() > RESOLVED_CACHE_LIMIT) {
+                    resolvedUserCache.clear();
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+        for (Long id : dbUserIds) {
+            if (resolvedUsers.containsKey(id) || deletedUserIds.contains(id)) continue;
+            TLRPC.User placeholder = memoryPlaceholders.get(id);
+            if (placeholder != null && !isMissingSenderName(UserObject.getUserName(placeholder))) {
+                resolvedUsers.put(id, placeholder);
+            }
+        }
+
+        Set<Long> neededChatIds = new HashSet<>();
+        if (dialogId < 0) {
+            neededChatIds.add(-dialogId);
+        }
+        for (int i = 0; i < list.size(); i++) {
+            CachedMessage cm = list.get(i);
+            if (cm != null && cm.fromId < 0) {
+                neededChatIds.add(-cm.fromId);
+            }
+        }
+        Map<Long, TLRPC.Chat> resolvedChats = new HashMap<>();
+        List<Long> dbChatIds = new ArrayList<>();
+        for (Long id : neededChatIds) {
+            String cacheKey = accountCachePrefix + id;
+            TLRPC.Chat chat = controller.getChat(id);
+            if (chat != null) {
+                resolvedChats.put(id, chat);
+            } else {
+                TLRPC.Chat cached = resolvedChatCache.get(cacheKey);
+                if (cached != null) {
+                    resolvedChats.put(id, cached);
+                } else {
+                    dbChatIds.add(id);
+                }
+            }
+        }
+        if (!dbChatIds.isEmpty()) {
+            try {
+                ArrayList<TLRPC.Chat> dbChats = storage.getChatsFromDatabaseSync(dbChatIds);
+                for (int i = 0; i < dbChats.size(); i++) {
+                    TLRPC.Chat chat = dbChats.get(i);
+                    if (chat != null && chat.id != 0 && !resolvedChats.containsKey(chat.id)) {
+                        resolvedChats.put(chat.id, chat);
+                        resolvedChatCache.put(accountCachePrefix + chat.id, chat);
+                    }
+                }
+                if (resolvedChatCache.size() > RESOLVED_CACHE_LIMIT) {
+                    resolvedChatCache.clear();
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+
+        Set<Long> addedUserIds = new HashSet<>();
+        Set<Long> addedChatIds = new HashSet<>();
         TLRPC.User myUser = UserConfig.getInstance(account).getCurrentUser();
         if (myUser != null) {
             res.users.add(myUser);
+            addedUserIds.add(myUser.id);
         }
 
         if (dialogId > 0) {
-            // No getUserSync() here: this method runs on MessagesStorage's storage queue
-            // (MessagesController.loadMessagesInternal posts into it), and getUserSync posts a task
-            // into that very queue and waits on a latch, so it would wait for itself forever and
-            // freeze the chat until ANR. The in-memory dictionary is enough -- processLoadedMessages
-            // merges res.users and resolves missing peers itself.
-            TLRPC.User peerUser = MessagesController.getInstance(account).getUser(dialogId);
-            if (peerUser != null && peerUser.id != myUid && !UserObject.isDeleted(peerUser)) {
-                res.users.add(peerUser);
-            } else if (peerUser == null) {
-                // Cold start: the dialog peer is not in memory yet, and the chat header/avatar plus
-                // every incoming bubble fall back to "DELETED" without it.
-                addPlaceholderSender(res.users, senderNames, account, dialogId, peerSenderName(list, dialogId));
+            if (dialogId != myUid) {
+                TLRPC.User peerUser = resolvedUsers.get(dialogId);
+                if (peerUser != null) {
+                    addUserIfAbsent(res.users, addedUserIds, peerUser);
+                } else if (!deletedUserIds.contains(dialogId)) {
+                    // Not in memory or SQLite: fall back to the name stored in the snapshot.
+                    addPlaceholderSender(res.users, senderNames, account, dialogId, peerSenderName(list, dialogId));
+                }
             }
-        } else if (dialogId < 0) {
-            long chatId = -dialogId;
-            TLRPC.Chat peerChat = MessagesController.getInstance(account).getChat(chatId);
-            if (peerChat != null) {
-                res.chats.add(peerChat);
-            }
+        }
+        for (TLRPC.Chat chat : resolvedChats.values()) {
+            addChatIfAbsent(res.chats, addedChatIds, chat);
         }
 
         List<FilePathDatabase.PathRecord> pathRecords = new ArrayList<>();
@@ -2176,7 +2731,18 @@ public class NovagramOfflineCache {
             msg.message = cm.text != null ? cm.text : "";
             msg.dialog_id = cm.dialogId;
             msg.out = cm.out;
-            msg.unread = !cm.out && readMax > 0 && cm.messageId > readMax;
+            if (!isMissingSenderName(cm.postAuthor)) {
+                msg.post_author = cm.postAuthor.trim();
+                if (msg.post_author.isEmpty()) {
+                    msg.post_author = null;
+                }
+            }
+            if (cm.post) {
+                msg.post = true;
+            }
+            // readMax 0 means "nothing read yet": incoming messages are unread, not read.
+            // Preserved deleted (kept) messages are always treated as read like their DB rows.
+            msg.unread = !cm.out && !cm.deleted && cm.messageId > readMax;
             if (cm.topicId > 0) {
                 TLRPC.TL_messageReplyHeader rh = new TLRPC.TL_messageReplyHeader();
                 rh.flags |= 16 | 8;
@@ -2196,16 +2762,14 @@ public class NovagramOfflineCache {
                 peerFrom.user_id = fromId;
                 msg.from_id = peerFrom;
                 if (fromId != myUid && (dialogId <= 0 || fromId != dialogId)) {
-                    // MessagingStorage.getUserSync() would post into the storage queue and block; if
-                    // this runs on that queue (the usual case, see the note above) it deadlocks for
-                    // every distinct sender. A sender missing from memory is rebuilt from the name
-                    // saved in the snapshot, so the bubble shows the real author instead of the
-                    // "DELETED" fallback ChatMessageCell uses when getUser() returns null.
-                    TLRPC.User senderUser = MessagesController.getInstance(account).getUser(fromId);
-                    if (senderUser != null && !UserObject.isDeleted(senderUser)) {
-                        res.users.add(senderUser);
-                    } else {
-                        addPlaceholderSender(res.users, senderNames, account, fromId, cm.senderName);
+                    // Already resolved above from memory/SQLite (or the user is genuinely deleted).
+                    // Fall back to the snapshot name only when the account is unknown locally.
+                    TLRPC.User senderUser = resolvedUsers.get(fromId);
+                    if (senderUser != null) {
+                        addUserIfAbsent(res.users, addedUserIds, senderUser);
+                    } else if (!deletedUserIds.contains(fromId)) {
+                        String fallbackName = isMissingSenderName(cm.senderName) ? cm.postAuthor : cm.senderName;
+                        addPlaceholderSender(res.users, senderNames, account, fromId, fallbackName);
                     }
                 }
             } else if (fromId < 0) {
@@ -2221,7 +2785,10 @@ public class NovagramOfflineCache {
                 msg.peer_id = peerTo;
             } else {
                 long chatId = -cm.dialogId;
-                TLRPC.Chat c = MessagesController.getInstance(account).getChat(chatId);
+                TLRPC.Chat c = resolvedChats.get(chatId);
+                if (c == null) {
+                    c = controller.getChat(chatId);
+                }
                 if (c != null && ChatObject.isChannel(c)) {
                     TLRPC.TL_peerChannel peerTo = new TLRPC.TL_peerChannel();
                     peerTo.channel_id = chatId;
@@ -2267,6 +2834,9 @@ public class NovagramOfflineCache {
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("NovagramOffline: getCachedMessagesAsTL dialog=" + dialogId + " loadType=" + loadType + " maxId=" + maxId + " readMax=" + readMax + " returned=" + res.messages.size());
         }
+        // Persist repaired sender names in the background even on an offline cold start, not only
+        // after a reconnect event; throttled per account.
+        maybeBackfillSenderNamesAsync(account);
         return res;
     }
 
@@ -2450,7 +3020,7 @@ public class NovagramOfflineCache {
             messages = limited;
         }
         File file = getChatFile(account, dialogId);
-        File tempFile = new File(file.getParentFile(), file.getName() + ".tmp");
+        File tempFile = tempFileFor(file);
         long oldLength = file.exists() ? file.length() : 0;
         int keepCount = messages.size();
         try {
@@ -2547,7 +3117,57 @@ public class NovagramOfflineCache {
         getPrefs().edit()
                 .remove(KEY_SYNC_PREFIX + account + "_" + dialogId)
                 .remove(KEY_SYNCED_TOP_PREFIX + account + "_" + dialogId)
+                .remove(KEY_PENDING_READ_PREFIX + account + "_" + dialogId)
+                .remove(KEY_PENDING_UNREAD_PREFIX + account + "_" + dialogId)
                 .apply();
+    }
+
+    /**
+     * Removes all offline snapshots, watermarks and pending read markers of a logged-out account.
+     * Synchronized against snapshot writes/pending flushes so a queued batch cannot recreate the
+     * account cache after logout.
+     */
+    public synchronized void clearAccountCache(int account) {
+        File dir = new File(getOfflineCacheBaseDir(), "acc_" + account);
+        deleteRecursive(dir);
+        cachedSizeBytes = -1;
+        String prefix = account + "_";
+        mediaRegisteredChats.removeIf(key -> key.startsWith(prefix));
+        pendingPhotoPaths.keySet().removeIf(key -> key.startsWith(prefix));
+        pendingSaveMessages.keySet().removeIf(key -> key.startsWith(prefix));
+        cachedMessageCounts.keySet().removeIf(key -> key.startsWith(prefix));
+        lastTrimmedReadMax.keySet().removeIf(key -> key.startsWith(prefix));
+        resolvedUserCache.keySet().removeIf(key -> key.startsWith(prefix));
+        resolvedChatCache.keySet().removeIf(key -> key.startsWith(prefix));
+        resolvedDeletedUserKeys.removeIf(key -> key.startsWith(prefix));
+        lastBackfillSenderRun.remove(account);
+        lastTrimRunTime.remove(account);
+        invalidateSnapshotCache();
+        SharedPreferences prefs = getPrefs();
+        SharedPreferences.Editor editor = prefs.edit();
+        String[] accountPrefixes = new String[]{
+                KEY_SYNC_PREFIX + prefix,
+                KEY_SYNCED_TOP_PREFIX + prefix,
+                KEY_PENDING_READ_PREFIX + prefix,
+                KEY_PENDING_UNREAD_PREFIX + prefix
+        };
+        for (String key : prefs.getAll().keySet()) {
+            for (String accountPrefix : accountPrefixes) {
+                if (key.startsWith(accountPrefix)) {
+                    editor.remove(key);
+                    break;
+                }
+            }
+        }
+        editor.apply();
+    }
+
+    /** Runs {@link #clearAccountCache} off the caller's (logout/UI) thread. */
+    public void clearAccountCacheAsync(int account) {
+        cacheExecutor.execute(() -> {
+            clearAccountCache(account);
+            scheduleCacheSizeUpdate();
+        });
     }
 
     private volatile long cachedSizeBytes = -1;
@@ -2782,11 +3402,16 @@ public class NovagramOfflineCache {
         cachedMessageCounts.clear();
         lastTrimmedReadMax.clear();
         lastTrimRunTime.clear();
+        resolvedUserCache.clear();
+        resolvedChatCache.clear();
+        resolvedDeletedUserKeys.clear();
+        lastBackfillSenderRun.clear();
         invalidateSnapshotCache();
         SharedPreferences prefs = getPrefs();
         SharedPreferences.Editor editor = prefs.edit();
         for (String key : prefs.getAll().keySet()) {
-            if (key.startsWith(KEY_SYNC_PREFIX) || key.startsWith(KEY_SYNCED_TOP_PREFIX)) {
+            if (key.startsWith(KEY_SYNC_PREFIX) || key.startsWith(KEY_SYNCED_TOP_PREFIX)
+                    || key.startsWith(KEY_PENDING_READ_PREFIX) || key.startsWith(KEY_PENDING_UNREAD_PREFIX)) {
                 editor.remove(key);
             }
         }

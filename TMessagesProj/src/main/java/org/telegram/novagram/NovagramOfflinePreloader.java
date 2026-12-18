@@ -12,6 +12,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 
@@ -651,6 +652,9 @@ public class NovagramOfflinePreloader {
         if (!UserConfig.getInstance(account).isClientActivated()) {
             return;
         }
+        // Repair snapshot sender names even on an offline cold start / dialog load; the call is
+        // throttled and runs on the offline cache executor.
+        NovagramOfflineCache.getInstance().maybeBackfillSenderNamesAsync(account);
         if (!ApplicationLoader.isNetworkOnline() || ConnectionsManager.getInstance(account).getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
             return;
         }
@@ -793,10 +797,12 @@ public class NovagramOfflinePreloader {
                 || (peer instanceof TLRPC.TL_inputPeerUser && ((TLRPC.TL_inputPeerUser) peer).access_hash == 0)) {
             if (dialogId > 0) {
                 TLRPC.User u = controller.getUser(dialogId);
-                if (u == null) {
+                if (u == null || NovagramOfflineCache.isPlaceholderUser(u) || UserObject.isDeleted(u)) {
+                    // Never use a synthetic min/access_hash=0 placeholder as a real input peer;
+                    // load the real account row from SQLite instead.
                     u = MessagesStorage.getInstance(account).getUserSync(dialogId);
                 }
-                if (u != null) {
+                if (u != null && !NovagramOfflineCache.isPlaceholderUser(u) && !UserObject.isDeleted(u)) {
                     controller.putUser(u, true);
                     peer = controller.getInputPeer(dialogId);
                 }
@@ -986,6 +992,7 @@ public class NovagramOfflinePreloader {
                 TLRPC.messages_Messages res = resHolder[0];
                 if (res == null || res.messages.isEmpty()) {
                     if (!task.cancelled.get() && topFetchedId > 0) {
+                        cache.flushPendingWrites(account, dialogId);
                         cache.setSyncedTopMessageId(account, dialogId, topFetchedId);
                     }
                     break;
@@ -1006,9 +1013,11 @@ public class NovagramOfflinePreloader {
                 if (res.users != null) {
                     for (TLRPC.User u : res.users) {
                         if (u != null && u.id != 0) {
-                            String name = org.telegram.messenger.UserObject.getUserName(u);
-                            if (name != null && !name.isEmpty()) {
-                                senderNameMap.put(u.id, name);
+                            if (!UserObject.isDeleted(u) && !NovagramOfflineCache.isPlaceholderUser(u)) {
+                                String name = org.telegram.messenger.UserObject.getUserName(u);
+                                if (!NovagramOfflineCache.isMissingSenderName(name)) {
+                                    senderNameMap.put(u.id, name);
+                                }
                             }
                             if (loadPhotos && wifiCheck && queuedAvatars < MAX_AVATARS_PER_RUN && preloadAvatar(account, u)) {
                                 queuedAvatars++;
@@ -1019,7 +1028,7 @@ public class NovagramOfflinePreloader {
                 if (res.chats != null) {
                     for (TLRPC.Chat c : res.chats) {
                         if (c != null && c.id != 0) {
-                            if (c.title != null && !c.title.isEmpty()) {
+                            if (!NovagramOfflineCache.isMissingSenderName(c.title)) {
                                 senderNameMap.put(-c.id, c.title);
                             }
                             if (loadPhotos && wifiCheck && queuedAvatars < MAX_AVATARS_PER_RUN && preloadAvatar(account, c)) {
@@ -1054,16 +1063,24 @@ public class NovagramOfflinePreloader {
                     if (dialogId < 0 && org.telegram.messenger.ChatObject.isForum(MessagesController.getInstance(account).getChat(-dialogId))) {
                         cm.topicId = (int) MessageObject.getTopicId(account, msg, true);
                     }
-                    if (msg.post_author != null && !msg.post_author.isEmpty()) {
-                        cm.senderName = msg.post_author;
-                    } else if (cm.fromId != 0) {
+                    cm.postAuthor = msg.post_author;
+                    cm.post = msg.post;
+                    if (cm.fromId != 0) {
                         cm.senderName = senderNameMap.get(cm.fromId);
-                        if (cm.senderName == null || cm.senderName.isEmpty()) {
+                        if (NovagramOfflineCache.isMissingSenderName(cm.senderName)) {
                             String peerName = MessagesController.getInstance(account).getPeerName(cm.fromId);
-                            if (peerName != null && !peerName.isEmpty() && !"DELETED".equals(peerName)) {
+                            if (!NovagramOfflineCache.isMissingSenderName(peerName)) {
                                 cm.senderName = peerName;
+                            } else {
+                                cm.senderName = "";
                             }
                         }
+                    }
+                    if (NovagramOfflineCache.isMissingSenderName(cm.senderName)
+                            && !NovagramOfflineCache.isMissingSenderName(msg.post_author)) {
+                        // Channel signature is stored separately in postAuthor; use it only as a
+                        // fallback display name when the real author/chat name is unavailable.
+                        cm.senderName = msg.post_author.trim();
                     }
 
                     TLRPC.Photo photo = null;
@@ -1148,6 +1165,7 @@ public class NovagramOfflinePreloader {
                 cache.saveMessages(account, dialogId, batchList);
                 task.loadedCount += res.messages.size();
                 if (!task.cancelled.get() && task.loadedCount >= task.targetCount && topFetchedId > 0) {
+                    cache.flushPendingWrites(account, dialogId);
                     cache.setSyncedTopMessageId(account, dialogId, topFetchedId);
                 }
                 if (BuildVars.LOGS_ENABLED) {

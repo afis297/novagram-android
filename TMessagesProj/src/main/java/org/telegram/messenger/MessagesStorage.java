@@ -86,6 +86,9 @@ public class MessagesStorage extends BaseController {
 
     private DispatchQueue2 storageQueue;
     private SQLiteDatabase database;
+    /** Dedicated WAL reader connection for the synchronous offline-cache lookups. */
+    private SQLiteDatabase syncReadDatabase;
+    private final Object syncReadDatabaseLock = new Object();
     private File cacheFile;
     private File walCacheFile;
     private File shmCacheFile;
@@ -244,6 +247,36 @@ public class MessagesStorage extends BaseController {
 
     public SQLiteDatabase getDatabase() {
         return database;
+    }
+
+    private SQLiteDatabase getSyncReadDatabaseLocked() {
+        if (syncReadDatabase == null) {
+            if (database == null || cacheFile == null || !cacheFile.exists()) {
+                return null;
+            }
+            try {
+                // Separate WAL connection: reads never execute inside the storageQueue write
+                // transaction and cannot corrupt/interleave its commit/rollback state.
+                syncReadDatabase = new SQLiteDatabase(cacheFile.getPath());
+            } catch (Throwable e) {
+                FileLog.e(e);
+                return null;
+            }
+        }
+        return syncReadDatabase;
+    }
+
+    private void closeSyncReadDatabase() {
+        synchronized (syncReadDatabaseLock) {
+            if (syncReadDatabase != null) {
+                try {
+                    syncReadDatabase.close();
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+                syncReadDatabase = null;
+            }
+        }
     }
 
     public DispatchQueue2 getStorageQueue() {
@@ -438,6 +471,7 @@ public class MessagesStorage extends BaseController {
     }
 
     private boolean recoverDatabase() {
+        closeSyncReadDatabase();
         database.close();
         boolean restored = DatabaseMigrationHelper.recoverDatabase(cacheFile, walCacheFile, shmCacheFile, currentAccount);
         FileLog.e("Database restored = " + restored);
@@ -1250,6 +1284,7 @@ public class MessagesStorage extends BaseController {
         } else {
             clearDatabaseValues();
         }
+        closeSyncReadDatabase();
         if (database != null) {
             database.close();
             database = null;
@@ -9373,8 +9408,10 @@ public class MessagesStorage extends BaseController {
                 int unreadCount = 0;
                 long last_mid = 0;
                 int prevUnreadCount = 0;
+                boolean dialogExists = false;
                 cursor = database.queryFinalized("SELECT unread_count, inbox_max, last_mid FROM dialogs WHERE did = " + dialogId);
                 if (cursor.next()) {
+                    dialogExists = true;
                     prevUnreadCount = unreadCount = cursor.intValue(0);
                     currentMaxId = cursor.intValue(1);
                     last_mid = cursor.longValue(2);
@@ -9408,6 +9445,7 @@ public class MessagesStorage extends BaseController {
                         // changes() misses them when the rows were already read or came from the
                         // offline JSON snapshot, which kept the badge stuck after offline reading.
                         updatedCount = Math.max(updatedCount, countDiff);
+                        updatedCount = Math.min(updatedCount, prevUnreadCount);
                         unreadCount = Math.max(0, unreadCount - updatedCount);
                     }
 
@@ -9445,8 +9483,21 @@ public class MessagesStorage extends BaseController {
                             updatedCount = cursor.intValue(0) + scheduledCount;
                         }
                         cursor.dispose();
+                        updatedCount = Math.min(updatedCount, prevUnreadCount);
                         unreadCount = Math.max(0, unreadCount - updatedCount);
                     }
+                }
+
+                if (!dialogExists) {
+                    // The read marker can arrive before a dialogs row exists (offline/cold cache);
+                    // without a row the UPDATE below would affect 0 rows and the read would be lost.
+                    state = database.executeFast("INSERT OR IGNORE INTO dialogs(did, date, unread_count, last_mid, inbox_max, outbox_max, last_mid_i, unread_count_i, pts, date_i, pinned, flags, folder_id, unread_reactions, last_mid_group, ttl_period, unread_poll_votes) VALUES(?, 0, 0, 0, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, 0, 0)");
+                    state.requery();
+                    state.bindLong(1, dialogId);
+                    state.bindInteger(2, currentMaxId);
+                    state.step();
+                    state.dispose();
+                    state = null;
                 }
 
                 state = database.executeFast("UPDATE dialogs SET unread_count = ?, inbox_max = ? WHERE did = ?");
@@ -9464,11 +9515,22 @@ public class MessagesStorage extends BaseController {
                     updateTopicsWithReadFromAllInternal(dialogId, oldMaxId, currentMaxId);
                 }
 
-                //TODO topics maybe read all topics when all messages read
-                if (prevUnreadCount != 0 && unreadCount == 0 && !isForum(dialogId, FORUM_TYPE_CHAT | FORUM_TYPE_BOT | FORUM_TYPE_DIRECT)) {
+                if (prevUnreadCount != unreadCount && !isForum(dialogId, FORUM_TYPE_CHAT | FORUM_TYPE_BOT | FORUM_TYPE_DIRECT)) {
                     LongSparseIntArray dialogsToUpdate = new LongSparseIntArray();
                     dialogsToUpdate.put(dialogId, unreadCount);
                     updateFiltersReadCounter(dialogsToUpdate, null, true);
+                }
+                if (!DialogObject.isEncryptedDialog(dialogId) && maxPositiveId > 0) {
+                    try {
+                        boolean readOffline = !ApplicationLoader.isNetworkOnline()
+                                || getConnectionsManager().getConnectionState() != org.telegram.tgnet.ConnectionsManager.ConnectionStateConnected;
+                        if (readOffline) {
+                            org.telegram.novagram.NovagramOfflineCache cache = org.telegram.novagram.NovagramOfflineCache.getInstance();
+                            cache.rememberPendingRead(currentAccount, dialogId, maxPositiveId, unreadCount);
+                            cache.updatePendingReadRemaining(currentAccount, dialogId, maxPositiveId, unreadCount);
+                        }
+                    } catch (Throwable ignored) {
+                    }
                 }
                 updateWidgets(dialogId);
             } catch (Exception e) {
@@ -12265,6 +12327,158 @@ public class MessagesStorage extends BaseController {
             }
             cursor.dispose();
         }
+    }
+
+    /**
+     * Read-only synchronous lookup of users from the local SQLite table. Safe to call from any
+     * thread (including storageQueue) without posting to it or waiting on it, so the offline cache
+     * reader can resolve sender names on a cold start without deadlocking. Never writes, never
+     * touches the network, and batches ids to stay within SQLite variable limits.
+     */
+    public ArrayList<TLRPC.User> getUsersFromDatabaseSync(List<Long> userIds) {
+        ArrayList<TLRPC.User> result = new ArrayList<>();
+        if (userIds == null || userIds.isEmpty()) {
+            return result;
+        }
+        ArrayList<Long> unique = new ArrayList<>();
+        HashSet<Long> seen = new HashSet<>();
+        for (int i = 0; i < userIds.size(); i++) {
+            Long id = userIds.get(i);
+            if (id != null && id > 0 && seen.add(id)) {
+                unique.add(id);
+            }
+        }
+        if (unique.isEmpty()) {
+            return result;
+        }
+        synchronized (syncReadDatabaseLock) {
+            if (databaseMigrationInProgress) {
+                return result;
+            }
+            SQLiteDatabase db = getSyncReadDatabaseLocked();
+            if (db == null) {
+                return result;
+            }
+            try {
+                for (int start = 0; start < unique.size(); start += 50) {
+                    int end = Math.min(unique.size(), start + 50);
+                    StringBuilder ids = new StringBuilder();
+                    for (int i = start; i < end; i++) {
+                        if (i > start) {
+                            ids.append(',');
+                        }
+                        ids.append(unique.get(i));
+                    }
+                    SQLiteCursor cursor = null;
+                    try {
+                        cursor = db.queryFinalized("SELECT data, status FROM users WHERE uid IN(" + ids + ")");
+                        while (cursor.next()) {
+                            try {
+                                NativeByteBuffer data = cursor.byteBufferValue(0);
+                                if (data != null) {
+                                    TLRPC.User user;
+                                    try {
+                                        user = TLRPC.User.TLdeserialize(data, data.readInt32(false), false);
+                                    } finally {
+                                        data.reuse();
+                                    }
+                                    if (user != null) {
+                                        if (user.status != null) {
+                                            user.status.expires = cursor.intValue(1);
+                                        }
+                                        result.add(user);
+                                    }
+                                }
+                            } catch (Exception e) {
+                                FileLog.e(e);
+                            }
+                        }
+                    } finally {
+                        if (cursor != null) {
+                            try {
+                                cursor.dispose();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+        return result;
+    }
+
+    /** Read-only sibling of {@link #getUsersFromDatabaseSync} for chat titles. */
+    public ArrayList<TLRPC.Chat> getChatsFromDatabaseSync(List<Long> chatIds) {
+        ArrayList<TLRPC.Chat> result = new ArrayList<>();
+        if (chatIds == null || chatIds.isEmpty()) {
+            return result;
+        }
+        ArrayList<Long> unique = new ArrayList<>();
+        HashSet<Long> seen = new HashSet<>();
+        for (int i = 0; i < chatIds.size(); i++) {
+            Long id = chatIds.get(i);
+            if (id != null && id > 0 && seen.add(id)) {
+                unique.add(id);
+            }
+        }
+        if (unique.isEmpty()) {
+            return result;
+        }
+        synchronized (syncReadDatabaseLock) {
+            if (databaseMigrationInProgress) {
+                return result;
+            }
+            SQLiteDatabase db = getSyncReadDatabaseLocked();
+            if (db == null) {
+                return result;
+            }
+            try {
+                for (int start = 0; start < unique.size(); start += 50) {
+                    int end = Math.min(unique.size(), start + 50);
+                    StringBuilder ids = new StringBuilder();
+                    for (int i = start; i < end; i++) {
+                        if (i > start) {
+                            ids.append(',');
+                        }
+                        ids.append(unique.get(i));
+                    }
+                    SQLiteCursor cursor = null;
+                    try {
+                        cursor = db.queryFinalized("SELECT data FROM chats WHERE uid IN(" + ids + ")");
+                        while (cursor.next()) {
+                            try {
+                                NativeByteBuffer data = cursor.byteBufferValue(0);
+                                if (data != null) {
+                                    TLRPC.Chat chat;
+                                    try {
+                                        chat = TLRPC.Chat.TLdeserialize(data, data.readInt32(false), false, true);
+                                    } finally {
+                                        data.reuse();
+                                    }
+                                    if (chat != null) {
+                                        result.add(chat);
+                                    }
+                                }
+                            } catch (Exception e) {
+                                FileLog.e(e);
+                            }
+                        }
+                    } finally {
+                        if (cursor != null) {
+                            try {
+                                cursor.dispose();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+        return result;
     }
 
     public void getChatsInternal(String chatsToLoad, ArrayList<TLRPC.Chat> result) throws Exception {
@@ -16151,6 +16365,7 @@ public class MessagesStorage extends BaseController {
                     }
                     if (org.telegram.novagram.NovagramKeepConfig.keepDeleted(did)) {
                         ArrayList<Integer> midsToDelete = new ArrayList<>();
+                        ArrayList<Integer> midsKept = new ArrayList<>();
                         for (int i = 0; i < mids.size(); i++) {
                             int mid = mids.get(i);
                             if (org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
@@ -16160,7 +16375,17 @@ public class MessagesStorage extends BaseController {
                                 HashMap<Integer, TLRPC.Message> kept = keptContents.get(did);
                                 TLRPC.Message keptMessage = kept != null ? kept.get(mid) : null;
                                 org.telegram.novagram.NovagramDeletedMessages.markKept(did, mid, keptMessage);
+                                midsKept.add(mid);
                             }
+                        }
+                        if (!midsKept.isEmpty()) {
+                            // Kept rows stay in messages_v2/messages_topics, but their unread/mention
+                            // contribution was already subtracted from dialogs above. Mark them fully
+                            // read (bits 1 and 2) so unread/mention COUNTs, LOAD_FROM_UNREAD and
+                            // processPendingRead no longer treat them as unread.
+                            String keptIds = TextUtils.join(",", midsKept);
+                            database.executeFast(String.format(Locale.US, "UPDATE messages_v2 SET read_state = read_state | 3 WHERE mid IN(%s) AND uid = %d", keptIds, did)).stepThis().dispose();
+                            database.executeFast(String.format(Locale.US, "UPDATE messages_topics SET read_state = read_state | 3 WHERE mid IN(%s) AND uid = %d", keptIds, did)).stepThis().dispose();
                         }
                         if (!midsToDelete.isEmpty()) {
                             String delIds = TextUtils.join(",", midsToDelete);
@@ -19538,15 +19763,11 @@ public class MessagesStorage extends BaseController {
                     max = cursor.intValue(0);
                 }
             } else {
-                cursor = database.queryFinalized("SELECT last_mid, inbox_max FROM dialogs WHERE did = " + dialog_id);
+                cursor = database.queryFinalized("SELECT inbox_max FROM dialogs WHERE did = " + dialog_id);
                 if (cursor.next()) {
-                    int lastMid = cursor.intValue(0);
-                    int inboxMax = cursor.intValue(1);
-                    if (inboxMax > lastMid) {
-                        max = 0;
-                    } else {
-                        max = inboxMax;
-                    }
+                    // inbox_max can legitimately exceed last_mid after the newest message was
+                    // deleted/kept; dropping it to 0 made old already-read messages unread again.
+                    max = cursor.intValue(0);
                 }
             }
         } catch (Exception e) {
@@ -19571,15 +19792,11 @@ public class MessagesStorage extends BaseController {
                         max[0] = cursor.intValue(0);
                     }
                 } else {
-                    cursor = database.queryFinalized("SELECT last_mid, inbox_max FROM dialogs WHERE did = " + dialog_id);
+                    cursor = database.queryFinalized("SELECT inbox_max FROM dialogs WHERE did = " + dialog_id);
                     if (cursor.next()) {
-                        int lastMid = cursor.intValue(0);
-                        int inboxMax = cursor.intValue(1);
-                        if (inboxMax > lastMid) {
-                            max[0] = 0;
-                        } else {
-                            max[0] = inboxMax;
-                        }
+                        // Keep the valid local read marker even when inbox_max > last_mid (e.g. the
+                        // newest message was deleted or kept in the deleted-message archive).
+                        max[0] = cursor.intValue(0);
                     }
                 }
             } catch (Exception e) {
