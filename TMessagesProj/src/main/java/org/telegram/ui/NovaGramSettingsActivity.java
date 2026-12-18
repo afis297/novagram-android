@@ -228,6 +228,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     static final int BUTTON_CREATE_LOCAL_FOLDER = 191;
     static final int BUTTON_MANAGE_FOLDERS = 192;
     static final int BUTTON_HIDE_BOTTOM_TAB_BAR = 193;
+    static final int BUTTON_TRUST = 194;
     static final int BUTTON_BOTTOM_TAB_BASE = 200;
     static final int BUTTON_FOLDER_TAB_BASE = 10000;
 
@@ -429,7 +430,9 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(BUTTON_RESET_SETTINGS, R.drawable.msg_reset, "Сбросить настройки NovaGram"));
         items.add(UItem.asShadow("Экспорт сохраняет JSON-файл настроек; импорт читает JSON из буфера обмена."));
         items.add(UItem.asHeader("О проекте"));
-        items.add(UItem.asButton(0, "NovaGram", org.telegram.messenger.BuildVars.BUILD_VERSION_STRING).setEnabled(false));
+        items.add(UItem.asButton(BUTTON_TRUST,
+                LocaleController.getString(R.string.NovagramTrustTitle),
+                org.telegram.messenger.BuildVars.BUILD_VERSION_STRING));
     }
 
     private void fillGeneral(ArrayList<UItem> items) {
@@ -2167,6 +2170,10 @@ public class NovaGramSettingsActivity extends UniversalFragment {
 
             case BUTTON_OFFLINE_MODE:
                 presentFragment(new NovaGramOfflineSettingsActivity());
+                break;
+
+            case BUTTON_TRUST:
+                presentFragment(new NovagramTrustActivity());
                 break;
 
             case BUTTON_SAVE_DELETED:

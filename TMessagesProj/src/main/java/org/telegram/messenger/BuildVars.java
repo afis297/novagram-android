@@ -25,6 +25,9 @@ public class BuildVars {
     public static boolean CHECK_UPDATES = true;
     public static boolean NO_SCOPED_STORAGE = Build.VERSION.SDK_INT <= 29;
     public static String BUILD_VERSION_STRING = BuildConfig.BUILD_VERSION_STRING;
+    public static String NOVAGRAM_GIT_COMMIT = BuildConfig.NOVAGRAM_GIT_COMMIT;
+    public static boolean NOVAGRAM_GIT_DIRTY = BuildConfig.NOVAGRAM_GIT_DIRTY;
+    public static long NOVAGRAM_BUILD_TIME = BuildConfig.NOVAGRAM_BUILD_TIME;
 
     public static int APP_ID = 17349;
     public static String APP_HASH = "344583e4ff741c16567bb344f97b7752";

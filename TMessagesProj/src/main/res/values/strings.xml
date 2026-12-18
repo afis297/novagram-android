@@ -12432,5 +12432,27 @@
     <string name="NovagramDisableAnimationsInfo">Disables Gooey, launch, reaction and premium sticker animations.</string>
     <string name="NovagramHideStories">Hide Stories</string>
     <string name="NovagramHideAi">Hide AI buttons and features</string>
+    <string name="NovagramTrustTitle">Trust &amp; version</string>
+    <string name="NovagramTrustBuildHeader">Build</string>
+    <string name="NovagramTrustVersion">NovaGram version</string>
+    <string name="NovagramTrustVersionCode">Version code</string>
+    <string name="NovagramTrustCommit">Build commit</string>
+    <string name="NovagramTrustBuildTime">Build time</string>
+    <string name="NovagramTrustPackage">Package</string>
+    <string name="NovagramTrustType">Build type</string>
+    <string name="NovagramTrustDebugBuild">Debug</string>
+    <string name="NovagramTrustReleaseBuild">Release</string>
+    <string name="NovagramTrustDirty">modified tree</string>
+    <string name="NovagramTrustClean">clean tree</string>
+    <string name="NovagramTrustIntegrityHeader">Integrity</string>
+    <string name="NovagramTrustSigning">Signing certificate SHA-256</string>
+    <string name="NovagramTrustApkHash">APK SHA-256</string>
+    <string name="NovagramTrustComputing">calculating…</string>
+    <string name="NovagramTrustInfo">Compare the APK SHA-256 and certificate fingerprint with a published release. Updates must be signed with the same certificate.</string>
+    <string name="NovagramTrustCopy">Copy build report</string>
+    <string name="NovagramTrustCopySubtitle">Version, commit, hashes and package for verification</string>
+    <string name="NovagramTrustCopied">Copied</string>
+    <string name="NovagramTrustCopyCert">Copy certificate</string>
+    <string name="NovagramTrustCopyApk">Copy APK SHA-256</string>
 </resources>
 

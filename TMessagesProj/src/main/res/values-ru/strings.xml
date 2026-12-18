@@ -496,4 +496,26 @@
     <string name="NovagramDisableAnimationsInfo">Отключает анимации Gooey, запуска, реакций и премиум-стикеров.</string>
     <string name="NovagramHideStories">Скрыть Stories</string>
     <string name="NovagramHideAi">Скрыть кнопки и функции ИИ</string>
+    <string name="NovagramTrustTitle">Доверие и версия</string>
+    <string name="NovagramTrustBuildHeader">Сборка</string>
+    <string name="NovagramTrustVersion">Версия NovaGram</string>
+    <string name="NovagramTrustVersionCode">Код версии</string>
+    <string name="NovagramTrustCommit">Коммит сборки</string>
+    <string name="NovagramTrustBuildTime">Время сборки</string>
+    <string name="NovagramTrustPackage">Пакет</string>
+    <string name="NovagramTrustType">Тип сборки</string>
+    <string name="NovagramTrustDebugBuild">Отладочная</string>
+    <string name="NovagramTrustReleaseBuild">Релизная</string>
+    <string name="NovagramTrustDirty">изменённое дерево</string>
+    <string name="NovagramTrustClean">чистое дерево</string>
+    <string name="NovagramTrustIntegrityHeader">Целостность</string>
+    <string name="NovagramTrustSigning">Сертификат подписи SHA-256</string>
+    <string name="NovagramTrustApkHash">SHA-256 APK</string>
+    <string name="NovagramTrustComputing">вычисляется…</string>
+    <string name="NovagramTrustInfo">Сверьте SHA-256 APK и отпечаток сертификата с опубликованным релизом. Обновления должны быть подписаны тем же сертификатом.</string>
+    <string name="NovagramTrustCopy">Скопировать отчёт о сборке</string>
+    <string name="NovagramTrustCopySubtitle">Версия, коммит, хеши и пакет для проверки</string>
+    <string name="NovagramTrustCopied">Скопировано</string>
+    <string name="NovagramTrustCopyCert">Скопировать сертификат</string>
+    <string name="NovagramTrustCopyApk">Скопировать SHA-256 APK</string>
 </resources>
