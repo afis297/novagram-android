@@ -389,8 +389,9 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             tosWarningShowing = false;
             finishFragment();
         });
-        builder.setCancelable(false);
-        showDialog(builder.create());
+        AlertDialog alertDialog = builder.create();
+        alertDialog.setCancelable(false);
+        showDialog(alertDialog);
     }
 
     private void scheduleTgWsRefresh() {
