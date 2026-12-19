@@ -1717,6 +1717,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int novagram_deleted_messages = 995;
     private final static int novagram_clear_deleted = 994;
     private final static int novagram_ghost_mode = 993;
+    private final static int novagram_keep_rules = 992;
     private ActionBarMenuItem.Item novagramGhostMenuItem;
 
     private final static int bot_help = 30;
@@ -4048,6 +4049,12 @@ public class ChatActivity extends BaseFragment implements
                     if (dialog_id != 0) {
                         presentFragment(NovagramHistoryActivity.forDeleted(dialog_id));
                     }
+                } else if (id == novagram_keep_rules) {
+                    if (dialog_id != 0 && getParentActivity() != null) {
+                        final long targetDialog = dialog_id;
+                        final long targetTopic = isTopic ? threadMessageId : 0L;
+                        showNovagramKeepRulesDialog(targetDialog, targetTopic);
+                    }
                 } else if (id == novagram_clear_deleted) {
                     if (dialog_id != 0) {
                         int cleared = org.telegram.novagram.NovagramDeletedMessages.clearDeleted(dialog_id);
@@ -4670,6 +4677,7 @@ public class ChatActivity extends BaseFragment implements
                 boolean offlineOpted = org.telegram.novagram.NovagramOfflineCache.getInstance().isChatOptedIn(dialog_id);
                 headerItem.lazilyAddSubItem(novagram_offline, R.drawable.menu_download_round, offlineOpted ? "📥 Офлайн доступ (Вкл)" : "📥 Офлайн доступ (Выкл)");
                 headerItem.lazilyAddSubItem(novagram_deleted_messages, R.drawable.msg_archive, "Удалённые сообщения");
+                headerItem.lazilyAddSubItem(novagram_keep_rules, R.drawable.msg_settings, isTopic ? "Сохранение для топика" : "Сохранение сообщений");
                 novagramGhostMenuItem = headerItem.lazilyAddSubItem(novagram_ghost_mode, R.drawable.msg_secret, ghostModeMenuText(dialog_id));
                 if (org.telegram.novagram.NovagramDeletedMessages.hasDeletedForDialog(dialog_id)) {
                     headerItem.lazilyAddSubItem(novagram_clear_deleted, R.drawable.msg_clear, "Очистить удалённые");
@@ -20919,6 +20927,39 @@ public class ChatActivity extends BaseFragment implements
         addToSelectedMessages(message, outside);
         updateActionModeTitle();
         updateVisibleRows();
+    }
+
+    private static String novagramKeepModeLabel(int mode) {
+        if (mode == 1) {
+            return "всегда";
+        } else if (mode == 2) {
+            return "выкл";
+        }
+        return "по умолчанию";
+    }
+
+    private void showNovagramKeepRulesDialog(long dialogId, long topicId) {
+        if (getParentActivity() == null) {
+            return;
+        }
+        final int delMode = org.telegram.novagram.NovagramKeepConfig.getDeletedMode(dialogId, topicId);
+        final int editMode = org.telegram.novagram.NovagramKeepConfig.getEditedMode(dialogId, topicId);
+        final CharSequence[] options = new CharSequence[]{
+                "Удалённые: " + novagramKeepModeLabel(delMode),
+                "Правки: " + novagramKeepModeLabel(editMode)
+        };
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(topicId != 0 ? "Сохранение для топика" : "Сохранение сообщений");
+        builder.setItems(options, (dialog, which) -> {
+            if (which == 0) {
+                org.telegram.novagram.NovagramKeepConfig.setDeletedMode(dialogId, topicId, (delMode + 1) % 3);
+            } else if (which == 1) {
+                org.telegram.novagram.NovagramKeepConfig.setEditedMode(dialogId, topicId, (editMode + 1) % 3);
+            }
+            showNovagramKeepRulesDialog(dialogId, topicId);
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Close), null);
+        showDialog(builder.create());
     }
 
     private static String ghostModeMenuText(long dialogId) {
