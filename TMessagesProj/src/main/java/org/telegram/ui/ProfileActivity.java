@@ -682,6 +682,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int idRow;
     private int dcRow;
     private int offlineAccessRow;
+    private int keepExceptionsRow;
     private int offlineSyncRow;
     private int e2eeRow;
     private int notificationsDividerRow;
@@ -4930,7 +4931,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 onMemberClick(participant, false, view);
             } else if (position == addMemberRow) {
                 openAddMember();
-            } else if (position == usernameRow || position == idRow || position == dcRow || position == offlineAccessRow || position == offlineSyncRow || position == e2eeRow) {
+            } else if (position == usernameRow || position == idRow || position == dcRow || position == offlineAccessRow || position == offlineSyncRow || position == e2eeRow || position == keepExceptionsRow) {
                 processOnClickOrPress(position, view, x, y);
             } else if (position == linkedCommunityRow) {
                 if (currentChat != null) {
@@ -8062,6 +8063,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (position == e2eeRow) {
             TLRPC.User u = getMessagesController().getUser(userId);
             org.telegram.novagram.NovagramE2EEUI.showSetupDialog(this, userId, UserObject.getUserName(u));
+            return true;
+        }
+        if (position == keepExceptionsRow) {
+            long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : (currentChat != null ? -currentChat.id : userId));
+            if (dId != 0 && getParentActivity() != null) {
+                showKeepExceptionsDialog(dId);
+            }
             return true;
         }
         if (position == usernameRow || position == setUsernameRow) {
@@ -11564,6 +11572,46 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         return chatId != 0;
     }
 
+    private String keepModeLabel(int mode) {
+        if (mode == 1) {
+            return "всегда";
+        } else if (mode == 2) {
+            return "выкл";
+        }
+        return "авто";
+    }
+
+    private void showKeepExceptionsDialog(long dId) {
+        if (getParentActivity() == null) {
+            return;
+        }
+        final int delMode = org.telegram.novagram.NovagramKeepConfig.getDeletedMode(dId);
+        final int editMode = org.telegram.novagram.NovagramKeepConfig.getEditedMode(dId);
+        final int ghostMode = org.telegram.novagram.NovagramKeepConfig.getGhostMode(dId);
+        final CharSequence[] options = new CharSequence[]{
+                "Удалённые: " + keepModeLabel(delMode),
+                "Правки: " + keepModeLabel(editMode),
+                "Призрак: " + keepModeLabel(ghostMode)
+        };
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle("Сохранение сообщений");
+        builder.setItems(options, (dialog, which) -> {
+            if (which == 0) {
+                org.telegram.novagram.NovagramKeepConfig.setDeletedMode(dId, (delMode + 1) % 3);
+            } else if (which == 1) {
+                org.telegram.novagram.NovagramKeepConfig.setEditedMode(dId, (editMode + 1) % 3);
+            } else if (which == 2) {
+                org.telegram.novagram.NovagramKeepConfig.setGhostMode(dId, (ghostMode + 1) % 3);
+            }
+            if (listAdapter != null && keepExceptionsRow != -1) {
+                listAdapter.notifyItemChanged(keepExceptionsRow);
+            }
+            showKeepExceptionsDialog(dId);
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Close), null);
+        showDialog(builder.create());
+    }
+
     private void updateRowsIds() {
         updateNotifications(false);
 
@@ -11647,6 +11695,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         idRow = -1;
         dcRow = -1;
         offlineAccessRow = -1;
+        keepExceptionsRow = -1;
         offlineSyncRow = -1;
         e2eeRow = -1;
         settingsTimerRow = -1;
@@ -11887,6 +11936,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 if (userId != 0 && userId != getUserConfig().getClientUserId() && !isBot) {
                     e2eeRow = rowCount++;
+                    keepExceptionsRow = rowCount++;
                 }
                 infoEndRow = rowCount - 1;
                 infoSectionRow = rowCount++;
@@ -14615,7 +14665,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         boolean active = org.telegram.novagram.NovagramE2EE.isE2EEActive(selfId, userId);
                         boolean verified = active && org.telegram.novagram.NovagramE2EE.isE2EEVerified(selfId, userId);
                         boolean enabled = active && verified && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(selfId, userId);
-                        detailCell.setTextAndValue(active ? (!verified ? "Проверьте отпечаток" : (enabled ? "Включено" : "Отключено")) : "Не настроено", "Сквозное шифрование (E2EE)", false);
+                        detailCell.setTextAndValue(active ? (!verified ? "Проверьте отпечаток" : (enabled ? "Включено" : "Отключено")) : "Не настроено", "Сквозное шифрование (E2EE)", keepExceptionsRow != -1);
+                    } else if (position == keepExceptionsRow) {
+                        long dId = dialogId != 0 ? dialogId : (chatId != 0 ? -chatId : (currentChat != null ? -currentChat.id : userId));
+                        int delMode = org.telegram.novagram.NovagramKeepConfig.getDeletedMode(dId);
+                        int editMode = org.telegram.novagram.NovagramKeepConfig.getEditedMode(dId);
+                        String summary = "Удалённые: " + keepModeLabel(delMode) + ", правки: " + keepModeLabel(editMode);
+                        detailCell.setTextAndValue(summary, "Сохранение сообщений", false);
                     } else if (position == setUsernameRow) {
                         TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
                         String text = "";
@@ -15374,7 +15430,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (position == infoHeaderRow || position == membersHeaderRow || position == settingsSectionRow2 ||
                     position == numberSectionRow || position == helpHeaderRow || position == debugHeaderRow || position == botPermissionsHeader) {
                 return VIEW_TYPE_HEADER;
-            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow || position == idRow || position == dcRow || position == offlineAccessRow || position == offlineSyncRow || position == e2eeRow) {
+            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow || position == idRow || position == dcRow || position == offlineAccessRow || position == offlineSyncRow || position == e2eeRow || position == keepExceptionsRow) {
                 return VIEW_TYPE_TEXT_DETAIL;
             } else if (position == usernameRow || position == setUsernameRow) {
                 return VIEW_TYPE_TEXT_DETAIL_MULTILINE;
