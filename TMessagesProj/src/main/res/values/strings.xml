@@ -11668,7 +11668,7 @@
     <string name="NovagramOffNothingCached">Nothing is cached yet. Enable offline access in a chat profile or tap "Download all chats".</string>
     <string name="NovagramOffStats">Chats: %1$d, messages: %2$d</string>
     <string name="NovagramOffSyncFrequency">Background sync frequency</string>
-    <string name="NovagramOffSyncFrequencyInfo">Offline background downloads run at the selected interval. "Manual only" disables automatic background sync; manual downloads keep working.</string>
+    <string name="NovagramOffSyncFrequencyInfo">\"Manual only\" disables background downloads.</string>
     <string name="NovagramOffSyncManual">Manual only</string>
     <string name="NovagramOffMinShort">%1$d min</string>
     <string name="NovagramOffHourShort">%1$d h</string>
@@ -11684,7 +11684,7 @@
     <string name="NovagramOffVideoLimit">Video size limit</string>
     <string name="NovagramOffVideoLimitInfo">Videos larger than this limit are not downloaded to the offline cache. Photos, voice messages and round videos are not affected.</string>
     <string name="NovagramOffManualParallel">Parallel chat downloads</string>
-    <string name="NovagramOffManualParallelInfo">How many chats are downloaded at the same time when several chats are queued.</string>
+    <string name="NovagramOffManualParallelInfo">Chats downloaded in parallel from the queue.</string>
     <string name="NovagramShowSeconds">Show seconds in message timestamps</string>
     <string name="NovagramConfirmMedia">Confirm sending voice &amp; video notes</string>
     <string name="NovagramConfirmVoiceTitle">Send voice message?</string>
@@ -12405,7 +12405,7 @@
     <string name="NovagramSectionTabs">Tabs</string>
     <string name="NovagramTabsBottomHeader">Bottom navigation bar</string>
     <string name="NovagramHideBottomTabBar">Hide bottom tab bar</string>
-    <string name="NovagramTabsOrderHint">Tap a tab to show/hide it or move it up/down. Changes apply immediately in the tab bar.</string>
+    <string name="NovagramTabsOrderHint">Tap a tab to hide or reorder it.</string>
     <string name="NovagramTabChats">Chats</string>
     <string name="NovagramTabNews">News</string>
     <string name="NovagramTabContacts">Contacts</string>
@@ -12428,7 +12428,7 @@
     <string name="NovagramShowFolderTab">Show tab</string>
     <string name="NovagramDisableLiquidGlass">Liquid Glass / blur</string>
     <string name="NovagramDisableLiquidGlassInfo">Disables blur and Liquid Glass effects, falling back to solid theme backgrounds.</string>
-    <string name="NovagramDisableAnimations">Disable new animations</string>
+    <string name="NovagramDisableAnimations">Disable animations</string>
     <string name="NovagramDisableAnimationsInfo">Disables Gooey, launch, reaction and premium sticker animations.</string>
     <string name="NovagramHideStories">Hide Stories</string>
     <string name="NovagramHideAi">Hide AI buttons and features</string>

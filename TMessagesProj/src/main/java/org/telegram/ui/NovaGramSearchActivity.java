@@ -168,26 +168,26 @@ public class NovaGramSearchActivity extends UniversalFragment {
             {"Радиус GIF и картинок", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_MEDIA_RADIUS},
 
             {"Скриншот-режим", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_SCREENSHOT_MODE},
-            {"Блокировка рекламы", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_ADBLOCK},
-            {"Копирование защищённых сообщений", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_ALLOW_COPY_PROTECTED},
+            {"Блокировка рекламы", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_ADBLOCK},
+            {"Копирование защищённых сообщений", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_ALLOW_COPY_PROTECTED},
             {"Не передавать номер в контакты", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_DO_NOT_SHARE_PHONE},
             {"Скрывать номер телефона", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_HIDE_PHONE_NUMBER},
-            {"Локальный Telegram Premium", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_LOCAL_PREMIUM},
+            {"Локальный Telegram Premium", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_LOCAL_PREMIUM},
             {"Отключить истории", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_DISABLE_STORIES},
             {"Скрывать счётчики папок", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_HIDE_COUNTERS},
             {"Не считать приглушённые чаты в папках", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_IGNORE_MUTED_IN_FOLDER_COUNTERS},
-            {"Сохранять удалённые сообщения", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_SAVE_DELETED},
-            {"Сохранять историю редактирования", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_SAVE_EDITED},
-            {"Настройки по чатам (исключения)", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_PER_CHAT},
-            {"Режим призрака — не читать сообщения", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_GHOST_READ},
-            {"Режим призрака — скрывать набор текста", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_GHOST_TYPING},
-            {"Режим призрака — скрывать «в сети»", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_GHOST_ONLINE},
-            {"Режим призрака — не смотреть истории", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_GHOST_STORIES},
-            {"Режим призрака — читать при ответе", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_GHOST_READ_ON_REPLY},
+            {"Сохранять удалённые сообщения", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_SAVE_DELETED},
+            {"Сохранять историю редактирования", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_SAVE_EDITED},
+            {"Настройки по чатам (исключения)", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_PER_CHAT},
+            {"Режим призрака — не читать сообщения", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_GHOST_READ},
+            {"Режим призрака — скрывать набор текста", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_GHOST_TYPING},
+            {"Режим призрака — скрывать «в сети»", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_GHOST_ONLINE},
+            {"Режим призрака — не смотреть истории", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_GHOST_STORIES},
+            {"Режим призрака — читать при ответе", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_GHOST_READ_ON_REPLY},
             {"Код-пароль приложения", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_PASSCODE},
-            {"Режим призрака — в личных чатах", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_GHOST_USERS},
-            {"Режим призрака — в группах", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_GHOST_GROUPS},
-            {"Режим призрака — в каналах", NovaGramSettingsActivity.SECTION_ACCOUNT, NovaGramSettingsActivity.BUTTON_GHOST_CHANNELS},
+            {"Режим призрака — в личных чатах", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_GHOST_USERS},
+            {"Режим призрака — в группах", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_GHOST_GROUPS},
+            {"Режим призрака — в каналах", NovaGramSettingsActivity.SECTION_TOS, NovaGramSettingsActivity.BUTTON_GHOST_CHANNELS},
 
             {"Локальный WebSocket-прокси", NovaGramSettingsActivity.SECTION_NETWORK, NovaGramSettingsActivity.BUTTON_TG_WS_PROXY},
             {"Добавить MTProto-прокси", NovaGramSettingsActivity.SECTION_NETWORK, NovaGramSettingsActivity.BUTTON_TG_WS_ADD_PROXY},
@@ -220,6 +220,7 @@ public class NovaGramSearchActivity extends UniversalFragment {
             {"Экспортировать настройки", 0, NovaGramSettingsActivity.BUTTON_EXPORT_SETTINGS},
             {"Импортировать настройки из буфера", 0, NovaGramSettingsActivity.BUTTON_IMPORT_SETTINGS},
             {"Сбросить настройки NovaGram", 0, NovaGramSettingsActivity.BUTTON_RESET_SETTINGS},
+            {"Вне правил Telegram", NovaGramSettingsActivity.SECTION_TOS, -1},
     };
 
     private EditText searchField;
@@ -292,6 +293,7 @@ public class NovaGramSearchActivity extends UniversalFragment {
             case NovaGramSettingsActivity.SECTION_NETWORK: return "Сеть";
             case NovaGramSettingsActivity.SECTION_SYNC: return "Синхронизация";
             case NovaGramSettingsActivity.SECTION_TABS: return "Вкладки";
+            case NovaGramSettingsActivity.SECTION_TOS: return "Вне правил Telegram";
             case NovaGramSettingsActivity.SECTION_EXPERIMENTAL: return "Экспериментальные";
             default: return "";
         }

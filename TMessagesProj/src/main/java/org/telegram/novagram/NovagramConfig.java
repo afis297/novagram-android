@@ -66,6 +66,7 @@ public class NovagramConfig {
     private static final String KEY_SAVE_DELETED_MESSAGES = "save_deleted_messages";
     private static final String KEY_SAVE_EDITED_MESSAGES = "save_edited_messages";
     private static final String KEY_LOCAL_PREMIUM = "local_premium";
+    private static final String KEY_TOS_WARNING_ACKNOWLEDGED = "tos_warning_acknowledged";
     private static final String KEY_SETTINGS_TS = "settings_ts";
     private static final String KEY_SETTINGS_SNAPSHOT = "settings_snapshot";
     private static final String KEY_CUSTOM_TITLE = "custom_dialogs_title";
@@ -211,6 +212,7 @@ public class NovagramConfig {
     public static boolean saveDeletedMessages = true;
     public static boolean saveEditedMessages = true;
     public static boolean localPremium = true;
+    public static boolean tosWarningAcknowledged = false;
     public static long settingsUpdatedAt = 0L;
     public static String customDialogsTitle = "";
     public static boolean ghostReadMessages = false;
@@ -505,6 +507,7 @@ public class NovagramConfig {
             saveDeletedMessages = prefs.getBoolean(KEY_SAVE_DELETED_MESSAGES, true);
             saveEditedMessages = prefs.getBoolean(KEY_SAVE_EDITED_MESSAGES, true);
             localPremium = prefs.getBoolean(KEY_LOCAL_PREMIUM, true);
+            tosWarningAcknowledged = prefs.getBoolean(KEY_TOS_WARNING_ACKNOWLEDGED, false);
             settingsUpdatedAt = prefs.getLong(KEY_SETTINGS_TS, 0L);
             customDialogsTitle = prefs.getString(KEY_CUSTOM_TITLE, "NovaGram");
             if (customDialogsTitle == null) {
@@ -746,6 +749,7 @@ public class NovagramConfig {
             editor.putBoolean(KEY_SAVE_DELETED_MESSAGES, saveDeletedMessages);
             editor.putBoolean(KEY_SAVE_EDITED_MESSAGES, saveEditedMessages);
             editor.putBoolean(KEY_LOCAL_PREMIUM, localPremium);
+            editor.putBoolean(KEY_TOS_WARNING_ACKNOWLEDGED, tosWarningAcknowledged);
             editor.putString(KEY_CUSTOM_TITLE, customDialogsTitle != null ? customDialogsTitle : "");
             editor.putBoolean(KEY_GHOST_READ, ghostReadMessages);
             editor.putBoolean(KEY_GHOST_STORIES, ghostReadStories);
@@ -1903,6 +1907,13 @@ public class NovagramConfig {
             localPremium = enabled;
             saveConfig();
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.mainUserInfoChanged);
+        }
+    }
+
+    public static void setTosWarningAcknowledged(boolean acknowledged) {
+        if (tosWarningAcknowledged != acknowledged) {
+            tosWarningAcknowledged = acknowledged;
+            saveConfig();
         }
     }
 

@@ -360,7 +360,7 @@
     <string name="NovagramOffNothingCached">Пока ничего не закешировано. Включите офлайн-доступ в профиле чата или нажмите «Скачать все чаты».</string>
     <string name="NovagramOffStats">Чатов: %1$d, сообщений: %2$d</string>
     <string name="NovagramOffSyncFrequency">Частота фоновой загрузки</string>
-    <string name="NovagramOffSyncFrequencyInfo">Фоновая офлайн-загрузка идёт с выбранной частотой. «Только вручную» отключает автоматическую загрузку; ручная загрузка продолжает работать.</string>
+    <string name="NovagramOffSyncFrequencyInfo">«Только вручную» отключает фоновую загрузку.</string>
     <string name="NovagramOffSyncManual">Только вручную</string>
     <string name="NovagramOffMinShort">%1$d мин</string>
     <string name="NovagramOffHourShort">%1$d ч</string>
@@ -376,7 +376,7 @@
     <string name="NovagramOffVideoLimit">Лимит размера видео</string>
     <string name="NovagramOffVideoLimitInfo">Видео больше этого лимита не скачиваются в офлайн-кеш. Фото, голосовые и кружочки ограничение не затрагивает.</string>
     <string name="NovagramOffManualParallel">Параллельных чатов при загрузке</string>
-    <string name="NovagramOffManualParallelInfo">Сколько чатов скачивается одновременно, когда в очереди несколько чатов.</string>
+    <string name="NovagramOffManualParallelInfo">Сколько чатов качается одновременно из очереди.</string>
     <string name="NovagramShowSeconds">Показывать секунды в сообщениях</string>
     <string name="NovagramConfirmMedia">Подтверждение отправки голосовых и видео</string>
     <string name="NovagramConfirmVoiceTitle">Отправить голосовое сообщение?</string>
@@ -469,7 +469,7 @@
     <string name="NovagramSectionTabs">Вкладки</string>
     <string name="NovagramTabsBottomHeader">Нижняя панель вкладок</string>
     <string name="NovagramHideBottomTabBar">Скрыть нижнюю панель вкладок</string>
-    <string name="NovagramTabsOrderHint">Нажмите на вкладку, чтобы скрыть/показать её или переместить вверх/вниз. Изменения сразу применяются к панели вкладок.</string>
+    <string name="NovagramTabsOrderHint">Нажмите на вкладку, чтобы скрыть или переместить её.</string>
     <string name="NovagramTabChats">Чаты</string>
     <string name="NovagramTabNews">Новости</string>
     <string name="NovagramTabContacts">Контакты</string>
@@ -492,7 +492,7 @@
     <string name="NovagramShowFolderTab">Показать вкладку</string>
     <string name="NovagramDisableLiquidGlass">Liquid Glass / размытие</string>
     <string name="NovagramDisableLiquidGlassInfo">Отключает размытие и эффекты Liquid Glass, оставляя сплошные цвета темы.</string>
-    <string name="NovagramDisableAnimations">Отключить новые анимации</string>
+    <string name="NovagramDisableAnimations">Отключить анимации</string>
     <string name="NovagramDisableAnimationsInfo">Отключает анимации Gooey, запуска, реакций и премиум-стикеров.</string>
     <string name="NovagramHideStories">Скрыть Stories</string>
     <string name="NovagramHideAi">Скрыть кнопки и функции ИИ</string>

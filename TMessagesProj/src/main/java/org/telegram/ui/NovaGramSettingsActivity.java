@@ -36,6 +36,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     static final int SECTION_EXPERIMENTAL = 1005;
     static final int SECTION_SYNC = 1006;
     static final int SECTION_TABS = 1007;
+    static final int SECTION_TOS = 1008;
 
     static final int BUTTON_POLL_VOTES = 1;
     static final int BUTTON_FORWARDS_COUNT = 2;
@@ -235,6 +236,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     private int section;
     private int scrollToButtonId = -1;
     private int pendingScrollPosition = -1;
+    private boolean tosWarningShowing;
     private org.telegram.ui.Components.NovaGramAvatarPreview avatarPreview;
     private org.telegram.ui.Cells.ThemePreviewMessagesCell messagesPreview;
     private android.widget.TextView headerPreviewTitle;
@@ -285,6 +287,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             case SECTION_EXPERIMENTAL: return "Экспериментальные";
             case SECTION_SYNC: return "Синхронизация";
             case SECTION_TABS: return LocaleController.getString(R.string.NovagramSectionTabs);
+            case SECTION_TOS: return "Вне правил Telegram";
             default: return LocaleController.getString(R.string.NovagramTitle);
         }
     }
@@ -299,6 +302,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             case SECTION_EXPERIMENTAL: fillPlans(items); break;
             case SECTION_SYNC: fillSync(items); break;
             case SECTION_TABS: fillTabs(items); break;
+            case SECTION_TOS: fillToS(items); break;
             default: fillMain(items); break;
         }
         for (UItem item : items) {
@@ -341,6 +345,9 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (section == SECTION_TOS) {
+            maybeShowTosWarning();
+        }
         if (section == SECTION_NETWORK) {
             tgWsResumed = true;
             cancelTgWsRefresh();
@@ -360,6 +367,30 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         tgWsResumed = false;
         cancelTgWsRefresh();
         super.onFragmentDestroy();
+    }
+
+    private void maybeShowTosWarning() {
+        if (NovagramConfig.tosWarningAcknowledged || tosWarningShowing) {
+            return;
+        }
+        if (getParentActivity() == null || getParentActivity().isFinishing()) {
+            return;
+        }
+        tosWarningShowing = true;
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle("Вне правил Telegram");
+        builder.setMessage("Функции этого раздела могут нарушать правила и API Terms Telegram: режим призрака, сохранение удалённых и изменённых сообщений, копирование защищённого контента, блокировка рекламы и локальный Premium.\n\nВозможны ограничения API, предупреждение в профиле или ограничение аккаунта.");
+        builder.setPositiveButton("Я понимаю риск", (dialog, which) -> {
+            tosWarningShowing = false;
+            NovagramConfig.setTosWarningAcknowledged(true);
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        });
+        builder.setNegativeButton("Назад", (dialog, which) -> {
+            tosWarningShowing = false;
+            finishFragment();
+        });
+        builder.setCancelable(false);
+        showDialog(builder.create());
     }
 
     private void scheduleTgWsRefresh() {
@@ -423,12 +454,12 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(SECTION_CHAT, R.drawable.msg_message, "Чат"));
         items.add(UItem.asButton(SECTION_NETWORK, R.drawable.msg_language, "Сеть"));
         items.add(UItem.asButton(SECTION_SYNC, R.drawable.msg_link, "Синхронизация"));
-        items.add(UItem.asShadow("Общие разделы настроек."));
+        items.add(UItem.asButton(SECTION_TOS, R.drawable.msg_warning, "Вне правил Telegram"));
         items.add(UItem.asHeader("Резервное копирование и сброс"));
         items.add(UItem.asButton(BUTTON_EXPORT_SETTINGS, R.drawable.msg_shareout, "Экспортировать настройки"));
         items.add(UItem.asButton(BUTTON_IMPORT_SETTINGS, R.drawable.msg_download, "Импортировать настройки из буфера"));
         items.add(UItem.asButton(BUTTON_RESET_SETTINGS, R.drawable.msg_reset, "Сбросить настройки NovaGram"));
-        items.add(UItem.asShadow("Экспорт сохраняет JSON-файл настроек; импорт читает JSON из буфера обмена."));
+        items.add(UItem.asShadow("Экспорт в JSON-файл, импорт из буфера."));
         items.add(UItem.asHeader("О проекте"));
         items.add(UItem.asButton(BUTTON_TRUST,
                 LocaleController.getString(R.string.NovagramTrustTitle),
@@ -446,7 +477,6 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(BUTTON_PASSCODE, R.drawable.msg_secret, "Код-пароль приложения"));
         items.add(UItem.asShadow(null));
         fillPrivacy(items);
-        fillGhost(items);
     }
 
     private void fillChat(ArrayList<UItem> items) {
@@ -459,7 +489,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 .setChecked(NovagramConfig.disableQuickReaction));
         items.add(UItem.asCheck(BUTTON_QUICK_REPEAT, "Быстрый повтор сообщений")
                 .setChecked(NovagramConfig.quickRepeat));
-        items.add(UItem.asCheck(BUTTON_MULTI_FORWARD, "Мульти-пересылка (выбор нескольких чатов)")
+        items.add(UItem.asCheck(BUTTON_MULTI_FORWARD, "Мульти-пересылка")
                 .setChecked(NovagramConfig.multiForward));
         items.add(UItem.asCheck(BUTTON_HIDE_KEYBOARD_ON_SCROLL, "Скрывать клавиатуру при прокрутке")
                 .setChecked(NovagramConfig.hideKeyboardOnScroll));
@@ -499,9 +529,9 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 .setChecked(NovagramConfig.disableNextVoiceAutoplay));
         items.add(UItem.asCheck(BUTTON_HIDE_SIMILAR_CHANNELS, "Скрыть похожие каналы")
                 .setChecked(NovagramConfig.hideSimilarChannels));
-        items.add(UItem.asCheck(BUTTON_GO_TO_FIRST_MESSAGE, "Пункт «К первому сообщению» в меню")
+        items.add(UItem.asCheck(BUTTON_GO_TO_FIRST_MESSAGE, "«К первому сообщению» в меню")
                 .setChecked(NovagramConfig.goToFirstMessage));
-        items.add(UItem.asCheck(BUTTON_STRIP_EXIF_ON_SEND, "Удалять EXIF/GPS из отправляемых фото")
+        items.add(UItem.asCheck(BUTTON_STRIP_EXIF_ON_SEND, "Удалять EXIF и GPS из фото")
                 .setChecked(NovagramConfig.stripExifOnSend));
         items.add(UItem.asButton(BUTTON_MESSAGE_FILTERS, "Фильтры сообщений",
                 NovagramConfig.messageFilters.isEmpty() ? "Не настроены" : "Активны"));
@@ -523,9 +553,9 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 .setChecked(NovagramConfig.hideSavedTags));
         items.add(UItem.asCheck(BUTTON_DISABLE_RECENT_FILES, "Отключить «Недавние файлы»")
                 .setChecked(NovagramConfig.disableRecentFiles));
-        items.add(UItem.asCheck(BUTTON_SKIP_OWN_VOICE_AUTOPLAY, "Пропускать свои голосовые при автовоспроизведении")
+        items.add(UItem.asCheck(BUTTON_SKIP_OWN_VOICE_AUTOPLAY, "Пропускать свои голосовые")
                 .setChecked(NovagramConfig.skipOwnVoiceOnAutoplay));
-        items.add(UItem.asButton(BUTTON_VOICE_FILTER, "Фильтр голоса (для следующей записи)",
+        items.add(UItem.asButton(BUTTON_VOICE_FILTER, "Фильтр голоса",
                 org.telegram.novagram.NovagramVoiceFilter.getModeName(org.telegram.novagram.NovagramVoiceFilter.activeMode)));
         String[] sttModeNames = {"Авто (Telegram)", "Оффлайн (на устройстве)", "Онлайн (Whisper)"};
         int sttModeIdx = Math.max(0, Math.min(2, NovagramConfig.voiceTranscribeMode));
@@ -542,11 +572,11 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(BUTTON_TRANSLATE_KEY, "Перевод: ключ API",
                 android.text.TextUtils.isEmpty(NovagramConfig.translateApiKey) ? "Не задан" : "••••••••"));
         items.add(UItem.asButton(BUTTON_TRANSLATE_MODEL, "Перевод: модель", NovagramConfig.translateModel));
-        items.add(UItem.asButton(BUTTON_TRANSLATE_PROMPT, "ИИ-промпт перевода", NovagramConfig.translatePrompt));
+        items.add(UItem.asButton(BUTTON_TRANSLATE_PROMPT, "Промпт перевода", NovagramConfig.translatePrompt));
         items.add(UItem.asButton(BUTTON_CHAT_PRESET, "Пресет настроек чата", "Выбрать"));
         items.add(UItem.asCheck(BUTTON_SHOW_VOICE_FILE_SIZE, "Показывать размер голосовых")
                 .setChecked(NovagramConfig.showVoiceFileSize));
-        items.add(UItem.asCheck(BUTTON_SHARE_WITHOUT_SOUND, "Делиться без звука по умолчанию")
+        items.add(UItem.asCheck(BUTTON_SHARE_WITHOUT_SOUND, "Делиться без звука")
                 .setChecked(NovagramConfig.shareWithoutSound));
         items.add(UItem.asCheck(BUTTON_OPEN_LINKS_EXTERNAL, "Открывать ссылки в системном браузере")
                 .setChecked(NovagramConfig.openLinksInExternalBrowser));
@@ -746,9 +776,9 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 .setChecked(NovagramConfig.lockArchive));
         items.add(UItem.asCheck(BUTTON_DISABLE_GLOBAL_SEARCH, "Отключить глобальный поиск")
                 .setChecked(NovagramConfig.disableGlobalSearch));
-        items.add(UItem.asCheck(BUTTON_DELETED_GHOST_ICON, "Показывать значок призрака у удалённых аккаунтов")
+        items.add(UItem.asCheck(BUTTON_DELETED_GHOST_ICON, "Призрак у удалённых аккаунтов")
                 .setChecked(NovagramConfig.deletedGhostIcon));
-        items.add(UItem.asCheck(BUTTON_UNLIMITED_LOCAL_FOLDERS, "Неограниченные локальные папки и закрепления")
+        items.add(UItem.asCheck(BUTTON_UNLIMITED_LOCAL_FOLDERS, "Папки и закрепы без лимитов")
                 .setChecked(NovagramConfig.unlimitedLocalFolders));
         items.add(UItem.asShadow("Вкладка «Все чаты» скрывается только при наличии папок."));
     }
@@ -839,36 +869,46 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asHeader(LocaleController.getString(R.string.NovagramSectionPrivacy)));
         items.add(UItem.asCheck(BUTTON_SCREENSHOT_MODE, LocaleController.getString(R.string.NovagramScreenshotMode))
                 .setChecked(NovagramConfig.isScreenshotMode));
-        items.add(UItem.asCheck(BUTTON_ADBLOCK, LocaleController.getString(R.string.NovagramAdblock))
-                .setChecked(NovagramConfig.adblockEnabled));
-        items.add(UItem.asCheck(BUTTON_ALLOW_COPY_PROTECTED, LocaleController.getString(R.string.NovagramAllowCopyProtected))
-                .setChecked(NovagramConfig.allowCopyProtected));
         items.add(UItem.asCheck(BUTTON_DO_NOT_SHARE_PHONE, "Не передавать номер в контакты")
                 .setChecked(NovagramConfig.doNotSharePhoneNumber));
         items.add(UItem.asCheck(BUTTON_HIDE_PHONE_NUMBER, "Скрывать номер телефона")
                 .setChecked(NovagramConfig.hidePhoneNumber));
-        items.add(UItem.asCheck(BUTTON_LOCAL_PREMIUM, "Локальный Telegram Premium")
-                .setChecked(NovagramConfig.localPremium));
         items.add(UItem.asCheck(BUTTON_DISABLE_STORIES, LocaleController.getString(R.string.NovagramHideStories))
                 .setChecked(NovagramConfig.disableStories));
         items.add(UItem.asCheck(BUTTON_HIDE_COUNTERS, "Скрывать счётчики папок")
                 .setChecked(NovagramConfig.hideFolderCounters));
         items.add(UItem.asCheck(BUTTON_IGNORE_MUTED_IN_FOLDER_COUNTERS, "Не считать приглушённые чаты в папках")
                 .setChecked(NovagramConfig.ignoreMutedChatsInFolderCounters));
+        items.add(UItem.asCheck(BUTTON_TRACK_LAST_SEEN_LOCALLY, "Запоминать последний онлайн локально")
+                .setChecked(NovagramConfig.trackLastSeenLocally));
+        items.add(UItem.asShadow(null));
+    }
+
+    private void fillToS(ArrayList<UItem> items) {
+        items.add(UItem.asShadow("Эти функции могут нарушать API Terms и политику Telegram. Возможны ограничения API, предупреждение в профиле или ограничение аккаунта."));
+        fillGhost(items);
+
+        items.add(UItem.asHeader("Сохранение сообщений"));
         items.add(UItem.asCheck(BUTTON_SAVE_DELETED, LocaleController.getString(R.string.NovagramSaveDeleted))
                 .setChecked(NovagramConfig.saveDeletedMessages));
         items.add(UItem.asCheck(BUTTON_SAVE_EDITED, LocaleController.getString(R.string.NovagramSaveEdited))
                 .setChecked(NovagramConfig.saveEditedMessages));
         items.add(UItem.asShadow(LocaleController.getString(R.string.NovagramSaveEditedInfo)));
-        items.add(UItem.asCheck(BUTTON_TRACK_LAST_SEEN_LOCALLY, "Запоминать последний онлайн локально")
-                .setChecked(NovagramConfig.trackLastSeenLocally));
         items.add(UItem.asButton(BUTTON_PER_CHAT, LocaleController.getString(R.string.NovagramPerChatTitle)));
+
+        items.add(UItem.asHeader("Обход ограничений"));
+        items.add(UItem.asCheck(BUTTON_ALLOW_COPY_PROTECTED, LocaleController.getString(R.string.NovagramAllowCopyProtected))
+                .setChecked(NovagramConfig.allowCopyProtected));
+        items.add(UItem.asCheck(BUTTON_ADBLOCK, LocaleController.getString(R.string.NovagramAdblock))
+                .setChecked(NovagramConfig.adblockEnabled));
+        items.add(UItem.asCheck(BUTTON_LOCAL_PREMIUM, "Локальный Telegram Premium")
+                .setChecked(NovagramConfig.localPremium));
         items.add(UItem.asShadow(null));
     }
 
     private void fillSync(ArrayList<UItem> items) {
         items.add(UItem.asHeader("Синхронизация с ПК"));
-        items.add(UItem.asButton(BUTTON_SYNC_ALL, "Синхронизировать сейчас (QR / Wi-Fi)"));
+        items.add(UItem.asButton(BUTTON_SYNC_ALL, "Синхронизировать (QR / Wi-Fi)"));
         items.add(UItem.asShadow("Отсканируйте QR-код из Настройки NovaGram → Синхронизация на ПК."));
         items.add(UItem.asHeader("Что синхронизировать"));
         items.add(UItem.asCheck(BUTTON_SYNC_TAGS, "Теги в «Избранном»")
@@ -892,7 +932,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     }
 
     private void fillNetwork(ArrayList<UItem> items) {
-        items.add(UItem.asHeader("tg-ws-proxy (WebSocket-мост)"));
+        items.add(UItem.asHeader("tg-ws-proxy"));
         items.add(UItem.asCheck(BUTTON_TG_WS_PROXY, "Локальный WebSocket-прокси")
                 .setChecked(NovagramConfig.tgWsProxyEnabled));
         items.add(UItem.asButton(BUTTON_TG_WS_ADD_PROXY, "Добавить MTProto-прокси",
@@ -918,13 +958,13 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(BUTTON_CF_WORKER_DOMAINS, "Домены Worker",
                 android.text.TextUtils.isEmpty(NovagramConfig.cfWorkerDomains) ? "Не заданы" : NovagramConfig.cfWorkerDomains));
         items.add(UItem.asButton(BUTTON_CF_WORKER_TEST, "Тест Cloudflare Worker", "Проверить"));
-        items.add(UItem.asShadow("Cloudflare-прокси и Worker направляют WebSocket-трафик Telegram через Cloudflare CDN; Worker использует домены *.workers.dev с автопереключением."));
-        items.add(UItem.asCheck(BUTTON_TG_WS_STOP_BG, "Выключать прокси в фоне (экономия)")
+        items.add(UItem.asShadow("Направляют WebSocket-трафик через Cloudflare CDN. Worker использует домены *.workers.dev."));
+        items.add(UItem.asCheck(BUTTON_TG_WS_STOP_BG, "Выключать прокси в фоне")
                 .setChecked(NovagramConfig.tgWsStopInBg));
         items.add(UItem.asButton(BUTTON_TG_WS_LOG, "Лог tg-ws-proxy"));
         items.add(UItem.asButton(BUTTON_EMERGENCY_PROXY, "Экстренный прокси",
                 android.text.TextUtils.isEmpty(NovagramConfig.emergencyProxy) ? "Не задан" : NovagramConfig.emergencyProxy));
-        items.add(UItem.asShadow("Оборачивает трафик в WSS (поддерживает MTProto с секретом dd00…00 и SOCKS5). Кнопка выше добавляет подключение в список прокси Telegram."));
+        items.add(UItem.asShadow("WSS для MTProto (секрет dd00…00) и SOCKS5."));
         items.add(UItem.asHeader("Сеть и прокси"));
         items.add(UItem.asCheck(BUTTON_DISABLE_PROXY_WHEN_VPN, "Отключать прокси при включённом VPN")
                 .setChecked(NovagramConfig.disableProxyWhenVpn));
@@ -936,7 +976,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 ipStrategyText(NovagramConfig.ipStrategy)));
         items.add(UItem.asButton(BUTTON_DEFAULT_VIDEO_QUALITY, "Качество видео по умолчанию",
                 videoQualityText(NovagramConfig.defaultVideoQuality)));
-        items.add(UItem.asShadow("Появятся после проверки на нашей версии."));
+        items.add(UItem.asShadow(null));
         fillOffline(items);
     }
 
@@ -971,7 +1011,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(0, "Сетевой лог запросов", "скоро").setEnabled(false));
         items.add(UItem.asButton(0, "Подсветка кода", "скоро").setEnabled(false));
         items.add(UItem.asButton(0, "Внешний кеш стикеров", "скоро").setEnabled(false));
-        items.add(UItem.asShadow("Функции, которые переносим по одной."));
+        items.add(UItem.asShadow(null));
     }
 
     private CharSequence markText(String mark) {
@@ -1127,6 +1167,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             case SECTION_EXPERIMENTAL:
             case SECTION_SYNC:
             case SECTION_TABS:
+            case SECTION_TOS:
                 presentFragment(newInstance(item.id));
                 return;
         }
