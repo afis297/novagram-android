@@ -36,13 +36,14 @@ public class LauncherIconController {
     public enum LauncherIcon {
         DEFAULT("DefaultIcon", R.drawable.icon_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconDefault),
         NOVAGOLD("NovaGoldIcon", R.drawable.icon_novagold_bg, R.drawable.icon_novagold_fg, R.string.AppIconNovaGold),
-        NOVANEON("NovaNeonIcon", R.drawable.icon_novaneon_bg, R.drawable.icon_novaneon_fg, R.string.AppIconNovaNeon),
+        NOVAAMBER("NovaAmberIcon", R.drawable.icon_novaamber_bg, R.drawable.icon_novaamber_fg, R.string.AppIconNovaAmber),
+        NOVAAMOLED("NovaAmoledIcon", R.drawable.icon_novaamoled_bg, R.drawable.icon_novaamoled_fg, R.string.AppIconNovaAmoled),
         NOVAMONO("NovaMonoIcon", R.drawable.icon_novamono_bg, R.drawable.icon_novamono_fg, R.string.AppIconNovaMono),
-        VINTAGE("VintageIcon", R.drawable.icon_6_background_sa, R.mipmap.icon_6_foreground_sa, R.string.AppIconVintage),
-        AQUA("AquaIcon", R.drawable.icon_4_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconAqua),
-        PREMIUM("PremiumIcon", R.drawable.icon_3_background_sa, R.mipmap.icon_3_foreground_sa, R.string.AppIconPremium),
-        TURBO("TurboIcon", R.drawable.icon_5_background_sa, R.mipmap.icon_5_foreground_sa, R.string.AppIconTurbo),
-        NOX("NoxIcon", R.mipmap.icon_2_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconNox);
+        NOVAWHITE("NovaWhiteIcon", R.drawable.icon_novawhite_bg, R.drawable.icon_novawhite_fg, R.string.AppIconNovaWhite),
+        NOVANEON("NovaNeonIcon", R.drawable.icon_novaneon_bg, R.drawable.icon_novaneon_fg, R.string.AppIconNovaNeon),
+        NOVADRACULA("NovaDraculaIcon", R.drawable.icon_novadracula_bg, R.drawable.icon_novadracula_fg, R.string.AppIconNovaDracula),
+        NOVACAT("NovaCatIcon", R.drawable.icon_novacat_bg, R.drawable.icon_novacat_fg, R.string.AppIconNovaCat),
+        NOVAMATRIX("NovaMatrixIcon", R.drawable.icon_novamatrix_bg, R.drawable.icon_novamatrix_fg, R.string.AppIconNovaMatrix);
 
         public final String key;
         public final int background;

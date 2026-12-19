@@ -518,4 +518,10 @@
     <string name="NovagramTrustCopied">Скопировано</string>
     <string name="NovagramTrustCopyCert">Скопировать сертификат</string>
     <string name="NovagramTrustCopyApk">Скопировать SHA-256 APK</string>
+    <string name="AppIconNovaAmber">NovaAmber</string>
+    <string name="AppIconNovaAmoled">AMOLED Gold</string>
+    <string name="AppIconNovaWhite">White &amp; Black</string>
+    <string name="AppIconNovaDracula">Dracula</string>
+    <string name="AppIconNovaCat">Catppuccin</string>
+    <string name="AppIconNovaMatrix">Matrix</string>
 </resources>

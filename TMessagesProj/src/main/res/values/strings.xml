@@ -12454,5 +12454,11 @@
     <string name="NovagramTrustCopied">Copied</string>
     <string name="NovagramTrustCopyCert">Copy certificate</string>
     <string name="NovagramTrustCopyApk">Copy APK SHA-256</string>
+    <string name="AppIconNovaAmber">NovaAmber</string>
+    <string name="AppIconNovaAmoled">AMOLED Gold</string>
+    <string name="AppIconNovaWhite">White &amp; Black</string>
+    <string name="AppIconNovaDracula">Dracula</string>
+    <string name="AppIconNovaCat">Catppuccin</string>
+    <string name="AppIconNovaMatrix">Matrix</string>
 </resources>
 
