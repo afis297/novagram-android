@@ -734,7 +734,8 @@ public class NovagramTags {
         String[] sensitive = {
                 "sttApiKey", "translateApiKey", "sttApiUrl", "translateApiUrl",
                 "cfProxyDomain", "cfWorkerDomains", "tgWsDcMap", "emergencyProxy",
-                "cfProxyEnabled", "cfProxyCustomDomain", "cfWorkerEnabled"
+                "cfProxyEnabled", "cfProxyCustomDomain", "cfProxyHttp2",
+                "cfWorkerEnabled", "tgWsProxyEnabled", "tgWsProxyPort"
         };
         for (String k : sensitive) {
             obj.remove(k);
