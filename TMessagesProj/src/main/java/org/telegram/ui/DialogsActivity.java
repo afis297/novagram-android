@@ -595,6 +595,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private ActionBarMenuSubItem readItem;
     @Nullable
     private ActionBarMenuSubItem blockItem;
+    private ActionBarMenuSubItem novagramExceptionsItem;
 
     private float additionalFloatingTranslation;
     private float floatingButtonPanOffset;
@@ -715,6 +716,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private final static int pin2 = 108;
     private final static int add_to_folder = 109;
     private final static int remove_from_folder = 110;
+    private final static int novagram_exceptions = 120;
     private final static int community_ungroup = 111;
 
     private final static int ARCHIVE_ITEM_STATE_PINNED = 0;
@@ -3947,6 +3949,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         hideActionMode(true);
                     });
                     showDialog(sheet);
+                } else if (id == novagram_exceptions) {
+                    if (selectedDialogs.size() == 1) {
+                        final long did = selectedDialogs.get(0);
+                        hideActionMode(true);
+                        showNovagramExceptionsDialog(did);
+                    }
                 } else if (id == remove_from_folder) {
                     MessagesController.DialogFilter filter = getMessagesController().getDialogFilters().get(viewPages[0].selectedType);
                     ArrayList<Long> neverShow = FiltersListBottomSheet.getDialogsCount(DialogsActivity.this, filter, selectedDialogs, false, false);
@@ -6745,6 +6753,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         readItem = otherItem.addSubItem(read, R.drawable.msg_markread, LocaleController.getString(R.string.MarkAsRead));
         clearItem = otherItem.addSubItem(clear, R.drawable.msg_clear, LocaleController.getString(R.string.ClearHistory));
         blockItem = otherItem.addSubItem(block, R.drawable.msg_block, LocaleController.getString(R.string.BlockUser));
+        novagramExceptionsItem = otherItem.addSubItem(novagram_exceptions, R.drawable.msg_settings, "Исключения NovaGram");
 
         muteItem.setOnLongClickListener(e -> {
             performSelectedDialogsAction(selectedDialogs, mute, true, true);
@@ -6758,6 +6767,51 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         actionModeViews.add(otherItem);
 
         updateCounters(false);
+    }
+
+    private String novagramModeLabel(int mode) {
+        if (mode == 1) {
+            return "всегда";
+        } else if (mode == 2) {
+            return "никогда";
+        }
+        return "по умолчанию";
+    }
+
+    private void showNovagramExceptionsDialog(long dialogId) {
+        if (getParentActivity() == null) {
+            return;
+        }
+        final TLRPC.Chat chat = dialogId < 0 ? getMessagesController().getChat(-dialogId) : null;
+        final boolean isChannel = chat != null && ChatObject.isChannelAndNotMegaGroup(chat);
+        final int delMode = org.telegram.novagram.NovagramKeepConfig.getDeletedMode(dialogId);
+        final int editMode = org.telegram.novagram.NovagramKeepConfig.getEditedMode(dialogId);
+        final int ghostMode = org.telegram.novagram.NovagramKeepConfig.getGhostMode(dialogId);
+        final ArrayList<CharSequence> options = new ArrayList<>();
+        options.add("Удалённые: " + novagramModeLabel(delMode));
+        options.add("Правки: " + novagramModeLabel(editMode));
+        options.add("Призрак: " + (ghostMode == 2 ? "выкл" : novagramModeLabel(ghostMode)));
+        if (isChannel) {
+            options.add(org.telegram.novagram.NovagramConfig.isAdblockWhitelisted(dialogId)
+                    ? "Блокировать рекламу"
+                    : "Разрешить рекламу");
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle("Исключения NovaGram");
+        builder.setItems(options.toArray(new CharSequence[0]), (dialog, which) -> {
+            if (which == 0) {
+                org.telegram.novagram.NovagramKeepConfig.setDeletedMode(dialogId, (delMode + 1) % 3);
+            } else if (which == 1) {
+                org.telegram.novagram.NovagramKeepConfig.setEditedMode(dialogId, (editMode + 1) % 3);
+            } else if (which == 2) {
+                org.telegram.novagram.NovagramKeepConfig.setGhostMode(dialogId, (ghostMode + 1) % 3);
+            } else if (which == 3 && isChannel) {
+                org.telegram.novagram.NovagramConfig.toggleAdblockWhitelist(dialogId);
+            }
+            showNovagramExceptionsDialog(dialogId);
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Close), null);
+        showDialog(builder.create());
     }
 
     public void closeSearching() {
@@ -10156,6 +10210,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     clearItem.setText(LocaleController.getString(R.string.ClearHistory));
                 }
             }
+        }
+        if (novagramExceptionsItem != null) {
+            novagramExceptionsItem.setVisibility(count == 1 ? View.VISIBLE : View.GONE);
         }
         if (archiveItem != null && archive2Item != null) {
             if (canUnarchiveCount != 0 && communitiesCount == 0 && communityId == 0) {
