@@ -1,25 +1,38 @@
 package org.telegram.novagram;
 
+import android.os.Build;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.text.TextUtils;
 import android.util.Base64;
 
 import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
 import javax.crypto.Mac;
+import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/** Package-private AES-256-GCM and HMAC-SHA256 helpers for LAN sync payloads. */
+/** Package-private AES-256-GCM, HMAC-SHA256, replay guard, and Keystore secret helpers for LAN sync. */
 final class NovagramSyncCrypto {
     private static final long SYNC_AUTH_WINDOW_MS = 5 * 60_000L;
+    private static final int MAX_SEEN_AUTH_TAGS = 1024;
+    private static final String SECRET_KEYSTORE_ALIAS = "novagram_sync_peer_key_v1";
+    private static final String SECRET_ENC_PREFIX = "enc:";
     private static final SecureRandom syncRandom = new SecureRandom();
+    private static final LinkedHashMap<String, Long> seenAuthTags = new LinkedHashMap<>();
 
     private NovagramSyncCrypto() {
     }
@@ -82,12 +95,36 @@ final class NovagramSyncCrypto {
         }
         try {
             String expected = hexBytes(syncAuthTag(secret, method, path, body, ts));
-            return MessageDigest.isEqual(
+            if (!MessageDigest.isEqual(
                     expected.getBytes(StandardCharsets.UTF_8),
-                    provided.getBytes(StandardCharsets.UTF_8));
+                    provided.getBytes(StandardCharsets.UTF_8))) {
+                return false;
+            }
         } catch (Exception e) {
             return false;
         }
+        // Reject replayed auth tags within the validity window.
+        synchronized (seenAuthTags) {
+            Iterator<Map.Entry<String, Long>> it = seenAuthTags.entrySet().iterator();
+            while (it.hasNext()) {
+                if (now - it.next().getValue() > SYNC_AUTH_WINDOW_MS) {
+                    it.remove();
+                }
+            }
+            String replayKey = ts + ":" + provided;
+            if (seenAuthTags.containsKey(replayKey)) {
+                return false;
+            }
+            while (seenAuthTags.size() >= MAX_SEEN_AUTH_TAGS) {
+                Iterator<Map.Entry<String, Long>> oldest = seenAuthTags.entrySet().iterator();
+                if (oldest.hasNext()) {
+                    oldest.next();
+                    oldest.remove();
+                }
+            }
+            seenAuthTags.put(replayKey, now);
+        }
+        return true;
     }
 
     static JSONObject sealSyncPayload(JSONObject plainObj, String secret) throws Exception {
@@ -124,5 +161,78 @@ final class NovagramSyncCrypto {
         cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
         byte[] plain = cipher.doFinal(ct);
         return new JSONObject(new String(plain, StandardCharsets.UTF_8));
+    }
+
+    private static SecretKey getOrCreatePeerSecretKey() throws Exception {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return null;
+        }
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(SECRET_KEYSTORE_ALIAS)) {
+            return (SecretKey) ks.getKey(SECRET_KEYSTORE_ALIAS, null);
+        }
+        KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder(
+                SECRET_KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return kg.generateKey();
+    }
+
+    static String sealSecret(String plainSecret) {
+        if (TextUtils.isEmpty(plainSecret)) {
+            return "";
+        }
+        try {
+            SecretKey key = getOrCreatePeerSecretKey();
+            if (key == null) {
+                return plainSecret;
+            }
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+            byte[] iv = cipher.getIV();
+            byte[] ct = cipher.doFinal(plainSecret.getBytes(StandardCharsets.UTF_8));
+            byte[] blob = new byte[1 + iv.length + ct.length];
+            blob[0] = (byte) iv.length;
+            System.arraycopy(iv, 0, blob, 1, iv.length);
+            System.arraycopy(ct, 0, blob, 1 + iv.length, ct.length);
+            return SECRET_ENC_PREFIX + Base64.encodeToString(blob, Base64.NO_WRAP);
+        } catch (Exception ignored) {
+            return plainSecret;
+        }
+    }
+
+    static String openSecret(String stored) {
+        if (TextUtils.isEmpty(stored)) {
+            return "";
+        }
+        if (!stored.startsWith(SECRET_ENC_PREFIX)) {
+            return stored;
+        }
+        try {
+            SecretKey key = getOrCreatePeerSecretKey();
+            if (key == null) {
+                return "";
+            }
+            byte[] blob = Base64.decode(stored.substring(SECRET_ENC_PREFIX.length()), Base64.NO_WRAP);
+            if (blob.length < 2) {
+                return "";
+            }
+            int ivLen = blob[0] & 0xFF;
+            if (ivLen <= 0 || 1 + ivLen + 16 > blob.length) {
+                return "";
+            }
+            byte[] iv = Arrays.copyOfRange(blob, 1, 1 + ivLen);
+            byte[] ct = Arrays.copyOfRange(blob, 1 + ivLen, blob.length);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 }

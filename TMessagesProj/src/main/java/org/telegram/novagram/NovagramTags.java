@@ -751,7 +751,7 @@ public class NovagramTags {
         }
         final SharedPreferences prefs = ApplicationLoader.applicationContext
                 .getSharedPreferences(PEER_PREFS_NAME, Context.MODE_PRIVATE);
-        final String expectedSecret = prefs.getString("secret", "");
+        final String expectedSecret = NovagramSyncCrypto.openSecret(prefs.getString("secret", ""));
         if (expectedSecret == null || expectedSecret.isEmpty()) {
             return;
         }
@@ -816,7 +816,7 @@ public class NovagramTags {
                                 continue;
                             }
                         }
-                        String curSecret = prefs.getString("secret", "");
+                        String curSecret = NovagramSyncCrypto.openSecret(prefs.getString("secret", ""));
                         String method = parts.length > 0 ? parts[0] : "";
                         int qmark = urlPart.indexOf('?');
                         String path = qmark >= 0 ? urlPart.substring(0, qmark) : urlPart;
@@ -890,7 +890,7 @@ public class NovagramTags {
                 .edit()
                 .putString("ip", ip)
                 .putInt("port", port)
-                .putString("secret", secret)
+                .putString("secret", NovagramSyncCrypto.sealSecret(secret))
                 .apply();
     }
 

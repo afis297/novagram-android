@@ -23,7 +23,7 @@ public class NovagramSyncJob extends JobService {
             SharedPreferences prefs = context.getSharedPreferences(PEER_PREFS_NAME, Context.MODE_PRIVATE);
             String ip = prefs.getString("ip", "");
             int port = prefs.getInt("port", 0);
-            String secret = prefs.getString("secret", "");
+            String secret = NovagramSyncCrypto.openSecret(prefs.getString("secret", ""));
             if (!NovagramTags.isLocalSyncHost(ip) || port <= 0 || port > 65535 || secret.isEmpty()) {
                 return false;
             }
