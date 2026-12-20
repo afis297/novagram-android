@@ -163,8 +163,9 @@ public class NovagramPasscode {
             NovagramE2EE.wipeAllKeys();
             NovagramOfflineCache.getInstance().clearCache();
             if (ApplicationLoader.applicationContext != null) {
-                ApplicationLoader.applicationContext.getSharedPreferences("novagram_local_tags", Context.MODE_PRIVATE).edit().clear().apply();
-                ApplicationLoader.applicationContext.getSharedPreferences("novagram_keep_messages", Context.MODE_PRIVATE).edit().clear().apply();
+                ApplicationLoader.applicationContext.getSharedPreferences("novagram_local_tags", Context.MODE_PRIVATE).edit().clear().commit();
+                ApplicationLoader.applicationContext.getSharedPreferences("novagram_keep_messages", Context.MODE_PRIVATE).edit().clear().commit();
+                ApplicationLoader.applicationContext.getSharedPreferences("novagram_deleted_messages", Context.MODE_PRIVATE).edit().clear().commit();
             }
 
             // 2. Perform logout for all accounts
@@ -225,6 +226,7 @@ public class NovagramPasscode {
                         wipeDirectorySecure(appCtx.getCacheDir());
                         if (android.os.Build.VERSION.SDK_INT >= 21) {
                             wipeDirectorySecure(appCtx.getCodeCacheDir());
+                            wipeDirectorySecure(appCtx.getNoBackupFilesDir());
                         }
 
                         File dataDir = new File(appCtx.getApplicationInfo().dataDir);

@@ -82,7 +82,6 @@ public final class NovagramVpn {
                 }
             }
         };
-        registeredCallback = callback;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 manager.registerDefaultNetworkCallback(callback);
@@ -92,6 +91,7 @@ public final class NovagramVpn {
                         .build();
                 manager.registerNetworkCallback(request, callback);
             }
+            registeredCallback = callback;
         } catch (Exception ignored) {
         }
     }

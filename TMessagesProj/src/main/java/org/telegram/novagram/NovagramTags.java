@@ -577,6 +577,12 @@ public class NovagramTags {
                         }
                     }
                 }
+                if (baos.size() > MAX_SYNC_BYTES) {
+                    mainHandler.post(() -> {
+                        if (callback != null) callback.onError("Response too large");
+                    });
+                    return;
+                }
                 if (code == 200) {
                     String rawBody = baos.toString(StandardCharsets.UTF_8.name());
                     JSONObject response = !TextUtils.isEmpty(secret)

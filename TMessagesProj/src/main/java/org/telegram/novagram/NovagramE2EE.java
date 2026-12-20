@@ -230,6 +230,8 @@ public class NovagramE2EE {
                 return t;
             });
 
+    private static volatile java.util.concurrent.ScheduledFuture<?> pendingSaveFuture;
+
     private static void scheduleSaveState() {
         if (ApplicationLoader.applicationContext == null || !storeWritable) {
             return;
@@ -237,7 +239,7 @@ public class NovagramE2EE {
         if (!saveScheduled.compareAndSet(false, true)) {
             return;
         }
-        saveScheduler.schedule(() -> {
+        pendingSaveFuture = saveScheduler.schedule(() -> {
             saveScheduled.set(false);
             saveState();
         }, 150, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -388,6 +390,9 @@ public class NovagramE2EE {
             return null;
         }
         PairRecord r = records.get(pairKey(ownerId, peerId));
+        if (r != null && r.ready) {
+            return null;
+        }
         if (r == null || !r.isValid()) {
             r = new PairRecord();
             r.ownerId = ownerId;
@@ -631,7 +636,7 @@ public class NovagramE2EE {
             sentKeys.put(sentKeyLookup, aesKey);
             scheduleSaveState();
 
-            plainCache.put(result, plainText);
+            plainCache.put(plainCacheKey(ownerId, peerId, true, result), plainText);
             return result;
         } catch (Exception e) {
             FileLog.e(e);
@@ -686,7 +691,8 @@ public class NovagramE2EE {
         ensureLoaded();
         final boolean hasMarkerPrefix = ciphertext.startsWith(MARKER + ":");
 
-        String cached = plainCache.get(ciphertext);
+        final String cacheKey = plainCacheKey(ownerId, peerId, isOutgoing, ciphertext);
+        String cached = plainCache.get(cacheKey);
         if (cached != null) {
             return cached;
         }
@@ -733,13 +739,13 @@ public class NovagramE2EE {
                         dec = tryDecryptWithKey(aesKey, nonce, AAD_LEGACY, cipherBytes);
                     }
                     if (dec != null) {
-                        plainCache.put(ciphertext, dec);
+                        plainCache.put(cacheKey, dec);
                         return dec;
                     }
                 }
             }
 
-            if (r == null || !r.isValid() || r.ownPrivate == null) {
+            if (r == null || !r.ready || !r.isValid() || r.ownPrivate == null || r.peerPublic == null) {
                 return hasMarkerPrefix ? "[Зашифрованное сообщение]" : ciphertext;
             }
 
@@ -763,7 +769,7 @@ public class NovagramE2EE {
                 }
 
                 if (decrypted != null) {
-                    plainCache.put(ciphertext, decrypted);
+                    plainCache.put(cacheKey, decrypted);
                     return decrypted;
                 }
                 return hasMarkerPrefix ? "[Расшифровка недоступна]" : ciphertext;
@@ -801,6 +807,10 @@ public class NovagramE2EE {
         saveState();
     }
 
+    private static String plainCacheKey(long ownerId, long peerId, boolean isOutgoing, String ciphertext) {
+        return ownerId + ":" + peerId + ":" + (isOutgoing ? "1" : "0") + ":" + ciphertext;
+    }
+
     public static synchronized void wipeAllKeys() {
         for (PairRecord r : records.values()) {
             if (r.ownPrivate != null) Arrays.fill(r.ownPrivate, (byte) 0);
@@ -814,6 +824,22 @@ public class NovagramE2EE {
         }
         records.clear();
         plainCache.evictAll();
+        loaded = false;
+        saveScheduled.set(false);
+        java.util.concurrent.ScheduledFuture<?> pending = pendingSaveFuture;
+        if (pending != null) {
+            pending.cancel(false);
+            pendingSaveFuture = null;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+                ks.load(null);
+                if (ks.containsAlias(KEYSTORE_ALIAS)) {
+                    ks.deleteEntry(KEYSTORE_ALIAS);
+                }
+            } catch (Throwable ignored) {}
+        }
         if (ApplicationLoader.applicationContext != null) {
             SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             prefs.edit().clear().commit();

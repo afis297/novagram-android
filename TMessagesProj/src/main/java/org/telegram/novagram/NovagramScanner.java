@@ -158,7 +158,10 @@ public class NovagramScanner {
 
     public ScanStats getStats() {
         ScanStats stats = new ScanStats();
-        List<ProxyInfo> snapshot = new ArrayList<>(SharedConfig.proxyList);
+        List<ProxyInfo> snapshot;
+        synchronized (SharedConfig.proxyList) {
+            snapshot = new ArrayList<>(SharedConfig.proxyList);
+        }
         stats.totalProxies = snapshot.size();
         stats.isScanning = scanning.get();
         stats.activeChecks = activeThreads.get();
