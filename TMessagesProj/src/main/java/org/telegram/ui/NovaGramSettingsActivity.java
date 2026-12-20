@@ -230,6 +230,8 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     static final int BUTTON_MANAGE_FOLDERS = 192;
     static final int BUTTON_HIDE_BOTTOM_TAB_BAR = 193;
     static final int BUTTON_TRUST = 194;
+    static final int BUTTON_ZALGO_FILTER = 195;
+    static final int BUTTON_GHOST_ACCOUNT = 196;
     static final int BUTTON_BOTTOM_TAB_BASE = 200;
     static final int BUTTON_FOLDER_TAB_BASE = 10000;
 
@@ -607,6 +609,8 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 .setChecked(NovagramConfig.panguOnSend));
         items.add(UItem.asCheck(BUTTON_PANGU_RECEIVE, "Pangu: пробелы между CJK и латиницей во входящих")
                 .setChecked(NovagramConfig.panguOnReceive));
+        items.add(UItem.asCheck(BUTTON_ZALGO_FILTER, "Фильтр Zalgo-символов")
+                .setChecked(NovagramConfig.zalgoFilter));
         items.add(UItem.asCheck(BUTTON_SEND_WITHOUT_FORMATTING, "Отправлять сообщения без форматирования")
                 .setChecked(NovagramConfig.sendWithoutFormatting));
         items.add(UItem.asCheck(BUTTON_DISABLE_CLOUD_DRAFTS, "Отключить облачные черновики")
@@ -1001,6 +1005,9 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asCheck(BUTTON_GHOST_USERS, "В личных чатах").setChecked(NovagramConfig.ghostUsers));
         items.add(UItem.asCheck(BUTTON_GHOST_GROUPS, "В группах").setChecked(NovagramConfig.ghostGroups));
         items.add(UItem.asCheck(BUTTON_GHOST_CHANNELS, "В каналах").setChecked(NovagramConfig.ghostChannels));
+        int accGhostMode = org.telegram.novagram.NovagramKeepConfig.getAccountGhostMode(currentAccount);
+        String accGhostLabel = accGhostMode == 1 ? "всегда" : (accGhostMode == 2 ? "выкл" : "по умолчанию");
+        items.add(UItem.asButton(BUTTON_GHOST_ACCOUNT, "Призрак для аккаунта", accGhostLabel));
         items.add(UItem.asShadow(null));
     }
 
@@ -2335,6 +2342,18 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 NovagramConfig.setPanguOnReceive(!NovagramConfig.panguOnReceive);
                 refreshMessageTextViews();
                 break;
+
+            case BUTTON_ZALGO_FILTER:
+                NovagramConfig.setZalgoFilter(!NovagramConfig.zalgoFilter);
+                refreshMessageTextViews();
+                break;
+
+            case BUTTON_GHOST_ACCOUNT: {
+                int cur = org.telegram.novagram.NovagramKeepConfig.getAccountGhostMode(currentAccount);
+                org.telegram.novagram.NovagramKeepConfig.setAccountGhostMode(currentAccount, (cur + 1) % 3);
+                updateList();
+                break;
+            }
 
             case BUTTON_SEND_WITHOUT_FORMATTING:
                 NovagramConfig.setSendWithoutFormatting(!NovagramConfig.sendWithoutFormatting);

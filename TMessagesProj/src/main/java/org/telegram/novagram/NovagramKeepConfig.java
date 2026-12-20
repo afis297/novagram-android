@@ -41,6 +41,8 @@ public class NovagramKeepConfig {
     private static final String KEY_TOPIC_EDITED_ALWAYS = "topic_edited_always";
     private static final String KEY_GHOST_ALWAYS = "ghost_always";
     private static final String KEY_GHOST_NEVER = "ghost_never";
+    private static final String KEY_GHOST_ACC_ALWAYS = "ghost_acc_always";
+    private static final String KEY_GHOST_ACC_NEVER = "ghost_acc_never";
 
     private static final Set<Long> deletedOff = ConcurrentHashMap.newKeySet();
     private static final Set<Long> editedOff = ConcurrentHashMap.newKeySet();
@@ -52,6 +54,8 @@ public class NovagramKeepConfig {
     private static final Set<String> topicEditedAlways = ConcurrentHashMap.newKeySet();
     private static final Set<Long> ghostAlways = ConcurrentHashMap.newKeySet();
     private static final Set<Long> ghostNever = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> ghostAccountAlways = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> ghostAccountNever = ConcurrentHashMap.newKeySet();
 
     private static volatile boolean loaded;
 
@@ -78,6 +82,8 @@ public class NovagramKeepConfig {
         loadStringsInto(topicEditedAlways, p.getStringSet(KEY_TOPIC_EDITED_ALWAYS, null));
         loadInto(ghostAlways, p.getStringSet(KEY_GHOST_ALWAYS, null));
         loadInto(ghostNever, p.getStringSet(KEY_GHOST_NEVER, null));
+        loadInto(ghostAccountAlways, p.getStringSet(KEY_GHOST_ACC_ALWAYS, null));
+        loadInto(ghostAccountNever, p.getStringSet(KEY_GHOST_ACC_NEVER, null));
         loaded = true;
     }
 
@@ -122,6 +128,8 @@ public class NovagramKeepConfig {
                 .putStringSet(KEY_TOPIC_EDITED_ALWAYS, new HashSet<>(topicEditedAlways))
                 .putStringSet(KEY_GHOST_ALWAYS, toSet(ghostAlways))
                 .putStringSet(KEY_GHOST_NEVER, toSet(ghostNever))
+                .putStringSet(KEY_GHOST_ACC_ALWAYS, toSet(ghostAccountAlways))
+                .putStringSet(KEY_GHOST_ACC_NEVER, toSet(ghostAccountNever))
                 .apply();
     }
 
@@ -475,6 +483,33 @@ public class NovagramKeepConfig {
         return shouldGhost(UserConfig.selectedAccount, dialogId);
     }
 
+    /** Per-account Ghost Mode override: 0 inherit, 1 always, 2 never. */
+    public static synchronized int getAccountGhostMode(int account) {
+        ensureLoaded();
+        long selfId = UserConfig.getInstance(account).getClientUserId();
+        if (selfId != 0) {
+            if (ghostAccountAlways.contains(selfId)) return 1;
+            if (ghostAccountNever.contains(selfId)) return 2;
+        }
+        return 0;
+    }
+
+    public static synchronized void setAccountGhostMode(int account, int mode) {
+        ensureLoaded();
+        long selfId = UserConfig.getInstance(account).getClientUserId();
+        if (selfId == 0) {
+            return;
+        }
+        ghostAccountAlways.remove(selfId);
+        ghostAccountNever.remove(selfId);
+        if (mode == 1) {
+            ghostAccountAlways.add(selfId);
+        } else if (mode == 2) {
+            ghostAccountNever.add(selfId);
+        }
+        save();
+    }
+
     /** Whether Ghost Mode applies to this chat in a given account. */
     public static synchronized boolean shouldGhost(int account, long dialogId) {
         ensureLoaded();
@@ -483,6 +518,15 @@ public class NovagramKeepConfig {
         }
         if (ghostAlways.contains(dialogId)) {
             return true;
+        }
+        long selfId = UserConfig.getInstance(account).getClientUserId();
+        if (selfId != 0) {
+            if (ghostAccountNever.contains(selfId)) {
+                return false;
+            }
+            if (ghostAccountAlways.contains(selfId)) {
+                return true;
+            }
         }
         if (dialogId == 0) {
             return NovagramConfig.ghostUsers || NovagramConfig.ghostGroups || NovagramConfig.ghostChannels;

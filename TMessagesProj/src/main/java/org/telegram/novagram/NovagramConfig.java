@@ -192,6 +192,7 @@ public class NovagramConfig {
     private static final String KEY_SENDWITHOUTFORMATTING = "send_without_formatting";
     private static final String KEY_PANGUONSEND = "pangu_on_send";
     private static final String KEY_PANGUONRECEIVE = "pangu_on_receive";
+    private static final String KEY_ZALGO_FILTER = "zalgo_filter";
     private static final String KEY_BLOCKBOTWEBAPPS = "block_bot_web_apps";
     private static final String KEY_BLOCKBOTHTMLWIDGETS = "block_bot_html_widgets";
     private static final String KEY_DISABLE_LIQUID_GLASS = "disable_liquid_glass";
@@ -383,6 +384,7 @@ public class NovagramConfig {
     public static boolean sendWithoutFormatting = false;
     public static boolean panguOnSend = false;
     public static boolean panguOnReceive = false;
+    public static boolean zalgoFilter = false;
     public static boolean blockBotWebApps = false;
     public static boolean blockBotHtmlWidgets = false;
     public static boolean disableLiquidGlass = false;
@@ -650,6 +652,7 @@ public class NovagramConfig {
             sendWithoutFormatting = prefs.getBoolean(KEY_SENDWITHOUTFORMATTING, false);
             panguOnSend = prefs.getBoolean(KEY_PANGUONSEND, false);
             panguOnReceive = prefs.getBoolean(KEY_PANGUONRECEIVE, false);
+            zalgoFilter = prefs.getBoolean(KEY_ZALGO_FILTER, false);
             blockBotWebApps = prefs.getBoolean(KEY_BLOCKBOTWEBAPPS, false);
             blockBotHtmlWidgets = prefs.getBoolean(KEY_BLOCKBOTHTMLWIDGETS, false);
             disableLiquidGlass = prefs.getBoolean(KEY_DISABLE_LIQUID_GLASS, false);
@@ -873,6 +876,7 @@ public class NovagramConfig {
             editor.putBoolean(KEY_SENDWITHOUTFORMATTING, sendWithoutFormatting);
             editor.putBoolean(KEY_PANGUONSEND, panguOnSend);
             editor.putBoolean(KEY_PANGUONRECEIVE, panguOnReceive);
+            editor.putBoolean(KEY_ZALGO_FILTER, zalgoFilter);
             editor.putBoolean(KEY_BLOCKBOTWEBAPPS, blockBotWebApps);
             editor.putBoolean(KEY_BLOCKBOTHTMLWIDGETS, blockBotHtmlWidgets);
             editor.putBoolean(KEY_DISABLE_LIQUID_GLASS, disableLiquidGlass);
@@ -2114,6 +2118,13 @@ public class NovagramConfig {
         }
     }
 
+    public static void setZalgoFilter(boolean enabled) {
+        if (zalgoFilter != enabled) {
+            zalgoFilter = enabled;
+            saveConfig();
+        }
+    }
+
     public static void setBlockBotWebApps(boolean enabled) {
         if (blockBotWebApps != enabled) {
             blockBotWebApps = enabled;
@@ -2318,6 +2329,7 @@ public class NovagramConfig {
             s.put("sendWithoutFormatting", sendWithoutFormatting);
             s.put("panguOnSend", panguOnSend);
             s.put("panguOnReceive", panguOnReceive);
+            s.put("zalgoFilter", zalgoFilter);
             s.put("blockBotWebApps", blockBotWebApps);
             s.put("blockBotHtmlWidgets", blockBotHtmlWidgets);
             s.put("disableLiquidGlass", disableLiquidGlass);
@@ -2507,6 +2519,7 @@ public class NovagramConfig {
         sendWithoutFormatting = s.optBoolean("sendWithoutFormatting", sendWithoutFormatting);
         panguOnSend = s.optBoolean("panguOnSend", panguOnSend);
         panguOnReceive = s.optBoolean("panguOnReceive", panguOnReceive);
+        zalgoFilter = s.optBoolean("zalgoFilter", zalgoFilter);
         blockBotWebApps = s.optBoolean("blockBotWebApps", blockBotWebApps);
         blockBotHtmlWidgets = s.optBoolean("blockBotHtmlWidgets", blockBotHtmlWidgets);
         disableLiquidGlass = s.optBoolean("disableLiquidGlass", disableLiquidGlass);

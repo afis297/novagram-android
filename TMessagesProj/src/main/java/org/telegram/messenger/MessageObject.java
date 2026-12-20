@@ -6400,12 +6400,12 @@ public class MessageObject {
         if (messageText == null) {
             messageText = "";
         }
-        if (org.telegram.novagram.NovagramConfig.panguOnReceive
+        if ((org.telegram.novagram.NovagramConfig.panguOnReceive || org.telegram.novagram.NovagramConfig.zalgoFilter)
                 && !(messageOwner instanceof TLRPC.TL_messageService)
                 && (getEntities() == null || getEntities().isEmpty())
                 && !(messageText instanceof android.text.Spanned)
                 && messageText.length() > 0) {
-            String spaced = org.telegram.novagram.NovagramPangu.spacing(messageText.toString());
+            String spaced = org.telegram.novagram.NovagramPangu.filterIncoming(messageText.toString());
             if (!spaced.equals(messageText.toString())) {
                 messageText = spaced;
             }
@@ -7990,10 +7990,10 @@ public class MessageObject {
             captionSummarized = false;
             captionTranslated = false;
         }
-        if (org.telegram.novagram.NovagramConfig.panguOnReceive
+        if ((org.telegram.novagram.NovagramConfig.panguOnReceive || org.telegram.novagram.NovagramConfig.zalgoFilter)
                 && (entities == null || entities.isEmpty())
                 && !TextUtils.isEmpty(text)) {
-            text = org.telegram.novagram.NovagramPangu.spacing(text);
+            text = org.telegram.novagram.NovagramPangu.filterIncoming(text);
         }
         if (!isMediaEmpty() && !(getMedia(messageOwner) instanceof TLRPC.TL_messageMediaGame) && !TextUtils.isEmpty(text)) {
             caption = Emoji.replaceEmoji(text, Theme.chat_msgTextPaint.getFontMetricsInt(), false);

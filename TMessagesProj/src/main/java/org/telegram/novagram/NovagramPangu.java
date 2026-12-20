@@ -52,6 +52,49 @@ public final class NovagramPangu {
         return result;
     }
 
+    private static boolean isCombiningMark(char ch) {
+        int type = Character.getType(ch);
+        return type == Character.NON_SPACING_MARK
+                || type == Character.COMBINING_SPACING_MARK
+                || type == Character.ENCLOSING_MARK;
+    }
+
+    public static String stripZalgo(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        final int maxMarks = 2;
+        StringBuilder out = null;
+        int marks = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (isCombiningMark(ch)) {
+                if (marks < maxMarks) {
+                    if (out != null) out.append(ch);
+                    marks++;
+                } else if (out == null) {
+                    out = new StringBuilder(text.length());
+                    out.append(text, 0, i);
+                }
+            } else {
+                marks = 0;
+                if (out != null) out.append(ch);
+            }
+        }
+        return out != null ? out.toString() : text;
+    }
+
+    public static String filterIncoming(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        String result = NovagramConfig.zalgoFilter ? stripZalgo(text) : text;
+        if (NovagramConfig.panguOnReceive) {
+            result = spacing(result);
+        }
+        return result;
+    }
+
     public static String spacing(String text) {
         if (text == null || text.isEmpty() || !HAS_CJK.matcher(text).find()) {
             return text;
