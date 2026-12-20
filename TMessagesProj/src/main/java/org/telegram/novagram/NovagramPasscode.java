@@ -49,11 +49,14 @@ public class NovagramPasscode {
         return !TextUtils.isEmpty(getPrefs().getString(KEY_MEGA_PANIC_HASH, null));
     }
 
+    private static final byte[] DUMMY_SALT = new byte[32];
+
     private static boolean checkCode(String hashKey, String saltKey, String passcode) {
         SharedPreferences prefs = getPrefs();
         String hash = prefs.getString(hashKey, null);
         String saltHex = prefs.getString(saltKey, null);
         if (TextUtils.isEmpty(hash) || TextUtils.isEmpty(saltHex)) {
+            hashPasscode(passcode, DUMMY_SALT);
             return false;
         }
         byte[] salt = Utilities.hexToBytes(saltHex);
@@ -77,8 +80,8 @@ public class NovagramPasscode {
         if (TextUtils.isEmpty(passcode)) {
             return KIND_NONE;
         }
-        boolean isMega = isMegaPanicSet() && checkMegaPanicCode(passcode);
-        boolean isPanic = isPanicSet() && checkPanicCode(passcode);
+        boolean isMega = checkMegaPanicCode(passcode);
+        boolean isPanic = checkPanicCode(passcode);
         if (isMega) {
             return KIND_MEGA_PANIC;
         }

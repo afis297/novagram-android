@@ -133,7 +133,7 @@ public class NovagramScanner {
         if (TextUtils.isEmpty(url)) return false;
         url = url.trim();
         String lower = url.toLowerCase(java.util.Locale.ROOT);
-        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+        if (!lower.startsWith("https://")) {
             return false;
         }
         if (!sources.contains(url)) {
