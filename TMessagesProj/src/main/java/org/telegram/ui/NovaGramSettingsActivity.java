@@ -33,7 +33,6 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     static final int SECTION_ACCOUNT = 1002;
     static final int SECTION_CHAT = 1003;
     static final int SECTION_NETWORK = 1004;
-    static final int SECTION_EXPERIMENTAL = 1005;
     static final int SECTION_SYNC = 1006;
     static final int SECTION_TABS = 1007;
     static final int SECTION_TOS = 1008;
@@ -286,7 +285,6 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             case SECTION_ACCOUNT: return "Аккаунт";
             case SECTION_CHAT: return "Чат";
             case SECTION_NETWORK: return "Сеть";
-            case SECTION_EXPERIMENTAL: return "Экспериментальные";
             case SECTION_SYNC: return "Синхронизация";
             case SECTION_TABS: return LocaleController.getString(R.string.NovagramSectionTabs);
             case SECTION_TOS: return "Вне правил Telegram";
@@ -301,7 +299,6 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             case SECTION_ACCOUNT: fillAccount(items); break;
             case SECTION_CHAT: fillChat(items); break;
             case SECTION_NETWORK: fillNetwork(items); break;
-            case SECTION_EXPERIMENTAL: fillPlans(items); break;
             case SECTION_SYNC: fillSync(items); break;
             case SECTION_TABS: fillTabs(items); break;
             case SECTION_TOS: fillToS(items); break;
@@ -1011,17 +1008,6 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asShadow(null));
     }
 
-    private void fillPlans(ArrayList<UItem> items) {
-        items.add(UItem.asHeader("В планах"));
-        items.add(UItem.asButton(0, "История сообщений", "скоро").setEnabled(false));
-        items.add(UItem.asButton(0, "Message Shot", "скоро").setEnabled(false));
-        items.add(UItem.asButton(0, "LLM-переводчик", "скоро").setEnabled(false));
-        items.add(UItem.asButton(0, "Сетевой лог запросов", "скоро").setEnabled(false));
-        items.add(UItem.asButton(0, "Подсветка кода", "скоро").setEnabled(false));
-        items.add(UItem.asButton(0, "Внешний кеш стикеров", "скоро").setEnabled(false));
-        items.add(UItem.asShadow(null));
-    }
-
     private CharSequence markText(String mark) {
         return mark == null || mark.isEmpty() ? "По умолчанию (иконка)" : mark;
     }
@@ -1172,7 +1158,6 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             case SECTION_ACCOUNT:
             case SECTION_CHAT:
             case SECTION_NETWORK:
-            case SECTION_EXPERIMENTAL:
             case SECTION_SYNC:
             case SECTION_TABS:
             case SECTION_TOS:

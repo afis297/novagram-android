@@ -294,7 +294,6 @@ public class NovaGramSearchActivity extends UniversalFragment {
             case NovaGramSettingsActivity.SECTION_SYNC: return "Синхронизация";
             case NovaGramSettingsActivity.SECTION_TABS: return "Вкладки";
             case NovaGramSettingsActivity.SECTION_TOS: return "Вне правил Telegram";
-            case NovaGramSettingsActivity.SECTION_EXPERIMENTAL: return "Экспериментальные";
             default: return "";
         }
     }
