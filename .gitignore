@@ -26,3 +26,4 @@ TMessagesProj/jni/ffmpeg/build_android
 *.old/
 *.apk
 *.apk.idsig
+/AGENTS.md
