@@ -2,8 +2,6 @@
 
 Форк Telegram для Android (база `v13.4.6`) с расширенной приватностью, локальным сохранением сообщений, тёплыми темами `NovaGold` / `NovaAmber` и синхронизацией настроек по локальной сети.
 
-> Репозиторий ранее назывался `owpengram-android-client`. Локальная папка оставлена без переименования для совместимости со скриптами сборки и релиза.
-
 ## Основные отличия от Telegram for Android
 
 - Темы `NovaGold` и `NovaAmber`, 9 SVG-иконок лаунчера (`scale=0.90`).
@@ -32,7 +30,8 @@ adb -s 192.0.2.1:5555 install -r TMessagesProj_AppStandalone/build/outputs/apk/a
 
 > Приватный ключ подписи (`TMessagesProj/config/release.keystore` и `.keystore_password.txt`) добавлен в `.gitignore` — не коммитьте их.
 
-## Лицензия
+## Благодарности и лицензия
 
 Распространяется под GPLv2+, как и [Telegram for Android](https://github.com/DrKLO/Telegram).
-Основано на [OwpenGram Android](https://github.com/owpengram/owpengram-android-client).
+
+Форк [OwpenGram Android](https://github.com/owpengram/owpengram-android-client). В разработке также использовался код и наработки из [Nagram](https://github.com/NextAlone/Nagram), [Forkgram](https://github.com/Forkgram/TelegramAndroid) и других open-source форков Telegram.
