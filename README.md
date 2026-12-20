@@ -21,15 +21,6 @@
 
 Готовый APK: `TMessagesProj_AppStandalone/build/outputs/apk/afat/standalone/app.apk`.
 
-## Установка по Wi-Fi ADB
-
-```bash
-adb connect 192.0.2.1
-adb -s 192.0.2.1:5555 install -r TMessagesProj_AppStandalone/build/outputs/apk/afat/standalone/app.apk
-```
-
-> Приватный ключ подписи (`TMessagesProj/config/release.keystore` и `.keystore_password.txt`) добавлен в `.gitignore` — не коммитьте их.
-
 ## Благодарности и лицензия
 
 Распространяется под GPLv2+, как и [Telegram for Android](https://github.com/DrKLO/Telegram).
