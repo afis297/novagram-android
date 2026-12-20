@@ -2800,23 +2800,54 @@ public class NovagramOfflineCache {
                 }
             }
 
+            boolean offlineNoNet = !ApplicationLoader.isNetworkOnline();
             if ((cm.photoPath != null && !cm.photoPath.isEmpty()) || cm.photoLocal != 0 || cm.photoId != 0) {
-                TLRPC.TL_messageMediaPhoto media = buildOfflinePhoto(cm, pathRecords);
-                if (media != null) {
-                    msg.media = media;
-                    msg.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
-                    if (cm.photoPath != null && !cm.photoPath.isEmpty()) {
-                        msg.attachPath = cm.photoPath;
+                File pf = new File(cm.photoPath != null ? cm.photoPath : "");
+                boolean hasPhotoFile = pf.exists() && pf.length() > 0;
+                if (!hasPhotoFile && offlineNoNet) {
+                    if (msg.message == null || msg.message.isEmpty()) {
+                        msg.message = "Фото (не загружено)";
+                    }
+                } else {
+                    TLRPC.TL_messageMediaPhoto media = buildOfflinePhoto(cm, pathRecords);
+                    if (media != null) {
+                        msg.media = media;
+                        msg.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
+                        if (hasPhotoFile) {
+                            msg.attachPath = cm.photoPath;
+                        }
                     }
                 }
             } else if (cm.isSticker || cm.isGif || cm.isVoice || cm.isRoundVideo || cm.isVideo
                     || (cm.docPath != null && !cm.docPath.isEmpty()) || cm.docId != 0) {
-                TLRPC.TL_messageMediaDocument media = buildOfflineDocument(cm, pathRecords);
-                if (media != null) {
-                    msg.media = media;
-                    msg.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
-                    if (cm.docPath != null && !cm.docPath.isEmpty()) {
-                        msg.attachPath = cm.docPath;
+                File df = new File(cm.docPath != null ? cm.docPath : "");
+                boolean hasDocFile = df.exists() && df.length() > 0;
+                if (!hasDocFile && offlineNoNet) {
+                    if (msg.message == null || msg.message.isEmpty()) {
+                        if (cm.isSticker) {
+                            String em = (cm.stickerEmoji != null && !cm.stickerEmoji.isEmpty())
+                                    ? (cm.stickerEmoji + " ") : "";
+                            msg.message = em + "Стикер (не загружен)";
+                        } else if (cm.isVoice) {
+                            msg.message = formatOfflineMediaPlaceholder("Голосовое", cm.docDuration, "не загружено");
+                        } else if (cm.isRoundVideo) {
+                            msg.message = formatOfflineMediaPlaceholder("Кружочек", cm.docDuration, "не загружен");
+                        } else if (cm.isVideo) {
+                            msg.message = formatOfflineMediaPlaceholder("Видео", cm.docDuration, "не загружено");
+                        } else if (cm.isGif) {
+                            msg.message = "GIF (не загружена)";
+                        } else {
+                            msg.message = "Файл (не загружен)";
+                        }
+                    }
+                } else {
+                    TLRPC.TL_messageMediaDocument media = buildOfflineDocument(cm, pathRecords);
+                    if (media != null) {
+                        msg.media = media;
+                        msg.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
+                        if (hasDocFile) {
+                            msg.attachPath = cm.docPath;
+                        }
                     }
                 }
             }
@@ -2849,6 +2880,15 @@ public class NovagramOfflineCache {
      * set attachPath (MessageObject.attachPathExists path) and register the file in FilePathDatabase
      * so getPathToAttach()/getPathToMessage() resolve it without hitting the network.
      */
+    private static String formatOfflineMediaPlaceholder(String label, int durationSec, String suffix) {
+        if (durationSec > 0) {
+            int m = durationSec / 60;
+            int s = durationSec % 60;
+            return label + " (" + m + ":" + (s < 10 ? "0" : "") + s + ", " + suffix + ")";
+        }
+        return label + " (" + suffix + ")";
+    }
+
     private TLRPC.TL_messageMediaPhoto buildOfflinePhoto(CachedMessage cm, List<FilePathDatabase.PathRecord> pathRecords) {
         File f = new File(cm.photoPath != null ? cm.photoPath : "");
         // Missing bytes are not a reason to drop the media: a location with the ids saved at
