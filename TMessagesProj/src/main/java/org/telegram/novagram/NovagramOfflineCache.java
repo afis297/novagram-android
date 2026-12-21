@@ -796,7 +796,9 @@ public class NovagramOfflineCache {
                 cm.dialogId = dialogId;
                 cm.messageId = message.getId();
                 cm.date = message.messageOwner.date;
-                cm.text = message.messageText != null ? message.messageText.toString() : "";
+                // Use raw message text/caption instead of MessageObject.messageText, which injects
+                // localized fallbacks like "Фотография" for captionless media.
+                cm.text = message.messageOwner.message != null ? message.messageOwner.message : "";
                 cm.out = message.isOut();
                 cm.fromId = message.messageOwner.from_id != null
                         ? MessageObject.getPeerId(message.messageOwner.from_id)
@@ -853,7 +855,7 @@ public class NovagramOfflineCache {
                                             imageLocation.getKey(message, null, false),
                                             false, cm.photoW, cm.photoH, photoSize, null);
                                 }
-                                FileLoader.getInstance(message.currentAccount).loadFile(imageLocation, message, null, FileLoader.PRIORITY_LOW, 1);
+                                FileLoader.getInstance(message.currentAccount).loadFile(imageLocation, message, null, FileLoader.PRIORITY_NORMAL, 1);
                             }
                         } else if (doc != null && fillDocumentMeta(cm, doc)) {
                             File docFile = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
@@ -866,7 +868,7 @@ public class NovagramOfflineCache {
                                 NovagramOfflinePreloader.getInstance().trackMediaDownload(
                                         message.currentAccount, dialogId, message.getId(),
                                         FileLoader.getAttachFileName(doc), null, true, cm.docW, cm.docH, null, doc);
-                                FileLoader.getInstance(message.currentAccount).loadFile(doc, message, FileLoader.PRIORITY_LOW, 1);
+                                FileLoader.getInstance(message.currentAccount).loadFile(doc, message, cm.isSticker ? FileLoader.PRIORITY_NORMAL : FileLoader.PRIORITY_LOW, 1);
                             }
                         }
                     } catch (Throwable ignored) {}
@@ -2800,12 +2802,14 @@ public class NovagramOfflineCache {
                 }
             }
 
-            boolean offlineNoNet = !ApplicationLoader.isNetworkOnline();
+            boolean offlineNoNet = !ApplicationLoader.isNetworkOnline()
+                    || org.telegram.tgnet.ConnectionsManager.getInstance(account).getConnectionState()
+                            != org.telegram.tgnet.ConnectionsManager.ConnectionStateConnected;
             if ((cm.photoPath != null && !cm.photoPath.isEmpty()) || cm.photoLocal != 0 || cm.photoId != 0) {
                 File pf = new File(cm.photoPath != null ? cm.photoPath : "");
                 boolean hasPhotoFile = pf.exists() && pf.length() > 0;
                 if (!hasPhotoFile && offlineNoNet) {
-                    if (msg.message == null || msg.message.isEmpty()) {
+                    if (msg.message == null || msg.message.isEmpty() || "Фотография".equals(msg.message)) {
                         msg.message = "Фото (не загружено)";
                     }
                 } else {
@@ -2823,7 +2827,8 @@ public class NovagramOfflineCache {
                 File df = new File(cm.docPath != null ? cm.docPath : "");
                 boolean hasDocFile = df.exists() && df.length() > 0;
                 if (!hasDocFile && offlineNoNet) {
-                    if (msg.message == null || msg.message.isEmpty()) {
+                    if (msg.message == null || msg.message.isEmpty()
+                            || (cm.isSticker && msg.message.endsWith("Стикер"))) {
                         if (cm.isSticker) {
                             String em = (cm.stickerEmoji != null && !cm.stickerEmoji.isEmpty())
                                     ? (cm.stickerEmoji + " ") : "";

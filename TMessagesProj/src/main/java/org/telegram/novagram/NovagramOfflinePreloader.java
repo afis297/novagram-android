@@ -1057,7 +1057,9 @@ public class NovagramOfflinePreloader {
                     cm.dialogId = dialogId;
                     cm.messageId = msg.id;
                     cm.date = msg.date;
-                    cm.text = mo.messageText != null ? mo.messageText.toString() : (msg.message != null ? msg.message : "");
+                    // Use raw message text/caption instead of mo.messageText, which injects
+                    // localized fallbacks like "Фотография" for captionless media.
+                    cm.text = msg.message != null ? msg.message : "";
                     cm.out = msg.out;
                     cm.fromId = msg.from_id != null ? MessageObject.getPeerId(msg.from_id) : (msg.out ? UserConfig.getInstance(account).getClientUserId() : (dialogId > 0 ? dialogId : 0));
                     if (dialogId < 0 && org.telegram.messenger.ChatObject.isForum(MessagesController.getInstance(account).getChat(-dialogId))) {
@@ -1128,7 +1130,7 @@ public class NovagramOfflinePreloader {
                                 ImageLocation imgLoc = ImageLocation.getForPhoto(photoSize, photo);
                                 String locKey = imgLoc != null ? imgLoc.getKey(mo, null, false) : null;
                                 trackMediaDownload(account, dialogId, msg.id, fileName, locKey, false, photoSize.w, photoSize.h, photoSize, null);
-                                FileLoader.getInstance(account).loadFile(imgLoc, mo, null, FileLoader.PRIORITY_LOW, 1);
+                                FileLoader.getInstance(account).loadFile(imgLoc, mo, null, FileLoader.PRIORITY_NORMAL, 1);
                                 queuedPhotos++;
                             }
                         }
@@ -1149,8 +1151,10 @@ public class NovagramOfflinePreloader {
                                     }
                                 } else {
                                     trackMediaDownload(account, dialogId, msg.id, cm.docFileName, null, true, cm.docW, cm.docH, null, doc);
-                                    FileLoader.getInstance(account).loadFile(doc, mo, FileLoader.PRIORITY_LOW, 1);
-                                    queuedPhotos++;
+                                    FileLoader.getInstance(account).loadFile(doc, mo, cm.isSticker ? FileLoader.PRIORITY_NORMAL : FileLoader.PRIORITY_LOW, 1);
+                                    if (!cm.isSticker) {
+                                        queuedPhotos++;
+                                    }
                                 }
                             }
                         }
