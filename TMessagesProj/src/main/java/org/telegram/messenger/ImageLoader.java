@@ -3243,7 +3243,20 @@ public class ImageLoader {
                                 cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_DOCUMENT), url);
                             }
                             if ((isAnimatedAvatar(filter) || AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter)) && !cacheFile.exists()) {
-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), document.dc_id + "_" + document.id + ".temp");
+                                File localDoc = !TextUtils.isEmpty(document.localPath) ? new File(document.localPath) : null;
+                                if (localDoc != null && localDoc.exists() && localDoc.length() > 0) {
+                                    cacheFile = localDoc;
+                                } else {
+                                    File tempFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), document.dc_id + "_" + document.id + ".temp");
+                                    if (tempFile.length() > 0) {
+                                        cacheFile = tempFile;
+                                    } else {
+                                        File webmFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), document.dc_id + "_" + document.id + ".webm");
+                                        if (webmFile.exists() && webmFile.length() > 0) {
+                                            cacheFile = webmFile;
+                                        }
+                                    }
+                                }
                             }
                             if (document instanceof DocumentObject.ThemeDocument) {
                                 DocumentObject.ThemeDocument themeDocument = (DocumentObject.ThemeDocument) document;
