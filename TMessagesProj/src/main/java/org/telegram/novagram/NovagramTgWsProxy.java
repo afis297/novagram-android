@@ -1215,7 +1215,8 @@ public class NovagramTgWsProxy {
                         : ("kws" + dc + "." + customCf));
             }
         }
-        String cachedCf = lastGoodCfDomainByDc.get(dc);
+        final int cacheKey = isMedia ? -dc : dc;
+        String cachedCf = lastGoodCfDomainByDc.get(cacheKey);
         if (!TextUtils.isEmpty(cachedCf)) {
             cfHosts.add(0, cachedCf);
         }
@@ -1234,8 +1235,9 @@ public class NovagramTgWsProxy {
             candidateHosts.add(customDomain);
         } else {
             ArrayList<String> wsHosts = new ArrayList<>();
-            String cached = lastGoodHostByDc.get(dc);
-            if (!TextUtils.isEmpty(cached)) {
+            String cached = lastGoodHostByDc.get(cacheKey);
+            if (!TextUtils.isEmpty(cached)
+                    && (isMedia || !cached.startsWith("kws" + dc + "-1."))) {
                 wsHosts.add(cached);
             }
             if (isMedia) {
@@ -1361,15 +1363,15 @@ public class NovagramTgWsProxy {
                         pruneExpiredCooldowns(cfDomainFailedUntil, now);
                     }
                     cfDomainFailedUntil.put(key, now + CF_DOMAIN_FAILURE_COOLDOWN_MS);
-                    lastGoodCfDomainByDc.remove(dc, h);
+                    lastGoodCfDomainByDc.remove(cacheKey, h);
                 } else {
                     if (wsHostFailedUntil.size() > 128) {
                         pruneExpiredCooldowns(wsHostFailedUntil, now);
                     }
                     wsHostFailedUntil.put(key, now + DIRECT_HOST_FAILURE_COOLDOWN_MS);
                 }
-                if (h.equals(lastGoodHostByDc.get(dc))) {
-                    lastGoodHostByDc.remove(dc, h);
+                if (h.equals(lastGoodHostByDc.get(cacheKey))) {
+                    lastGoodHostByDc.remove(cacheKey, h);
                 }
                 log("DC" + dc + " fail " + h + ": " + e.getMessage());
             }
@@ -1405,7 +1407,12 @@ public class NovagramTgWsProxy {
             closeWebSocket(activeWs);
             return;
         }
-        final AtomicLong lastInboundAt = new AtomicLong(android.os.SystemClock.elapsedRealtime());
+        final long connectedAtMs = android.os.SystemClock.elapsedRealtime();
+        final String dcLabel = "DC" + dc + (isMedia ? "m" : "");
+        final String discHost = connectedHost != null ? connectedHost : "";
+        final boolean discCf = connectedCf;
+        final AtomicBoolean discLogged = new AtomicBoolean(false);
+        final AtomicLong lastInboundAt = new AtomicLong(connectedAtMs);
         activeWs.addListener(new WebSocketAdapter() {
             @Override
             public void onBinaryMessage(WebSocket websocket, byte[] binary) {
@@ -1438,12 +1445,35 @@ public class NovagramTgWsProxy {
                                        com.neovisionaries.ws.client.WebSocketFrame serverCloseFrame,
                                        com.neovisionaries.ws.client.WebSocketFrame clientCloseFrame,
                                        boolean closedByServer) {
+                long livedMs = android.os.SystemClock.elapsedRealtime() - connectedAtMs;
+                if (closedByServer && livedMs < 5000L && discLogged.compareAndSet(false, true)) {
+                    int code = serverCloseFrame != null ? serverCloseFrame.getCloseCode() : -1;
+                    String reason = serverCloseFrame != null && serverCloseFrame.getCloseReason() != null
+                            ? serverCloseFrame.getCloseReason() : "";
+                    log(dcLabel + " closed " + discHost + " (" + livedMs + "ms, code=" + code
+                            + (reason.isEmpty() ? "" : ", " + reason) + ")");
+                    String k = hostKey(discHost);
+                    if (!TextUtils.isEmpty(k)) {
+                        long until = System.currentTimeMillis();
+                        if (discCf) {
+                            cfDomainFailedUntil.put(k, until + CF_DOMAIN_FAILURE_COOLDOWN_MS);
+                            lastGoodCfDomainByDc.remove(cacheKey, discHost);
+                        } else {
+                            wsHostFailedUntil.put(k, until + DIRECT_HOST_FAILURE_COOLDOWN_MS);
+                            lastGoodHostByDc.remove(cacheKey, discHost);
+                        }
+                    }
+                }
                 webSockets.remove(websocket);
                 closeQuietly(client);
             }
 
             @Override
             public void onError(WebSocket websocket, WebSocketException cause) {
+                if (discLogged.compareAndSet(false, true)) {
+                    log(dcLabel + " err " + discHost + ": "
+                            + (cause != null ? cause.getMessage() : "unknown"));
+                }
                 webSockets.remove(websocket);
                 closeQuietly(client);
             }
@@ -1462,12 +1492,12 @@ public class NovagramTgWsProxy {
                 if (connectedCf) {
                     cfDomainFailedUntil.put(key, until + CF_DOMAIN_FAILURE_COOLDOWN_MS);
                     if (connectedHost != null) {
-                        lastGoodCfDomainByDc.remove(dc, connectedHost);
+                        lastGoodCfDomainByDc.remove(cacheKey, connectedHost);
                     }
                 } else {
                     wsHostFailedUntil.put(key, until + DIRECT_HOST_FAILURE_COOLDOWN_MS);
                     if (connectedHost != null) {
-                        lastGoodHostByDc.remove(dc, connectedHost);
+                        lastGoodHostByDc.remove(cacheKey, connectedHost);
                     }
                 }
             }
@@ -1476,9 +1506,9 @@ public class NovagramTgWsProxy {
         }
         if (connectedHost != null) {
             if (connectedCf) {
-                lastGoodCfDomainByDc.put(dc, connectedHost);
+                lastGoodCfDomainByDc.put(cacheKey, connectedHost);
             } else if (TextUtils.isEmpty(customDomain)) {
-                lastGoodHostByDc.put(dc, connectedHost);
+                lastGoodHostByDc.put(cacheKey, connectedHost);
             }
         }
         recordSuccess(dc, connectedHost, connectedPath, connectedPingMs);
