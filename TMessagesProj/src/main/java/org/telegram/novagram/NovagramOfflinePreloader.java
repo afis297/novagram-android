@@ -1203,6 +1203,12 @@ public class NovagramOfflinePreloader {
                     Thread.sleep(intervalMin >= 180 ? 2000L : (intervalMin >= 60 ? 1200L : 800L));
                 }
             }
+            if (!task.cancelled.get() && cache.isChatOptedIn(dialogId) && dialogId < 0) {
+                TLRPC.Chat forumChat = MessagesController.getInstance(account).getChat(-dialogId);
+                if (org.telegram.messenger.ChatObject.isForum(forumChat)) {
+                    preloadForumTopics(task, cache);
+                }
+            }
         } catch (InterruptedException ignored) {
         } catch (Throwable t) {
             FileLog.e(t);
@@ -1234,6 +1240,161 @@ public class NovagramOfflinePreloader {
                         + "/" + task.targetCount + " manual=" + task.manual + " time=" + (System.currentTimeMillis() - runStart) + "ms");
             }
             notifyComplete(dialogId, task.loadedCount);
+        }
+    }
+
+    private static final int MAX_FORUM_TOPICS_PER_CHAT = 20;
+
+    /**
+     * Fetches a bounded window for each active/unread forum topic so quieter topics are not left
+     * empty offline when the flat chat history window is dominated by one busy topic.
+     */
+    private void preloadForumTopics(PreloadTask task, NovagramOfflineCache cache) throws InterruptedException {
+        final long dialogId = task.dialogId;
+        final int account = task.account;
+        ArrayList<TLRPC.TL_forumTopic> rawTopics = MessagesController.getInstance(account)
+                .getTopicsController().getTopics(-dialogId);
+        if (rawTopics == null || rawTopics.isEmpty()) {
+            return;
+        }
+        ArrayList<TLRPC.TL_forumTopic> topics = new ArrayList<>();
+        for (int i = 0; i < rawTopics.size(); i++) {
+            TLRPC.TL_forumTopic t = rawTopics.get(i);
+            if (t != null && t.id > 1) {
+                topics.add(t);
+            }
+        }
+        if (topics.isEmpty()) {
+            return;
+        }
+        Collections.sort(topics, (a, b) -> {
+            int ua = a.unread_count > 0 ? 1 : 0;
+            int ub = b.unread_count > 0 ? 1 : 0;
+            if (ua != ub) {
+                return Integer.compare(ub, ua);
+            }
+            return Integer.compare(b.top_message, a.top_message);
+        });
+        final int keepRead = cache.getKeepReadMessages() > 0 ? cache.getKeepReadMessages() : READ_TAIL_MESSAGES;
+        final int maxTopics = Math.min(topics.size(), MAX_FORUM_TOPICS_PER_CHAT);
+        int consecutiveTimeouts = 0;
+        for (int ti = 0; ti < maxTopics; ti++) {
+            if (task.cancelled.get() || !cache.isChatOptedIn(dialogId)
+                    || !ApplicationLoader.isNetworkOnline()
+                    || ConnectionsManager.getInstance(account).getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
+                break;
+            }
+            TLRPC.InputPeer inputPeer = resolveInputPeer(account, dialogId);
+            if (inputPeer == null || inputPeer instanceof TLRPC.TL_inputPeerEmpty) {
+                break;
+            }
+            TLRPC.TL_forumTopic topic = topics.get(ti);
+            TLRPC.TL_messages_getReplies req = new TLRPC.TL_messages_getReplies();
+            req.peer = inputPeer;
+            req.msg_id = topic.id;
+            req.limit = Math.min(100, Math.max(20, topic.unread_count + keepRead));
+
+            final CountDownLatch latch = new CountDownLatch(1);
+            final TLRPC.messages_Messages[] resHolder = new TLRPC.messages_Messages[1];
+            final TLRPC.TL_error[] errHolder = new TLRPC.TL_error[1];
+            int token = ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
+                task.requestToken = 0;
+                if (response instanceof TLRPC.messages_Messages) {
+                    resHolder[0] = (TLRPC.messages_Messages) response;
+                } else if (error != null) {
+                    errHolder[0] = error;
+                }
+                latch.countDown();
+            });
+            task.requestToken = token;
+            if (!latch.await(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                int timedOut = task.requestToken;
+                task.requestToken = 0;
+                if (timedOut != 0) {
+                    ConnectionsManager.getInstance(account).cancelRequest(timedOut, true);
+                }
+                consecutiveTimeouts++;
+                if (consecutiveTimeouts >= MAX_CONSECUTIVE_TIMEOUTS) {
+                    break;
+                }
+                continue;
+            }
+            if (errHolder[0] != null) {
+                String errText = errHolder[0].text != null ? errHolder[0].text : "";
+                if (errText.startsWith("FLOOD_WAIT_")) {
+                    break;
+                }
+                continue;
+            }
+            TLRPC.messages_Messages res = resHolder[0];
+            if (res == null || res.messages.isEmpty()) {
+                continue;
+            }
+            consecutiveTimeouts = 0;
+            try {
+                MessagesStorage.getInstance(account).putMessages(res, dialogId, 0, 0, false, 0, 0L);
+            } catch (Throwable storageError) {
+                FileLog.e("Preloader topic SQLite write failed dialogId=" + dialogId + " topicId=" + topic.id, storageError);
+            }
+            java.util.HashMap<Long, String> senderNameMap = new java.util.HashMap<>();
+            if (res.users != null) {
+                for (TLRPC.User u : res.users) {
+                    if (u != null && u.id != 0 && !UserObject.isDeleted(u) && !NovagramOfflineCache.isPlaceholderUser(u)) {
+                        String name = UserObject.getUserName(u);
+                        if (!NovagramOfflineCache.isMissingSenderName(name)) {
+                            senderNameMap.put(u.id, name);
+                        }
+                    }
+                }
+            }
+            if (res.chats != null) {
+                for (TLRPC.Chat c : res.chats) {
+                    if (c != null && c.id != 0 && !NovagramOfflineCache.isMissingSenderName(c.title)) {
+                        senderNameMap.put(-c.id, c.title);
+                    }
+                }
+            }
+            List<NovagramOfflineCache.CachedMessage> batch = new ArrayList<>(res.messages.size());
+            long myUid = UserConfig.getInstance(account).getClientUserId();
+            for (TLRPC.Message msg : res.messages) {
+                if (msg == null || NovagramE2EE.isEncrypted(msg.message)) {
+                    continue;
+                }
+                NovagramOfflineCache.CachedMessage cm = new NovagramOfflineCache.CachedMessage();
+                cm.account = account;
+                cm.dialogId = dialogId;
+                cm.messageId = msg.id;
+                cm.date = msg.date;
+                cm.text = msg.message != null ? msg.message : "";
+                cm.out = msg.out;
+                cm.topicId = topic.id;
+                cm.fromId = msg.from_id != null ? MessageObject.getPeerId(msg.from_id) : (msg.out ? myUid : 0);
+                cm.postAuthor = msg.post_author;
+                cm.post = msg.post;
+                if (cm.fromId != 0) {
+                    String name = senderNameMap.get(cm.fromId);
+                    if (NovagramOfflineCache.isMissingSenderName(name)) {
+                        name = MessagesController.getInstance(account).getPeerName(cm.fromId);
+                    }
+                    cm.senderName = NovagramOfflineCache.isMissingSenderName(name) ? "" : name;
+                }
+                if (msg.media != null && msg.media.document != null) {
+                    if (NovagramOfflineCache.fillDocumentMeta(cm, msg.media.document)) {
+                        File docFile = FileLoader.getInstance(account).getPathToMessage(msg);
+                        if (docFile == null || !docFile.exists()) {
+                            docFile = FileLoader.getInstance(account).getPathToAttach(msg.media.document, true);
+                        }
+                        if (docFile != null && docFile.exists() && docFile.length() > 0) {
+                            cm.docPath = docFile.getAbsolutePath();
+                        }
+                    }
+                }
+                batch.add(cm);
+            }
+            if (!batch.isEmpty() && !task.cancelled.get() && cache.isChatOptedIn(dialogId)) {
+                cache.saveMessages(account, dialogId, batch);
+            }
+            Thread.sleep(task.manual ? 250L : 800L);
         }
     }
 

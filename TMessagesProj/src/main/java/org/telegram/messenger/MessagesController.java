@@ -10604,8 +10604,9 @@ public class MessagesController extends BaseController implements NotificationCe
                                     org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId)));
                     if (isTopic && threadMessageId > 0 && dialogId < 0) {
                         TLRPC.TL_forumTopic topic0 = getTopicsController().findTopic(-dialogId, threadMessageId);
-                        if (topic0 != null && topic0.read_inbox_max_id > rm0) {
-                            rm0 = topic0.read_inbox_max_id;
+                        if (topic0 != null && topic0.read_inbox_max_id > 0) {
+                            rm0 = Math.max(topic0.read_inbox_max_id,
+                                    org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId));
                         }
                     }
                     TLRPC.messages_Messages offlineRes = org.telegram.novagram.NovagramOfflineCache.getInstance().getCachedMessagesAsTL(currentAccount, dialogId, max_id, count, load_type, rm0, isTopic ? threadMessageId : 0, offset_date);
@@ -10688,8 +10689,9 @@ public class MessagesController extends BaseController implements NotificationCe
                             org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId)));
             if (isTopic && threadMessageId > 0 && dialogId < 0) {
                 TLRPC.TL_forumTopic topic1 = getTopicsController().findTopic(-dialogId, threadMessageId);
-                if (topic1 != null && topic1.read_inbox_max_id > rm1) {
-                    rm1 = topic1.read_inbox_max_id;
+                if (topic1 != null && topic1.read_inbox_max_id > 0) {
+                    rm1 = Math.max(topic1.read_inbox_max_id,
+                            org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId));
                 }
             }
             TLRPC.messages_Messages offlineRes = org.telegram.novagram.NovagramOfflineCache.getInstance().getCachedMessagesAsTL(currentAccount, dialogId, fallbackMaxId, remainingCount, load_type, rm1, isTopic ? threadMessageId : 0, offset_date);
