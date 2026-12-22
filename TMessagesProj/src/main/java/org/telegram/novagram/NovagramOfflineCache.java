@@ -3130,8 +3130,11 @@ public class NovagramOfflineCache {
             doc.attributes.add(videoAttr);
         }
 
-        if (hasFile && pathRecords != null) {
-            appendCachedDocumentPaths(pathRecords, doc.id, doc.dc_id, f.getAbsolutePath());
+        if (hasFile) {
+            doc.localPath = f.getAbsolutePath();
+            if (pathRecords != null) {
+                appendCachedDocumentPaths(pathRecords, doc.id, doc.dc_id, doc.localPath);
+            }
         }
         TLRPC.TL_messageMediaDocument media = new TLRPC.TL_messageMediaDocument();
         media.document = doc;
