@@ -2806,8 +2806,11 @@ public class NovagramOfflineCache {
                     || org.telegram.tgnet.ConnectionsManager.getInstance(account).getConnectionState()
                             != org.telegram.tgnet.ConnectionsManager.ConnectionStateConnected;
             if ((cm.photoPath != null && !cm.photoPath.isEmpty()) || cm.photoLocal != 0 || cm.photoId != 0) {
-                File pf = new File(cm.photoPath != null ? cm.photoPath : "");
-                boolean hasPhotoFile = pf.exists() && pf.length() > 0;
+                File pf = resolveCachedPhotoFile(cm);
+                boolean hasPhotoFile = pf != null && pf.exists() && pf.length() > 0;
+                if (hasPhotoFile) {
+                    cm.photoPath = pf.getAbsolutePath();
+                }
                 if (!hasPhotoFile && offlineNoNet) {
                     if (msg.message == null || msg.message.isEmpty() || "Фотография".equals(msg.message)) {
                         msg.message = "Фото (не загружено)";
@@ -2824,8 +2827,11 @@ public class NovagramOfflineCache {
                 }
             } else if (cm.isSticker || cm.isGif || cm.isVoice || cm.isRoundVideo || cm.isVideo
                     || (cm.docPath != null && !cm.docPath.isEmpty()) || cm.docId != 0) {
-                File df = new File(cm.docPath != null ? cm.docPath : "");
-                boolean hasDocFile = df.exists() && df.length() > 0;
+                File df = resolveCachedDocFile(cm);
+                boolean hasDocFile = df != null && df.exists() && df.length() > 0;
+                if (hasDocFile) {
+                    cm.docPath = df.getAbsolutePath();
+                }
                 if (!hasDocFile && offlineNoNet) {
                     if (msg.message == null || msg.message.isEmpty()
                             || (cm.isSticker && msg.message.endsWith("Стикер"))) {
@@ -2885,6 +2891,60 @@ public class NovagramOfflineCache {
      * set attachPath (MessageObject.attachPathExists path) and register the file in FilePathDatabase
      * so getPathToAttach()/getPathToMessage() resolve it without hitting the network.
      */
+    /** Falls back to Telegram's MEDIA_DIR_CACHE when docPath was not patched into the snapshot. */
+    private static File resolveCachedDocFile(CachedMessage cm) {
+        if (cm.docPath != null && !cm.docPath.isEmpty()) {
+            File f = new File(cm.docPath);
+            if (f.exists() && f.length() > 0) {
+                return f;
+            }
+        }
+        File cacheDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE);
+        File docsDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_DOCUMENT);
+        File[] dirs = new File[]{cacheDir, docsDir};
+        if (cm.docFileName != null && !cm.docFileName.isEmpty()) {
+            for (File dir : dirs) {
+                if (dir == null) continue;
+                File candidate = new File(dir, cm.docFileName);
+                if (candidate.exists() && candidate.length() > 0) {
+                    return candidate;
+                }
+            }
+        }
+        if (cm.docId != 0 && cm.isSticker) {
+            String base = (cm.docDc != 0 ? cm.docDc : 2) + "_" + cm.docId;
+            for (String ext : new String[]{".tgs", ".webm", ".webp"}) {
+                File candidate = new File(cacheDir, base + ext);
+                if (candidate.exists() && candidate.length() > 0) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Falls back to Telegram's cache/image directories when photoPath was not patched into the snapshot. */
+    private static File resolveCachedPhotoFile(CachedMessage cm) {
+        if (cm.photoPath != null && !cm.photoPath.isEmpty()) {
+            File f = new File(cm.photoPath);
+            if (f.exists() && f.length() > 0) {
+                return f;
+            }
+        }
+        if (cm.photoVolume != 0 && cm.photoLocal != 0) {
+            String name = cm.photoVolume + "_" + cm.photoLocal + ".jpg";
+            for (int dirType : new int[]{FileLoader.MEDIA_DIR_CACHE, FileLoader.MEDIA_DIR_IMAGE}) {
+                File dir = FileLoader.getDirectory(dirType);
+                if (dir == null) continue;
+                File candidate = new File(dir, name);
+                if (candidate.exists() && candidate.length() > 0) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
     private static String formatOfflineMediaPlaceholder(String label, int durationSec, String suffix) {
         if (durationSec > 0) {
             int m = durationSec / 60;
