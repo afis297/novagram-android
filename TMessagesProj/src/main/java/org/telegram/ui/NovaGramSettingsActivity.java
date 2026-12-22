@@ -449,17 +449,17 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asHeader("Настройки"));
         items.add(UItem.asButton(BUTTON_SEARCH, R.drawable.msg_search, "Поиск по настройкам"));
         items.add(UItem.asButton(SECTION_GENERAL, R.drawable.msg_settings, "Основные"));
-        items.add(UItem.asButton(SECTION_TABS, R.drawable.msg_settings, LocaleController.getString(R.string.NovagramSectionTabs)));
+        items.add(UItem.asButton(SECTION_TABS, R.drawable.msg_folders, LocaleController.getString(R.string.NovagramSectionTabs)));
         items.add(UItem.asButton(SECTION_ACCOUNT, R.drawable.msg_secret, "Аккаунт"));
         items.add(UItem.asButton(SECTION_CHAT, R.drawable.msg_message, "Чат"));
         items.add(UItem.asButton(SECTION_NETWORK, R.drawable.msg_language, "Сеть"));
         items.add(UItem.asButton(SECTION_SYNC, R.drawable.msg_link, "Синхронизация"));
-        items.add(UItem.asButton(SECTION_TOS, R.drawable.msg_warning, "Вне правил Telegram"));
+        items.add(UItem.asButton(SECTION_TOS, R.drawable.msg_policy, "Вне правил Telegram"));
         items.add(UItem.asHeader("Резервное копирование и сброс"));
         items.add(UItem.asButton(BUTTON_EXPORT_SETTINGS, R.drawable.msg_shareout, "Экспортировать настройки"));
         items.add(UItem.asButton(BUTTON_IMPORT_SETTINGS, R.drawable.msg_download, "Импортировать настройки из буфера"));
         items.add(UItem.asButton(BUTTON_RESET_SETTINGS, R.drawable.msg_reset, "Сбросить настройки NovaGram"));
-        items.add(UItem.asShadow("Экспорт в JSON-файл, импорт из буфера."));
+        items.add(UItem.asShadow("Экспорт в JSON-файл, импорт из буфера, сброс к значениям по умолчанию."));
         items.add(UItem.asHeader("О проекте"));
         items.add(UItem.asButton(BUTTON_TRUST,
                 LocaleController.getString(R.string.NovagramTrustTitle),
