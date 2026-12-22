@@ -34,7 +34,7 @@ public class NovagramOfflinePreloader {
 
     private static final int MAX_BACKGROUND_DIALOGS = 40;
     private static final long BACKGROUND_SYNC_INTERVAL_MIN_MS = 60_000L;
-    private static final long REQUEST_TIMEOUT_SECONDS = 45;
+    private static final long REQUEST_TIMEOUT_SECONDS = 20;
     private static final int MAX_CONSECUTIVE_TIMEOUTS = 3;
     /**
      * Upper bound for photos queued per chat. Each photo is ~100 KB, so an uncapped run over a
@@ -532,7 +532,9 @@ public class NovagramOfflinePreloader {
     public void startPreload(long dialogId, int account) {
         NovagramOfflineCache cache = NovagramOfflineCache.getInstance();
         if (dialogId == 0 || !cache.isChatOptedIn(dialogId)
-                || isPreloading(account, dialogId) || isE2eeDialog(account, dialogId)) {
+                || isPreloading(account, dialogId) || isE2eeDialog(account, dialogId)
+                || !ApplicationLoader.isNetworkOnline()
+                || ConnectionsManager.getInstance(account).getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
             return;
         }
         TLRPC.Dialog dialog = MessagesController.getInstance(account).dialogs_dict.get(dialogId);
@@ -916,7 +918,9 @@ public class NovagramOfflinePreloader {
 
             while (!task.cancelled.get() && task.loadedCount < task.targetCount
                     && cache.isChatOptedIn(dialogId)) {
-                if (!ApplicationLoader.isNetworkOnline()) {
+                if (!ApplicationLoader.isNetworkOnline()
+                        || ConnectionsManager.getInstance(account).getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
+                    FileLog.e("Preloader stopped: offline or disconnected dialogId=" + dialogId);
                     break;
                 }
 
