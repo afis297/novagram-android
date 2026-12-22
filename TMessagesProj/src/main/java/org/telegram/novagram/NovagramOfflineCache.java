@@ -2842,12 +2842,6 @@ public class NovagramOfflineCache {
                 if (hasDocFile) {
                     cm.docPath = df.getAbsolutePath();
                 }
-                if (cm.isSticker) {
-                    android.util.Log.i("NovagramOfflineSticker", "dlg=" + cm.dialogId + " msg=" + cm.messageId
-                            + " id=" + cm.docId + " dc=" + cm.docDc + " fn=" + cm.docFileName
-                            + " mime=" + cm.docMime + " has=" + hasDocFile + " off=" + offlineNoNet
-                            + " path=" + cm.docPath);
-                }
                 if (!hasDocFile && offlineNoNet) {
                     if (msg.message == null || msg.message.isEmpty()
                             || (cm.isSticker && msg.message.endsWith("Стикер"))) {
@@ -3102,6 +3096,12 @@ public class NovagramOfflineCache {
             stickerAttr.alt = cm.stickerEmoji != null ? cm.stickerEmoji : "";
             stickerAttr.stickerset = new TLRPC.TL_inputStickerSetEmpty();
             doc.attributes.add(stickerAttr);
+            // ChatMessageCell.java skips photoImage.setImage() for stickers when doc.thumbs is empty.
+            TLRPC.TL_photoSizeEmpty emptyThumb = new TLRPC.TL_photoSizeEmpty();
+            emptyThumb.type = "s";
+            emptyThumb.w = w;
+            emptyThumb.h = h;
+            doc.thumbs.add(emptyThumb);
         }
         if (cm.isGif) {
             doc.attributes.add(new TLRPC.TL_documentAttributeAnimated());
