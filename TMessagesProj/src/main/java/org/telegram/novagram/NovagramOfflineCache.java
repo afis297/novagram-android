@@ -2843,7 +2843,7 @@ public class NovagramOfflineCache {
                     cm.docPath = df.getAbsolutePath();
                 }
                 if (cm.isSticker) {
-                    FileLog.d("NovagramOfflineSticker: dlg=" + cm.dialogId + " msg=" + cm.messageId
+                    android.util.Log.i("NovagramOfflineSticker", "dlg=" + cm.dialogId + " msg=" + cm.messageId
                             + " id=" + cm.docId + " dc=" + cm.docDc + " fn=" + cm.docFileName
                             + " mime=" + cm.docMime + " has=" + hasDocFile + " off=" + offlineNoNet
                             + " path=" + cm.docPath);
@@ -2884,7 +2884,10 @@ public class NovagramOfflineCache {
             // One DB transaction for the whole page instead of one queue task/transaction per photo
             // or document (each page used to post 4 rows per document message separately).
             try {
-                FileLoader.getInstance(account).getFileDatabase().putPathsKeep(pathRecords);
+                FilePathDatabase db = FileLoader.getInstance(account).getFileDatabase();
+                db.putPathsKeep(pathRecords);
+                // Flush before returning so MessageObject/ImageLoader find the path on first draw.
+                db.flushWrites();
             } catch (Throwable e) {
                 FileLog.e(e);
             }
