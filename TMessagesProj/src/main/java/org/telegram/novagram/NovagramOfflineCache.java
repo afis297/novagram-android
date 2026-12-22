@@ -2832,6 +2832,12 @@ public class NovagramOfflineCache {
                 if (hasDocFile) {
                     cm.docPath = df.getAbsolutePath();
                 }
+                if (cm.isSticker) {
+                    FileLog.d("NovagramOfflineSticker: dlg=" + cm.dialogId + " msg=" + cm.messageId
+                            + " id=" + cm.docId + " dc=" + cm.docDc + " fn=" + cm.docFileName
+                            + " mime=" + cm.docMime + " has=" + hasDocFile + " off=" + offlineNoNet
+                            + " path=" + cm.docPath);
+                }
                 if (!hasDocFile && offlineNoNet) {
                     if (msg.message == null || msg.message.isEmpty()
                             || (cm.isSticker && msg.message.endsWith("Стикер"))) {
@@ -2911,12 +2917,15 @@ public class NovagramOfflineCache {
                 }
             }
         }
-        if (cm.docId != 0 && cm.isSticker) {
-            String base = (cm.docDc != 0 ? cm.docDc : 2) + "_" + cm.docId;
-            for (String ext : new String[]{".tgs", ".webm", ".webp"}) {
-                File candidate = new File(cacheDir, base + ext);
-                if (candidate.exists() && candidate.length() > 0) {
-                    return candidate;
+        if (cm.docId != 0 && cm.isSticker && cacheDir != null) {
+            int[] dcs = cm.docDc != 0 ? new int[]{cm.docDc, 1, 2, 4, 5} : new int[]{1, 2, 4, 5};
+            for (int dc : dcs) {
+                String base = dc + "_" + cm.docId;
+                for (String ext : new String[]{".tgs", ".webm", ".webp"}) {
+                    File candidate = new File(cacheDir, base + ext);
+                    if (candidate.exists() && candidate.length() > 0) {
+                        return candidate;
+                    }
                 }
             }
         }
@@ -3052,9 +3061,20 @@ public class NovagramOfflineCache {
         doc.access_hash = cm.docAccessHash;
         doc.dc_id = cm.docDc != 0 ? cm.docDc : 2;
         doc.size = cm.docSize > 0 ? cm.docSize : (hasFile ? f.length() : 0);
-        doc.mime_type = (cm.docMime != null && !cm.docMime.isEmpty())
-                ? cm.docMime
-                : (cm.isSticker ? "image/webp" : (cm.isVoice ? "audio/ogg" : "video/mp4"));
+        String lowerPath = f.getName().toLowerCase();
+        if (cm.docMime != null && !cm.docMime.isEmpty()) {
+            doc.mime_type = cm.docMime;
+        } else if (lowerPath.endsWith(".tgs")) {
+            doc.mime_type = "application/x-tgsticker";
+        } else if (lowerPath.endsWith(".webm")) {
+            doc.mime_type = "video/webm";
+        } else if (cm.isSticker || lowerPath.endsWith(".webp")) {
+            doc.mime_type = "image/webp";
+        } else if (cm.isVoice) {
+            doc.mime_type = "audio/ogg";
+        } else {
+            doc.mime_type = "video/mp4";
+        }
         doc.file_reference = cm.docReference != null ? cm.docReference : new byte[0];
 
         int w = cm.docW > 0 ? cm.docW : AndroidUtilities.dp(160);
