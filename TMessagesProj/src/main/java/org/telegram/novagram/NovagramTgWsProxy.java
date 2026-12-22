@@ -495,24 +495,35 @@ public class NovagramTgWsProxy {
         }
     }
 
+    private static volatile boolean stoppedForBackground = false;
+
+    /** Returns true once if stopForBackground() turned off the local bridge. */
+    public static boolean consumeStoppedForBackground() {
+        boolean was = stoppedForBackground;
+        stoppedForBackground = false;
+        return was;
+    }
+
     /** Stops the local bridge in background and turns the Telegram proxy off so it does not retry a dead port. */
     public static void stopForBackground() {
         if (!NovagramConfig.tgWsProxyEnabled) {
             return;
         }
-        int port = NovagramConfig.tgWsProxyPort > 0 ? NovagramConfig.tgWsProxyPort : 1080;
         try {
             NovagramOfflinePreloader.getInstance().cancelBackgroundPreloads();
         } catch (Throwable ignored) {
         }
-        getInstance().stop();
         SharedConfig.ProxyInfo current = SharedConfig.currentProxy;
-        if (current != null && "127.0.0.1".equals(current.settings.getAddress())
-                && current.settings.getPort() == port) {
+        boolean usingLocal = isLocalProxy(current);
+        getInstance().stop();
+        if (usingLocal && SharedConfig.isProxyEnabled()) {
+            stoppedForBackground = true;
             MessagesController.getGlobalMainSettings().edit().putBoolean("proxy_enabled", false).apply();
             ConnectionsManager.setProxySettings(false, null);
+            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+        } else {
+            stoppedForBackground = false;
         }
-        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
     }
 
     public synchronized void restart() {
@@ -585,6 +596,7 @@ public class NovagramTgWsProxy {
     }
 
     public static boolean applyProxyToTelegram(boolean enable) {
+        stoppedForBackground = false;
         int port = NovagramConfig.tgWsProxyPort > 0 ? NovagramConfig.tgWsProxyPort : 1080;
         if (enable) {
             getInstance().start();
@@ -623,9 +635,7 @@ public class NovagramTgWsProxy {
             ConnectionsManager.setProxySettings(true, info.settings);
         } else {
             getInstance().stop();
-            if (SharedConfig.currentProxy != null
-                    && "127.0.0.1".equals(SharedConfig.currentProxy.settings.getAddress())
-                    && SharedConfig.currentProxy.settings.getPort() == port) {
+            if (isLocalProxy(SharedConfig.currentProxy)) {
                 MessagesController.getGlobalMainSettings().edit().putBoolean("proxy_enabled", false).commit();
                 ConnectionsManager.setProxySettings(false, null);
             }

@@ -1800,87 +1800,103 @@ public class NovagramOfflineCache {
                 MessagesController controller = MessagesController.getInstance(account);
                 for (Long dialogIdObj : dialogIds) {
                     long dialogId = dialogIdObj;
-                    // Hold the cache monitor for the whole read-modify-write so a coalesced live
-                    // save flushed concurrently cannot overwrite the repaired names.
+                    // Read a snapshot and resolve missing sender names (including synchronous SQLite
+                    // lookups) outside the global cache monitor so UI chat opens are never stalled.
+                    List<CachedMessage> snapshot = getCachedMessages(account, dialogId);
+                    if (snapshot.isEmpty()) {
+                        continue;
+                    }
+                    Map<Long, String> memNames = new HashMap<>();
+                    Set<Long> memDeletedIds = new HashSet<>();
+                    Set<Long> missingUserIds = new HashSet<>();
+                    Set<Long> missingChatIds = new HashSet<>();
+                    boolean hasMissingZeroFrom = false;
+                    for (int i = 0; i < snapshot.size(); i++) {
+                        CachedMessage cm = snapshot.get(i);
+                        if (cm == null) {
+                            continue;
+                        }
+                        if (cm.fromId == 0) {
+                            if (isMissingSenderName(cm.senderName)) {
+                                hasMissingZeroFrom = true;
+                            }
+                            continue;
+                        }
+                        long fromId = cm.fromId;
+                        if (fromId > 0) {
+                            TLRPC.User memUser = controller.getUser(fromId);
+                            if (memUser != null) {
+                                if (UserObject.isDeleted(memUser)) {
+                                    memDeletedIds.add(fromId);
+                                    continue;
+                                }
+                                if (isPlaceholderUser(memUser)) {
+                                    missingUserIds.add(fromId);
+                                    continue;
+                                }
+                                String name = UserObject.getUserName(memUser);
+                                if (!isMissingSenderName(name)) {
+                                    memNames.put(fromId, name);
+                                }
+                                continue;
+                            }
+                            if (isMissingSenderName(cm.senderName)) {
+                                missingUserIds.add(fromId);
+                            }
+                        } else {
+                            TLRPC.Chat memChat = controller.getChat(-fromId);
+                            if (memChat != null && !isMissingSenderName(memChat.title)) {
+                                memNames.put(fromId, memChat.title);
+                            } else if (isMissingSenderName(cm.senderName)) {
+                                missingChatIds.add(-fromId);
+                            }
+                        }
+                    }
+                    Map<Long, String> dbNames = new HashMap<>();
+                    Set<Long> dbDeletedIds = new HashSet<>();
+                    if (!missingUserIds.isEmpty()) {
+                        try {
+                            ArrayList<TLRPC.User> users = MessagesStorage.getInstance(account)
+                                    .getUsersFromDatabaseSync(new ArrayList<>(missingUserIds));
+                            for (int i = 0; i < users.size(); i++) {
+                                TLRPC.User user = users.get(i);
+                                if (user == null || user.id == 0) continue;
+                                if (UserObject.isDeleted(user)) {
+                                    dbDeletedIds.add(user.id);
+                                    continue;
+                                }
+                                String name = UserObject.getUserName(user);
+                                if (!isMissingSenderName(name)) {
+                                    dbNames.put(user.id, name);
+                                }
+                            }
+                        } catch (Throwable e) {
+                            FileLog.e(e);
+                        }
+                    }
+                    if (!missingChatIds.isEmpty()) {
+                        try {
+                            ArrayList<TLRPC.Chat> chats = MessagesStorage.getInstance(account)
+                                    .getChatsFromDatabaseSync(new ArrayList<>(missingChatIds));
+                            for (int i = 0; i < chats.size(); i++) {
+                                TLRPC.Chat chat = chats.get(i);
+                                if (chat != null && chat.id != 0 && !isMissingSenderName(chat.title)) {
+                                    dbNames.put(-chat.id, chat.title);
+                                }
+                            }
+                        } catch (Throwable e) {
+                            FileLog.e(e);
+                        }
+                    }
+                    if (!hasMissingZeroFrom && memNames.isEmpty() && dbNames.isEmpty()
+                            && memDeletedIds.isEmpty() && dbDeletedIds.isEmpty()) {
+                        continue;
+                    }
+                    // Re-read and commit under the monitor so a concurrent save is never overwritten.
                     synchronized (this) {
                         List<CachedMessage> list = getCachedMessages(account, dialogId);
                         if (list.isEmpty()) {
                             continue;
-                        }
-                        Map<Long, String> memNames = new HashMap<>();
-                        Set<Long> memDeletedIds = new HashSet<>();
-                        Set<Long> missingUserIds = new HashSet<>();
-                        Set<Long> missingChatIds = new HashSet<>();
-                        for (int i = 0; i < list.size(); i++) {
-                            CachedMessage cm = list.get(i);
-                            if (cm == null || cm.fromId == 0) {
-                                continue;
-                            }
-                            long fromId = cm.fromId;
-                            if (fromId > 0) {
-                                TLRPC.User memUser = controller.getUser(fromId);
-                                if (memUser != null) {
-                                    if (UserObject.isDeleted(memUser)) {
-                                        memDeletedIds.add(fromId);
-                                        continue;
-                                    }
-                                    if (isPlaceholderUser(memUser)) {
-                                        missingUserIds.add(fromId);
-                                        continue;
-                                    }
-                                    String name = UserObject.getUserName(memUser);
-                                    if (!isMissingSenderName(name)) {
-                                        memNames.put(fromId, name);
-                                    }
-                                    continue;
-                                }
-                                if (isMissingSenderName(cm.senderName)) {
-                                    missingUserIds.add(fromId);
-                                }
-                            } else {
-                                TLRPC.Chat memChat = controller.getChat(-fromId);
-                                if (memChat != null && !isMissingSenderName(memChat.title)) {
-                                    memNames.put(fromId, memChat.title);
-                                } else if (isMissingSenderName(cm.senderName)) {
-                                    missingChatIds.add(-fromId);
-                                }
-                            }
-                        }
-                        Map<Long, String> dbNames = new HashMap<>();
-                        Set<Long> dbDeletedIds = new HashSet<>();
-                        if (!missingUserIds.isEmpty()) {
-                            try {
-                                ArrayList<TLRPC.User> users = MessagesStorage.getInstance(account)
-                                        .getUsersFromDatabaseSync(new ArrayList<>(missingUserIds));
-                                for (int i = 0; i < users.size(); i++) {
-                                    TLRPC.User user = users.get(i);
-                                    if (user == null || user.id == 0) continue;
-                                    if (UserObject.isDeleted(user)) {
-                                        dbDeletedIds.add(user.id);
-                                        continue;
-                                    }
-                                    String name = UserObject.getUserName(user);
-                                    if (!isMissingSenderName(name)) {
-                                        dbNames.put(user.id, name);
-                                    }
-                                }
-                            } catch (Throwable e) {
-                                FileLog.e(e);
-                            }
-                        }
-                        if (!missingChatIds.isEmpty()) {
-                            try {
-                                ArrayList<TLRPC.Chat> chats = MessagesStorage.getInstance(account)
-                                        .getChatsFromDatabaseSync(new ArrayList<>(missingChatIds));
-                                for (int i = 0; i < chats.size(); i++) {
-                                    TLRPC.Chat chat = chats.get(i);
-                                    if (chat != null && chat.id != 0 && !isMissingSenderName(chat.title)) {
-                                        dbNames.put(-chat.id, chat.title);
-                                    }
-                                }
-                            } catch (Throwable e) {
-                                FileLog.e(e);
-                            }
                         }
                         boolean changed = false;
                         for (int i = 0; i < list.size(); i++) {

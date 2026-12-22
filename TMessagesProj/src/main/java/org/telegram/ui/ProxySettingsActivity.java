@@ -237,6 +237,11 @@ public class ProxySettingsActivity extends BaseFragment {
                     if (addingNewProxy) {
                         SharedConfig.addProxy(currentProxyInfo);
                         SharedConfig.currentProxy = currentProxyInfo;
+                        if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
+                                && !org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(currentProxyInfo)) {
+                            org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(false);
+                            org.telegram.novagram.NovagramTgWsProxy.getInstance().stop();
+                        }
                         editor.putBoolean("proxy_enabled", true);
                         enabled = true;
                     } else {

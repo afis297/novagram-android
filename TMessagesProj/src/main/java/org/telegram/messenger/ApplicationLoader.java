@@ -387,16 +387,19 @@ public class ApplicationLoader extends Application {
                 if (wasInBackground) {
                     ensureCurrentNetworkGet(true);
                     SimBindController.onAppForeground();
-                    if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled && org.telegram.novagram.NovagramConfig.tgWsStopInBg) {
+                    if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
+                            && org.telegram.novagram.NovagramConfig.tgWsStopInBg
+                            && org.telegram.novagram.NovagramTgWsProxy.consumeStoppedForBackground()
+                            && org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(org.telegram.messenger.SharedConfig.currentProxy)) {
                         org.telegram.novagram.NovagramTgWsProxy.applyProxyToTelegram(true);
                     } else {
                         org.telegram.novagram.NovagramTgWsProxy.autoEnableIfBlockedBeforeLogin();
                     }
                 } else if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
-                        && org.telegram.novagram.NovagramConfig.tgWsStopInBg
-                        && (!org.telegram.novagram.NovagramTgWsProxy.getInstance().isRunning()
-                            || !org.telegram.messenger.SharedConfig.isProxyEnabled())) {
-                    org.telegram.novagram.NovagramTgWsProxy.applyProxyToTelegram(true);
+                        && org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(org.telegram.messenger.SharedConfig.currentProxy)
+                        && org.telegram.messenger.SharedConfig.isProxyEnabled()
+                        && !org.telegram.novagram.NovagramTgWsProxy.getInstance().isRunning()) {
+                    org.telegram.novagram.NovagramTgWsProxy.getInstance().start();
                 }
             }
 
