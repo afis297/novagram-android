@@ -12426,7 +12426,7 @@
     <string name="NovagramManageFolders">Manage folders</string>
     <string name="NovagramHideFolderTab">Hide tab</string>
     <string name="NovagramShowFolderTab">Show tab</string>
-    <string name="NovagramDisableLiquidGlass">Liquid Glass / blur</string>
+    <string name="NovagramDisableLiquidGlass">Disable Liquid Glass and blur</string>
     <string name="NovagramDisableLiquidGlassInfo">Disables blur and Liquid Glass effects, falling back to solid theme backgrounds.</string>
     <string name="NovagramDisableAnimations">Disable animations</string>
     <string name="NovagramDisableAnimationsInfo">Disables Gooey, launch, reaction and premium sticker animations.</string>

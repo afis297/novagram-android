@@ -447,7 +447,7 @@
     <string name="NovagramDeletedFullscreen">На весь экран</string>
     <!-- NovaGram tg-ws-proxy status -->
     <string name="NovagramTgWsStatusTitle">Статус tg-ws-proxy</string>
-    <string name="NovagramTgWsStatusRunning">Состояние: работает на 127.0.0.1:%1$d, uptime %2$s</string>
+    <string name="NovagramTgWsStatusRunning">Состояние: работает на 127.0.0.1:%1$d, время работы %2$s</string>
     <string name="NovagramTgWsStatusStopped">Состояние: остановлен</string>
     <string name="NovagramTgWsStatusConnections">Соединения: активных %1$d (пик %2$d), принято %3$d, успешно %4$d, ошибок %5$d</string>
     <string name="NovagramTgWsStatusTraffic">Трафик: ↑ %1$s, ↓ %2$s</string>
@@ -476,7 +476,7 @@
     <string name="NovagramTabSettings">Настройки</string>
     <string name="NovagramTabCalls">Звонки</string>
     <string name="NovagramTabProfile">Профиль</string>
-    <string name="NovagramTabChatsAlways">всегда включена</string>
+    <string name="NovagramTabChatsAlways">Всегда включена</string>
     <string name="NovagramTabShown">Включена</string>
     <string name="NovagramTabHidden">Скрыта</string>
     <string name="NovagramTabShow">Показать вкладку</string>
@@ -490,7 +490,7 @@
     <string name="NovagramManageFolders">Управление папками</string>
     <string name="NovagramHideFolderTab">Скрыть вкладку</string>
     <string name="NovagramShowFolderTab">Показать вкладку</string>
-    <string name="NovagramDisableLiquidGlass">Liquid Glass / размытие</string>
+    <string name="NovagramDisableLiquidGlass">Отключить Liquid Glass и размытие</string>
     <string name="NovagramDisableLiquidGlassInfo">Отключает размытие и эффекты Liquid Glass, оставляя сплошные цвета темы.</string>
     <string name="NovagramDisableAnimations">Отключить анимации</string>
     <string name="NovagramDisableAnimationsInfo">Отключает анимации Gooey, запуска, реакций и премиум-стикеров.</string>
