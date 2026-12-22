@@ -3205,6 +3205,13 @@ public class ImageLoader {
                             } else if (cacheType == 2) {
                                 cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url + ".enc");
                             }
+                            if (!cacheFileExists && imageLocation.document != null && !TextUtils.isEmpty(imageLocation.document.localPath)) {
+                                File localDoc = new File(imageLocation.document.localPath);
+                                if (localDoc.exists() && localDoc.length() > 0) {
+                                    cacheFile = localDoc;
+                                    cacheFileExists = true;
+                                }
+                            }
                             if (imageLocation.document != null) {
                                 if (imageLocation.document instanceof DocumentObject.ThemeDocument) {
                                     DocumentObject.ThemeDocument themeDocument = (DocumentObject.ThemeDocument) imageLocation.document;

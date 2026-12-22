@@ -3132,6 +3132,9 @@ public class NovagramOfflineCache {
 
         if (hasFile) {
             doc.localPath = f.getAbsolutePath();
+            TLRPC.TL_documentAttributeFilename fnAttr = new TLRPC.TL_documentAttributeFilename();
+            fnAttr.file_name = f.getName();
+            doc.attributes.add(fnAttr);
             if (pathRecords != null) {
                 appendCachedDocumentPaths(pathRecords, doc.id, doc.dc_id, doc.localPath);
             }
