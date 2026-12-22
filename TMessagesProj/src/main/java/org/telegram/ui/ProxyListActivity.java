@@ -483,11 +483,13 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 editor.commit();
 
                 ConnectionsManager.setProxySettings(useProxySettings, SharedConfig.currentProxy.settings);
-                if (!useProxySettings
-                        && org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
-                        && org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(SharedConfig.currentProxy)) {
-                    org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(false);
-                    org.telegram.novagram.NovagramTgWsProxy.getInstance().stop();
+                if (org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(SharedConfig.currentProxy)) {
+                    org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(useProxySettings);
+                    if (useProxySettings) {
+                        org.telegram.novagram.NovagramTgWsProxy.getInstance().start();
+                    } else {
+                        org.telegram.novagram.NovagramTgWsProxy.getInstance().stop();
+                    }
                 }
                 NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
@@ -519,8 +521,10 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 editor.putBoolean("proxy_enabled", useProxySettings);
                 editor.commit();
                 SharedConfig.currentProxy = info;
-                if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
-                        && !org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(info)) {
+                if (org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(info)) {
+                    org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(true);
+                    org.telegram.novagram.NovagramTgWsProxy.getInstance().start();
+                } else if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled) {
                     org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(false);
                     org.telegram.novagram.NovagramTgWsProxy.getInstance().stop();
                 }
