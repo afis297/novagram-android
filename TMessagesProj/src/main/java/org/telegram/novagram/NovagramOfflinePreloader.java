@@ -1166,6 +1166,10 @@ public class NovagramOfflinePreloader {
                 }
 
                 // Batch-save all messages in memory with a single disk write
+                if (task.cancelled.get() || !cache.isChatOptedIn(dialogId)) {
+                    task.cancelled.set(true);
+                    return;
+                }
                 cache.saveMessages(account, dialogId, batchList);
                 task.loadedCount += res.messages.size();
                 if (!task.cancelled.get() && task.loadedCount >= task.targetCount && topFetchedId > 0) {

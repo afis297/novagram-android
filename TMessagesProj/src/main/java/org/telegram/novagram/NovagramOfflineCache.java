@@ -446,11 +446,15 @@ public class NovagramOfflineCache {
     }
 
     private synchronized void saveSettings() {
+        saveSettings(false);
+    }
+
+    private synchronized void saveSettings(boolean syncCommit) {
         Set<String> exSet = new HashSet<>();
         for (Long id : excludedChats) {
             exSet.add(String.valueOf(id));
         }
-        getPrefs().edit()
+        android.content.SharedPreferences.Editor editor = getPrefs().edit()
                 .putStringSet(KEY_EXCLUDED_CHATS, exSet)
                 .putBoolean(KEY_ONLY_WIFI, onlyWifi)
                 .putBoolean(KEY_LOAD_PHOTOS, loadPhotos)
@@ -461,8 +465,12 @@ public class NovagramOfflineCache {
                 .putInt(KEY_BACKGROUND_SYNC_INTERVAL, backgroundSyncIntervalMinutes)
                 .putInt(KEY_MANUAL_PARALLEL_CHATS, manualParallelChats)
                 .putInt(KEY_VIDEO_MAX_SIZE_MB, videoMaxSizeMb)
-                .putBoolean(KEY_DIAGNOSTIC_LOGS, diagnosticLogs)
-                .apply();
+                .putBoolean(KEY_DIAGNOSTIC_LOGS, diagnosticLogs);
+        if (syncCommit) {
+            editor.commit();
+        } else {
+            editor.apply();
+        }
     }
 
     private static int clampInt(int value, int min, int max) {
@@ -696,9 +704,11 @@ public class NovagramOfflineCache {
             excludedChats.remove(dialogId);
         } else {
             excludedChats.add(dialogId);
-            deleteChatCache(dialogId);
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                deleteChatCache(a, dialogId);
+            }
         }
-        saveSettings();
+        saveSettings(true);
     }
 
     public int getLastSyncedMessageId(int account, long dialogId) {
