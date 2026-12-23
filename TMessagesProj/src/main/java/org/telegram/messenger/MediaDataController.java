@@ -1165,7 +1165,20 @@ public class MediaDataController extends BaseController {
             recentGifs.add(0, document);
         }
         boolean unlimitedGif = org.telegram.novagram.NovagramConfig.unlimitedSavedGifs;
-        if (!unlimitedGif && ((recentGifs.size() > getMessagesController().config.savedGifsLimitDefault.get() && !UserConfig.getInstance(currentAccount).isPremium()) || recentGifs.size() > getMessagesController().config.savedGifsLimitPremium.get())) {
+        final int tgGifLimit = UserConfig.getInstance(currentAccount).isPremium()
+                ? getMessagesController().config.savedGifsLimitPremium.get()
+                : getMessagesController().config.savedGifsLimitDefault.get();
+        if (unlimitedGif && !found && recentGifs.size() > tgGifLimit) {
+            final int totalGifs = recentGifs.size();
+            AndroidUtilities.runOnUIThread(() -> {
+                NotificationCenter.getGlobalInstance().postNotificationName(
+                        NotificationCenter.showBulletin,
+                        Bulletin.TYPE_ERROR_SUBTITLE,
+                        "Сверх лимита Telegram",
+                        "GIF: " + totalGifs + " (лимит TG: " + tgGifLimit + ")");
+            });
+        }
+        if (!unlimitedGif && recentGifs.size() > tgGifLimit) {
             TLRPC.Document old = recentGifs.remove(recentGifs.size() - 1);
             getMessagesStorage().getStorageQueue().postRunnable(() -> {
                 try {
@@ -3653,6 +3666,16 @@ public class MediaDataController extends BaseController {
                 }
                 loadStickers(type, false, false, true, p -> {
                     markSetInstalling(stickerSet.id, false);
+                    if (type == TYPE_IMAGE && toggle == 2) {
+                        final int totalSets = stickerSets[type].size();
+                        if (totalSets > 200) {
+                            NotificationCenter.getGlobalInstance().postNotificationName(
+                                    NotificationCenter.showBulletin,
+                                    Bulletin.TYPE_ERROR_SUBTITLE,
+                                    "Сверх лимита Telegram",
+                                    "Паков стикеров: " + totalSets + " (лимит TG: 200)");
+                        }
+                    }
                 });
                 if (error == null && showTooltip) {
                     if (bulletinContainer != null) {
