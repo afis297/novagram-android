@@ -2903,6 +2903,11 @@ public class NovagramOfflineCache {
                     }
                 }
             }
+            if (msg.media == null && (msg.message == null || msg.message.trim().isEmpty())) {
+                // Prevent ChatMessageCell from collapsing the bubble to the sender-name row and
+                // drawing the timestamp directly on top of the name / rank badge.
+                msg.message = "(медиа не сохранено)";
+            }
             res.messages.add(msg);
         }
         if (!pathRecords.isEmpty()) {

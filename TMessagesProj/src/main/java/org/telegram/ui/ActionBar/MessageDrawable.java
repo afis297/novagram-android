@@ -832,12 +832,15 @@ public class MessageDrawable extends Drawable {
             }
         }
         if (org.telegram.novagram.NovagramConfig.removeMessageTail) {
-            // Keep the full bubble bounds: insetting here clipped the first and last characters.
+            // Match the normal body inset on the tail side (dp(8)) so messages with and without
+            // tails share the exact same vertical edge.
             path.rewind();
+            int leftInset = (!isOut && currentType != TYPE_MEDIA) ? dp(8) : padding;
+            int rightInset = (isOut && currentType != TYPE_MEDIA) ? dp(8) : padding;
             AndroidUtilities.rectTmp.set(
-                    bounds.left + padding,
+                    bounds.left + leftInset,
                     bounds.top + padding,
-                    bounds.right - padding,
+                    bounds.right - rightInset,
                     bounds.bottom - padding);
             path.addRoundRect(AndroidUtilities.rectTmp, rad, rad, Path.Direction.CW);
         }
