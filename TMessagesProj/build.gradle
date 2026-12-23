@@ -193,6 +193,13 @@ android {
             }
         }
 
+        // Credentials live in local.properties (gitignored), -P flags, or env vars (CI Secrets).
+        // Defaults fall back to Telegram's official public test-only credentials.
+        def tgAppId = rootProject.ext.novagramProp('TELEGRAM_APP_ID') ?: '17349'
+        def tgAppHash = rootProject.ext.novagramProp('TELEGRAM_APP_HASH') ?: '344583e4ff741c16567bb344f97b7752'
+        buildConfigField "int", "TELEGRAM_APP_ID", "${tgAppId}"
+        buildConfigField "String", "TELEGRAM_APP_HASH", "\"${tgAppHash}\""
+
         externalNativeBuild {
             cmake {
                 version '3.22.1'

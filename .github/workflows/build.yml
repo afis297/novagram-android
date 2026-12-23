@@ -63,6 +63,9 @@ jobs:
 
       - name: Build debug APK (test / nightly)
         if: env.IS_RELEASE != 'true'
+        env:
+          TELEGRAM_APP_ID: ${{ secrets.TELEGRAM_APP_ID }}
+          TELEGRAM_APP_HASH: ${{ secrets.TELEGRAM_APP_HASH }}
         run: |
           chmod +x gradlew
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatDebug --no-daemon
@@ -90,10 +93,13 @@ jobs:
       - name: Build signed release APK
         if: env.IS_RELEASE == 'true'
         env:
+          TELEGRAM_APP_ID: ${{ secrets.TELEGRAM_APP_ID }}
+          TELEGRAM_APP_HASH: ${{ secrets.TELEGRAM_APP_HASH }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
+          test -n "$TELEGRAM_APP_ID" && test -n "$TELEGRAM_APP_HASH" || (echo "Missing TELEGRAM_APP_ID / TELEGRAM_APP_HASH secrets" && exit 1)
           chmod +x gradlew
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone --no-daemon
           mkdir -p dist

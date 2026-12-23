@@ -26,6 +26,7 @@ def signingProp = { String name ->
     def v = rootProject.findProperty(name) ?: localProps.getProperty(name) ?: System.getenv(name)
     return v != null && v.toString().trim() ? v.toString().trim() : null
 }
+ext.novagramProp = signingProp
 ext.applyNovagramSigning = { signingConfigs, File defaultStoreFile ->
     def storePath = signingProp('RELEASE_KEYSTORE_FILE')
     def storeFileCandidate = storePath ? rootProject.file(storePath) : defaultStoreFile

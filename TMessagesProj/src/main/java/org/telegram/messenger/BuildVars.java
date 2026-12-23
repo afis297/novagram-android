@@ -29,8 +29,8 @@ public class BuildVars {
     public static boolean NOVAGRAM_GIT_DIRTY = BuildConfig.NOVAGRAM_GIT_DIRTY;
     public static long NOVAGRAM_BUILD_TIME = BuildConfig.NOVAGRAM_BUILD_TIME;
 
-    public static int APP_ID = 17349;
-    public static String APP_HASH = "344583e4ff741c16567bb344f97b7752";
+    public static int APP_ID = BuildConfig.TELEGRAM_APP_ID;
+    public static String APP_HASH = BuildConfig.TELEGRAM_APP_HASH;
 
     // SafetyNet key for Google Identity SDK, set it to empty to disable
     public static String SAFETYNET_KEY = "AIzaSyDqt8P-7F7CPCseMkOiVRgb1LY8RN1bvH8";
