@@ -237,11 +237,6 @@ public class ProxySettingsActivity extends BaseFragment {
                     if (addingNewProxy) {
                         SharedConfig.addProxy(currentProxyInfo);
                         SharedConfig.currentProxy = currentProxyInfo;
-                        if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
-                                && !org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(currentProxyInfo)) {
-                            org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(false);
-                            org.telegram.novagram.NovagramTgWsProxy.getInstance().stop();
-                        }
                         editor.putBoolean("proxy_enabled", true);
                         enabled = true;
                     } else {
@@ -249,6 +244,12 @@ public class ProxySettingsActivity extends BaseFragment {
                         SharedConfig.saveProxyList();
                     }
                     if (addingNewProxy || SharedConfig.currentProxy == currentProxyInfo) {
+                        if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled
+                                && !org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(currentProxyInfo)) {
+                            org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(false);
+                            org.telegram.messenger.Utilities.globalQueue.postRunnable(() ->
+                                    org.telegram.novagram.NovagramTgWsProxy.getInstance().stop());
+                        }
                         currentProxyInfo.settings.toSharedPreferences(editor);
                         ConnectionsManager.setProxySettings(enabled, currentProxyInfo.settings);
                     }

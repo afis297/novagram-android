@@ -495,12 +495,17 @@ public class NovagramTgWsProxy {
         }
     }
 
+    private static final String PREF_STOPPED_FOR_BG = "tg_ws_stopped_bg";
     private static volatile boolean stoppedForBackground = false;
 
     /** Returns true once if stopForBackground() turned off the local bridge. */
     public static boolean consumeStoppedForBackground() {
-        boolean was = stoppedForBackground;
+        android.content.SharedPreferences prefs = MessagesController.getGlobalMainSettings();
+        boolean was = stoppedForBackground || prefs.getBoolean(PREF_STOPPED_FOR_BG, false);
         stoppedForBackground = false;
+        if (was) {
+            prefs.edit().remove(PREF_STOPPED_FOR_BG).apply();
+        }
         return was;
     }
 
@@ -518,11 +523,15 @@ public class NovagramTgWsProxy {
         getInstance().stop();
         if (usingLocal && SharedConfig.isProxyEnabled()) {
             stoppedForBackground = true;
-            MessagesController.getGlobalMainSettings().edit().putBoolean("proxy_enabled", false).apply();
+            MessagesController.getGlobalMainSettings().edit()
+                    .putBoolean(PREF_STOPPED_FOR_BG, true)
+                    .putBoolean("proxy_enabled", false)
+                    .apply();
             ConnectionsManager.setProxySettings(false, null);
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
         } else {
             stoppedForBackground = false;
+            MessagesController.getGlobalMainSettings().edit().remove(PREF_STOPPED_FOR_BG).apply();
         }
     }
 
@@ -1456,9 +1465,15 @@ public class NovagramTgWsProxy {
                     if (!TextUtils.isEmpty(k)) {
                         long until = System.currentTimeMillis();
                         if (discCf) {
+                            if (cfDomainFailedUntil.size() > 128) {
+                                pruneExpiredCooldowns(cfDomainFailedUntil, until);
+                            }
                             cfDomainFailedUntil.put(k, until + CF_DOMAIN_FAILURE_COOLDOWN_MS);
                             lastGoodCfDomainByDc.remove(cacheKey, discHost);
                         } else {
+                            if (wsHostFailedUntil.size() > 128) {
+                                pruneExpiredCooldowns(wsHostFailedUntil, until);
+                            }
                             wsHostFailedUntil.put(k, until + DIRECT_HOST_FAILURE_COOLDOWN_MS);
                             lastGoodHostByDc.remove(cacheKey, discHost);
                         }

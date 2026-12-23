@@ -1306,7 +1306,9 @@ public class NovagramOfflinePreloader {
                 }
                 latch.countDown();
             });
-            task.requestToken = token;
+            if (latch.getCount() > 0) {
+                task.requestToken = token;
+            }
             if (!latch.await(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 int timedOut = task.requestToken;
                 task.requestToken = 0;

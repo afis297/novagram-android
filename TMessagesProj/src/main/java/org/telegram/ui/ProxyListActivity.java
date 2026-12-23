@@ -482,14 +482,16 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 editor.putBoolean("proxy_enabled", useProxySettings);
                 editor.commit();
 
-                ConnectionsManager.setProxySettings(useProxySettings, SharedConfig.currentProxy.settings);
                 if (org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(SharedConfig.currentProxy)) {
                     org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(useProxySettings);
                     if (useProxySettings) {
                         org.telegram.novagram.NovagramTgWsProxy.getInstance().start();
-                    } else {
-                        org.telegram.novagram.NovagramTgWsProxy.getInstance().stop();
                     }
+                }
+                ConnectionsManager.setProxySettings(useProxySettings, SharedConfig.currentProxy.settings);
+                if (!useProxySettings && org.telegram.novagram.NovagramTgWsProxy.isLocalProxy(SharedConfig.currentProxy)) {
+                    org.telegram.messenger.Utilities.globalQueue.postRunnable(() ->
+                            org.telegram.novagram.NovagramTgWsProxy.getInstance().stop());
                 }
                 NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
@@ -526,7 +528,8 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                     org.telegram.novagram.NovagramTgWsProxy.getInstance().start();
                 } else if (org.telegram.novagram.NovagramConfig.tgWsProxyEnabled) {
                     org.telegram.novagram.NovagramConfig.setTgWsProxyEnabled(false);
-                    org.telegram.novagram.NovagramTgWsProxy.getInstance().stop();
+                    org.telegram.messenger.Utilities.globalQueue.postRunnable(() ->
+                            org.telegram.novagram.NovagramTgWsProxy.getInstance().stop());
                 }
                 for (int a = proxyStartRow; a < proxyEndRow; a++) {
                     RecyclerListView.Holder holder = (RecyclerListView.Holder) listView.findViewHolderForAdapterPosition(a);

@@ -1163,13 +1163,26 @@ public class NovagramOfflineCache {
             Integer idx = existingIndices.get(cm.messageId);
             if (idx != null) {
                 CachedMessage old = list.get(idx);
-                if (old != null && old.deleted && !cm.deleted) {
-                    cm.deleted = true;
-                    if ((cm.docPath == null || cm.docPath.isEmpty()) && old.docPath != null) {
+                if (old != null) {
+                    if (old.deleted && !cm.deleted) {
+                        cm.deleted = true;
+                    }
+                    if ((cm.docPath == null || cm.docPath.isEmpty()) && old.docPath != null && !old.docPath.isEmpty()) {
                         cm.docPath = old.docPath;
                     }
-                    if ((cm.photoPath == null || cm.photoPath.isEmpty()) && old.photoPath != null) {
+                    if ((cm.photoPath == null || cm.photoPath.isEmpty()) && old.photoPath != null && !old.photoPath.isEmpty()) {
                         cm.photoPath = old.photoPath;
+                    }
+                    if (cm.photoId == 0 && old.photoId != 0) {
+                        cm.photoId = old.photoId;
+                        cm.photoAccessHash = old.photoAccessHash;
+                        cm.photoDc = old.photoDc;
+                        cm.photoReference = old.photoReference;
+                        cm.photoW = old.photoW;
+                        cm.photoH = old.photoH;
+                    }
+                    if ((cm.postAuthor == null || cm.postAuthor.isEmpty()) && old.postAuthor != null && !old.postAuthor.isEmpty()) {
+                        cm.postAuthor = old.postAuthor;
                     }
                 }
                 list.set(idx, cm);
@@ -2482,9 +2495,11 @@ public class NovagramOfflineCache {
 
     public TLRPC.messages_Messages getCachedMessagesAsTL(int account, long dialogId, int maxId, int count, int loadType, int readMax, long threadMessageId, int offsetDate) {
         SyntheticMessages res = new SyntheticMessages();
-        // Offline reads made earlier may not have reached SQLite yet; respect the persisted pending
-        // read marker so unread flags and LOAD_FROM_UNREAD use the actual local read boundary.
-        readMax = Math.max(readMax, getPendingReadMax(account, dialogId));
+        // Offline reads made earlier are tracked per dialog; do not apply the dialog-wide marker
+        // when opening a specific forum topic (each topic has its own read_inbox_max_id).
+        if (threadMessageId == 0) {
+            readMax = Math.max(readMax, getPendingReadMax(account, dialogId));
+        }
         List<CachedMessage> list = getCachedMessages(account, dialogId);
         if (threadMessageId > 0) {
             int tid = (int) threadMessageId;

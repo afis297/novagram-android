@@ -10605,8 +10605,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     if (isTopic && threadMessageId > 0 && dialogId < 0) {
                         TLRPC.TL_forumTopic topic0 = getTopicsController().findTopic(-dialogId, threadMessageId);
                         if (topic0 != null && topic0.read_inbox_max_id > 0) {
-                            rm0 = Math.max(topic0.read_inbox_max_id,
-                                    org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId));
+                            rm0 = topic0.read_inbox_max_id;
                         }
                     }
                     TLRPC.messages_Messages offlineRes = org.telegram.novagram.NovagramOfflineCache.getInstance().getCachedMessagesAsTL(currentAccount, dialogId, max_id, count, load_type, rm0, isTopic ? threadMessageId : 0, offset_date);
@@ -10690,8 +10689,7 @@ public class MessagesController extends BaseController implements NotificationCe
             if (isTopic && threadMessageId > 0 && dialogId < 0) {
                 TLRPC.TL_forumTopic topic1 = getTopicsController().findTopic(-dialogId, threadMessageId);
                 if (topic1 != null && topic1.read_inbox_max_id > 0) {
-                    rm1 = Math.max(topic1.read_inbox_max_id,
-                            org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId));
+                    rm1 = topic1.read_inbox_max_id;
                 }
             }
             TLRPC.messages_Messages offlineRes = org.telegram.novagram.NovagramOfflineCache.getInstance().getCachedMessagesAsTL(currentAccount, dialogId, fallbackMaxId, remainingCount, load_type, rm1, isTopic ? threadMessageId : 0, offset_date);
@@ -10735,8 +10733,8 @@ public class MessagesController extends BaseController implements NotificationCe
         // cache: it never sets forwardEndReached and keeps the "loading down" spinner forever.
         final boolean uiIsCache = isCache && !synthetic && !usedOfflineFallback;
         final int pendingReadMaxForResult = org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId);
-        if (synthetic || usedOfflineFallback) {
-            int offlineReadForMap = Math.max(pendingReadMaxForResult, getOfflineReadMaxBase(dialogId, threadMessageId, isTopic));
+        if (!isTopic && (synthetic || usedOfflineFallback)) {
+            int offlineReadForMap = Math.max(pendingReadMaxForResult, getOfflineReadMaxBase(dialogId, threadMessageId, false));
             if (offlineReadForMap > 0) {
                 Integer currentRead = dialogs_read_inbox_max.get(dialogId);
                 if (currentRead == null || currentRead < offlineReadForMap) {
