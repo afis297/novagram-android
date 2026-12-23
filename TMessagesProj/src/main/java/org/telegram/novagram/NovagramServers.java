@@ -146,42 +146,47 @@ public class NovagramServers {
 
     // --- Custom server persistence ---
 
+    private static final Object customServersLock = new Object();
     private static volatile List<NovagramServer> cachedCustomServers;
 
     public static List<NovagramServer> loadCustomServers() {
-        List<NovagramServer> cached = cachedCustomServers;
-        if (cached != null) {
-            return new ArrayList<>(cached);
-        }
-        List<NovagramServer> result = new ArrayList<>();
-        try {
-            String json = getPrefs().getString(KEY_CUSTOM_SERVERS, "[]");
-            JSONArray array = new JSONArray(json);
-            for (int i = 0; i < array.length(); i++) {
-                try {
-                    result.add(NovagramServer.fromJson(array.getJSONObject(i)));
-                } catch (Exception itemErr) {
-                    FileLog.e(itemErr);
-                }
+        synchronized (customServersLock) {
+            List<NovagramServer> cached = cachedCustomServers;
+            if (cached != null) {
+                return new ArrayList<>(cached);
             }
-        } catch (Exception e) {
-            FileLog.e(e);
+            List<NovagramServer> result = new ArrayList<>();
+            try {
+                String json = getPrefs().getString(KEY_CUSTOM_SERVERS, "[]");
+                JSONArray array = new JSONArray(json);
+                for (int i = 0; i < array.length(); i++) {
+                    try {
+                        result.add(NovagramServer.fromJson(array.getJSONObject(i)));
+                    } catch (Exception itemErr) {
+                        FileLog.e(itemErr);
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            cachedCustomServers = new ArrayList<>(result);
+            return result;
         }
-        cachedCustomServers = new ArrayList<>(result);
-        return result;
     }
 
     private static void saveCustomServers(List<NovagramServer> customs) {
-        try {
-            JSONArray array = new JSONArray();
-            for (NovagramServer s : customs) {
-                array.put(s.toJson());
+        synchronized (customServersLock) {
+            try {
+                JSONArray array = new JSONArray();
+                for (NovagramServer s : customs) {
+                    array.put(s.toJson());
+                }
+                cachedCustomServers = new ArrayList<>(customs);
+                getPrefs().edit().putString(KEY_CUSTOM_SERVERS, array.toString()).apply();
+            } catch (Exception e) {
+                FileLog.e(e);
+                return;
             }
-            cachedCustomServers = new ArrayList<>(customs);
-            getPrefs().edit().putString(KEY_CUSTOM_SERVERS, array.toString()).apply();
-        } catch (Exception e) {
-            FileLog.e(e);
-            return;
         }
         // Single choke point every addCustomServer/updateCustomServer/
         // removeCustomServer writes through, so notifying here (rather than
@@ -199,29 +204,35 @@ public class NovagramServers {
             server.id = UUID.randomUUID().toString();
         }
         server.isOfficial = false;
-        List<NovagramServer> customs = loadCustomServers();
-        customs.add(server);
-        saveCustomServers(customs);
+        synchronized (customServersLock) {
+            List<NovagramServer> customs = loadCustomServers();
+            customs.add(server);
+            saveCustomServers(customs);
+        }
     }
 
     public static void updateCustomServer(NovagramServer updated) {
-        List<NovagramServer> customs = loadCustomServers();
-        for (int i = 0; i < customs.size(); i++) {
-            if (updated.id.equals(customs.get(i).id)) {
-                customs.set(i, updated);
-                saveCustomServers(customs);
-                return;
+        synchronized (customServersLock) {
+            List<NovagramServer> customs = loadCustomServers();
+            for (int i = 0; i < customs.size(); i++) {
+                if (updated.id.equals(customs.get(i).id)) {
+                    customs.set(i, updated);
+                    saveCustomServers(customs);
+                    return;
+                }
             }
         }
     }
 
     public static void removeCustomServer(String id) {
-        List<NovagramServer> customs = loadCustomServers();
-        for (int i = 0; i < customs.size(); i++) {
-            if (id.equals(customs.get(i).id)) {
-                customs.remove(i);
-                saveCustomServers(customs);
-                return;
+        synchronized (customServersLock) {
+            List<NovagramServer> customs = loadCustomServers();
+            for (int i = 0; i < customs.size(); i++) {
+                if (id.equals(customs.get(i).id)) {
+                    customs.remove(i);
+                    saveCustomServers(customs);
+                    return;
+                }
             }
         }
     }
@@ -832,35 +843,48 @@ public class NovagramServers {
                 }
             });
         } else {
-            if (!TextUtils.isEmpty(name) && !name.equals(server.name)) {
-                server.name = name;
-                changed = true;
-            }
-            if (!TextUtils.isEmpty(description) && !description.equals(server.description)) {
-                server.description = description;
-                changed = true;
-            }
-            if (!TextUtils.isEmpty(logoPath)) {
-                if (!logoPath.equals(server.logoPath)) {
-                    supersededLogo = server.logoPath;
-                    server.logoPath = logoPath;
+            synchronized (customServersLock) {
+                List<NovagramServer> customs = loadCustomServers();
+                NovagramServer current = null;
+                for (NovagramServer candidate : customs) {
+                    if (server.id != null && server.id.equals(candidate.id)) {
+                        current = candidate;
+                        break;
+                    }
+                }
+                if (current == null) {
+                    return;
+                }
+                if (!TextUtils.isEmpty(name) && !name.equals(current.name)) {
+                    current.name = name;
                     changed = true;
                 }
-            } else if (!hasIcon && isFetchedServerLogo(server.id, server.logoPath)) {
-                // Cleared rather than left stale, so the row falls back to the
-                // coloured letter avatar like a server that never had a logo.
-                // Gated on !hasIcon because an empty path also happens when
-                // the server HAS an icon but this round failed to fetch it.
-                supersededLogo = server.logoPath;
-                server.logoPath = "";
-                changed = true;
+                if (!TextUtils.isEmpty(description) && !description.equals(current.description)) {
+                    current.description = description;
+                    changed = true;
+                }
+                if (!TextUtils.isEmpty(logoPath)) {
+                    if (!logoPath.equals(current.logoPath)) {
+                        supersededLogo = current.logoPath;
+                        current.logoPath = logoPath;
+                        changed = true;
+                    }
+                } else if (!hasIcon && isFetchedServerLogo(current.id, current.logoPath)) {
+                    // Cleared rather than left stale, so the row falls back to the
+                    // coloured letter avatar like a server that never had a logo.
+                    // Gated on !hasIcon because an empty path also happens when
+                    // the server HAS an icon but this round failed to fetch it.
+                    supersededLogo = current.logoPath;
+                    current.logoPath = "";
+                    changed = true;
+                }
+                if (!changed) {
+                    return;
+                }
+                // Only the three fields above were touched; host/port/RSA/id ride
+                // along unchanged from the freshly reloaded entry. Notifies listeners.
+                saveCustomServers(customs);
             }
-            if (!changed) {
-                return;
-            }
-            // Only the three fields above were touched; host/port/RSA/id ride
-            // along unchanged from the same stored object. Notifies listeners.
-            updateCustomServer(server);
         }
 
         // Set only where the stored path actually changed above, so this can

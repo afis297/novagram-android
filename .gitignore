@@ -4,8 +4,9 @@ build/
 obj/
 *.iml
 local.properties
-api_credentials.local.ps1
+api_credentials.local.*
 *.local.json
+.env*
 /logs/
 TMessagesProj/.cxx/
 TMessagesProj/jniLibs/
@@ -18,6 +19,11 @@ TMessagesProj_AppStandalone/afat/
 TMessagesProj_AppHuawei/afat/
 
 # signing key (never commit the private keystore / its password)
+*.keystore
+*.jks
+*.p12
+*.pfx
+.keystore_password*
 TMessagesProj/config/release.keystore
 TMessagesProj/config/.keystore_password.txt
 TMessagesProj/jni/ffmpeg/build_android

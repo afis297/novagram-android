@@ -221,8 +221,16 @@ public class NovagramDeletedMessages {
 
     /** True when the user permanently removed a kept deleted message. */
     public static synchronized boolean isLocallyDeleted(long dialogId, int mid) {
+        return isLocallyDeleted(NovagramHistoryStore.currentAccount(), dialogId, mid);
+    }
+
+    /** True when the user permanently removed a kept deleted message for the given account. */
+    public static synchronized boolean isLocallyDeleted(int account, long dialogId, int mid) {
         ensureLoaded();
-        return localDeleted.containsKey(key(dialogId, mid));
+        if (account == loadedAccount) {
+            return localDeleted.containsKey(key(dialogId, mid));
+        }
+        return NovagramHistoryStore.hasLocalDeleted(account, dialogId, mid);
     }
 
     /** Records a message that the server deleted and this chat keeps. */
@@ -237,13 +245,20 @@ public class NovagramDeletedMessages {
 
     /** Records a kept message in the given topic (topicId == 0 for non-forum chats). */
     public static synchronized void markKept(long dialogId, int mid, TLRPC.Message message, long topicId) {
+        markKept(NovagramHistoryStore.currentAccount(), dialogId, mid, message, topicId);
+    }
+
+    /** Records a kept message in the given account and topic (topicId == 0 for non-forum chats). */
+    public static synchronized void markKept(int account, long dialogId, int mid, TLRPC.Message message, long topicId) {
         ensureLoaded();
         String key = key(dialogId, mid);
-        if (localDeleted.containsKey(key)) {
+        boolean activeAccount = (account == loadedAccount);
+        if (activeAccount ? localDeleted.containsKey(key)
+                : NovagramHistoryStore.hasLocalDeleted(account, dialogId, mid)) {
             return;
         }
         long ts = now();
-        Long previous = kept.get(key);
+        Long previous = activeAccount ? kept.get(key) : null;
         if (previous != null) {
             ts = Math.max(ts, previous);
         }
@@ -252,13 +267,13 @@ public class NovagramDeletedMessages {
         if (message != null) {
             // Copy photos/voice/round video bytes out of the volatile FileLoader cache before the
             // snapshot is written, so later cache cleanup cannot take the preserved media with it.
-            String copiedPath = copyMediaToArchive(dialogId, mid, message);
+            String copiedPath = copyMediaToArchive(account, dialogId, mid, message);
             String originalAttachPath = message.attachPath;
             if (copiedPath != null) {
                 message.attachPath = copiedPath;
             }
             try {
-                snapshot = NovagramHistoryStore.snapshotFromMessage(message, dialogId, topicId);
+                snapshot = NovagramHistoryStore.snapshotFromMessage(account, message, dialogId, topicId);
                 blob = NovagramHistoryStore.blobFromMessage(message);
             } finally {
                 if (copiedPath != null) {
@@ -266,9 +281,10 @@ public class NovagramDeletedMessages {
                 }
             }
         }
-        int account = NovagramHistoryStore.currentAccount();
         NovagramHistoryStore.upsertKept(account, dialogId, mid, ts, topicId, snapshot, blob);
-        kept.put(key, ts);
+        if (activeAccount) {
+            kept.put(key, ts);
+        }
         try {
             NovagramOfflineCache.getInstance().markMessageDeleted(account, dialogId, mid);
         } catch (Throwable ignored) {
@@ -403,6 +419,10 @@ public class NovagramDeletedMessages {
     }
 
     private static String copyMediaToArchive(long dialogId, int mid, TLRPC.Message message) {
+        return copyMediaToArchive(NovagramHistoryStore.currentAccount(), dialogId, mid, message);
+    }
+
+    private static String copyMediaToArchive(int account, long dialogId, int mid, TLRPC.Message message) {
         try {
             if (message == null || message.media == null) {
                 return null;
@@ -427,7 +447,6 @@ public class NovagramDeletedMessages {
                     source = candidate;
                 }
             }
-            int account = NovagramHistoryStore.currentAccount();
             if (source == null) {
                 File candidate = FileLoader.getInstance(account).getPathToMessage(message, false);
                 if (candidate != null && candidate.isFile() && candidate.length() > 0) {
@@ -500,27 +519,40 @@ public class NovagramDeletedMessages {
 
     /** Records a permanently removed kept message and drops its kept marker. */
     public static synchronized void markLocalDeleted(long dialogId, int mid) {
+        markLocalDeleted(NovagramHistoryStore.currentAccount(), dialogId, mid);
+    }
+
+    /** Records a permanently removed kept message for the given account and drops its kept marker. */
+    public static synchronized void markLocalDeleted(int account, long dialogId, int mid) {
         ensureLoaded();
         String key = key(dialogId, mid);
         long timestamp = now();
-        Long previous = localDeleted.get(key);
-        if (previous != null) {
-            timestamp = Math.max(timestamp, previous);
+        if (account == loadedAccount) {
+            Long previous = localDeleted.get(key);
+            if (previous != null) {
+                timestamp = Math.max(timestamp, previous);
+            }
+            localDeleted.put(key, timestamp);
+            kept.remove(key);
         }
-        localDeleted.put(key, timestamp);
-        kept.remove(key);
-        NovagramHistoryStore.markLocalDeleted(
-                NovagramHistoryStore.currentAccount(), dialogId, mid, timestamp);
+        NovagramHistoryStore.markLocalDeleted(account, dialogId, mid, timestamp);
     }
 
     /** Drops a kept marker without turning it into a tombstone. */
     public static synchronized void forgetKept(long dialogId, int mid) {
+        forgetKept(NovagramHistoryStore.currentAccount(), dialogId, mid);
+    }
+
+    /** Drops a kept marker for the given account without turning it into a tombstone. */
+    public static synchronized void forgetKept(int account, long dialogId, int mid) {
         ensureLoaded();
-        String key = key(dialogId, mid);
-        boolean changed = kept.remove(key) != null;
-        if (changed) {
-            NovagramHistoryStore.deleteKept(
-                    NovagramHistoryStore.currentAccount(), dialogId, mid);
+        if (account == loadedAccount) {
+            String key = key(dialogId, mid);
+            if (kept.remove(key) != null) {
+                NovagramHistoryStore.deleteKept(account, dialogId, mid);
+            }
+        } else {
+            NovagramHistoryStore.deleteKept(account, dialogId, mid);
         }
     }
 

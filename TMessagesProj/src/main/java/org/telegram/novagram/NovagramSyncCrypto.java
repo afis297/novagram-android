@@ -37,10 +37,31 @@ final class NovagramSyncCrypto {
     private NovagramSyncCrypto() {
     }
 
-    static byte[] deriveSyncKey(String secret) throws Exception {
+    private static byte[] deriveSyncSubkey(String secret, String purpose) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
-        md.update(("novagram_sync_v1|" + secret).getBytes(StandardCharsets.UTF_8));
+        md.update(("novagram_sync_v1|" + purpose + "|" + secret).getBytes(StandardCharsets.UTF_8));
         return md.digest();
+    }
+
+    static byte[] deriveSyncEncKey(String secret) throws Exception {
+        return deriveSyncSubkey(secret, "enc");
+    }
+
+    static byte[] deriveSyncAuthKey(String secret) throws Exception {
+        return deriveSyncSubkey(secret, "auth");
+    }
+
+    static String makeSyncNonce() {
+        byte[] raw = new byte[16];
+        syncRandom.nextBytes(raw);
+        return hexBytes(raw);
+    }
+
+    static byte[] buildSyncAad(String direction, String method, String path, String requestNonce) {
+        String m = method != null ? method.toUpperCase(Locale.ROOT) : "";
+        String p = path != null ? path : "";
+        String n = requestNonce != null ? requestNonce : "";
+        return (direction + "|" + m + "|" + p + "|" + n).getBytes(StandardCharsets.UTF_8);
     }
 
     private static String hexBytes(byte[] bytes) {
@@ -55,7 +76,7 @@ final class NovagramSyncCrypto {
 
     private static byte[] syncAuthTag(String secret, String method, String path, byte[] body, String timestamp) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(deriveSyncKey(secret), "HmacSHA256"));
+        mac.init(new SecretKeySpec(deriveSyncAuthKey(secret), "HmacSHA256"));
         mac.update(timestamp.getBytes(StandardCharsets.UTF_8));
         mac.update((byte) '\n');
         mac.update(method.toUpperCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
@@ -127,12 +148,15 @@ final class NovagramSyncCrypto {
         return true;
     }
 
-    static JSONObject sealSyncPayload(JSONObject plainObj, String secret) throws Exception {
-        byte[] key = deriveSyncKey(secret);
+    static JSONObject sealSyncPayload(JSONObject plainObj, String secret, byte[] aad) throws Exception {
+        byte[] key = deriveSyncEncKey(secret);
         byte[] nonce = new byte[12];
         syncRandom.nextBytes(nonce);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+        if (aad != null && aad.length > 0) {
+            cipher.updateAAD(aad);
+        }
         byte[] ct = cipher.doFinal(plainObj.toString().getBytes(StandardCharsets.UTF_8));
         byte[] blob = new byte[12 + ct.length];
         System.arraycopy(nonce, 0, blob, 0, 12);
@@ -142,7 +166,7 @@ final class NovagramSyncCrypto {
         return wrapper;
     }
 
-    static JSONObject openSyncPayload(String rawJson, String secret) throws Exception {
+    static JSONObject openSyncPayload(String rawJson, String secret, byte[] aad) throws Exception {
         if (TextUtils.isEmpty(secret) || TextUtils.isEmpty(rawJson)) {
             return null;
         }
@@ -156,9 +180,12 @@ final class NovagramSyncCrypto {
         }
         byte[] nonce = Arrays.copyOfRange(blob, 0, 12);
         byte[] ct = Arrays.copyOfRange(blob, 12, blob.length);
-        byte[] key = deriveSyncKey(secret);
+        byte[] key = deriveSyncEncKey(secret);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+        if (aad != null && aad.length > 0) {
+            cipher.updateAAD(aad);
+        }
         byte[] plain = cipher.doFinal(ct);
         return new JSONObject(new String(plain, StandardCharsets.UTF_8));
     }
@@ -190,7 +217,7 @@ final class NovagramSyncCrypto {
         try {
             SecretKey key = getOrCreatePeerSecretKey();
             if (key == null) {
-                return plainSecret;
+                return "";
             }
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key);
@@ -202,7 +229,7 @@ final class NovagramSyncCrypto {
             System.arraycopy(ct, 0, blob, 1 + iv.length, ct.length);
             return SECRET_ENC_PREFIX + Base64.encodeToString(blob, Base64.NO_WRAP);
         } catch (Exception ignored) {
-            return plainSecret;
+            return "";
         }
     }
 
@@ -211,7 +238,7 @@ final class NovagramSyncCrypto {
             return "";
         }
         if (!stored.startsWith(SECRET_ENC_PREFIX)) {
-            return stored;
+            return "";
         }
         try {
             SecretKey key = getOrCreatePeerSecretKey();

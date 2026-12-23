@@ -41,6 +41,11 @@ public final class NovagramEditHistory {
 
     /** Stores the message as it was before the edit in a specific topic. */
     public static long record(long dialogId, int mid, TLRPC.Message oldMessage, long topicId) {
+        return record(NovagramHistoryStore.currentAccount(), dialogId, mid, oldMessage, topicId);
+    }
+
+    /** Stores the message as it was before the edit for a specific account and topic. */
+    public static long record(int account, long dialogId, int mid, TLRPC.Message oldMessage, long topicId) {
         if (oldMessage == null || dialogId == 0 || mid == 0) {
             return 0;
         }
@@ -50,20 +55,20 @@ public final class NovagramEditHistory {
         if (!hasText && !hasMedia) {
             return 0;
         }
-        JSONObject snapshot = NovagramHistoryStore.snapshotObject(oldMessage, dialogId, topicId);
+        JSONObject snapshot = NovagramHistoryStore.snapshotObject(account, oldMessage, dialogId, topicId);
         if (snapshot == null) {
             return 0;
         }
         try {
-            snapshot.put("p", String.valueOf(NovagramHistoryStore.toWirePeerId(dialogId)));
+            snapshot.put("p", String.valueOf(NovagramHistoryStore.toWirePeerId(account, dialogId)));
             snapshot.put("m", String.valueOf(mid));
-            snapshot.put("u", NovagramHistoryStore.currentAccount());
+            snapshot.put("u", account);
             snapshot.put("cr", NovagramHistoryStore.nowSeconds());
         } catch (Throwable ignored) {
         }
         byte[] blob = NovagramHistoryStore.blobFromMessage(oldMessage);
         return NovagramHistoryStore.addEdit(
-                NovagramHistoryStore.currentAccount(),
+                account,
                 dialogId,
                 mid,
                 snapshot.optLong("tp", topicId),

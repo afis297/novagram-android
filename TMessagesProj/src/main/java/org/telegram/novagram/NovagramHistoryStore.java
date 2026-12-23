@@ -1078,13 +1078,17 @@ public final class NovagramHistoryStore {
     // --------------------------------------------------------------------- peer id helpers
 
     public static long toWirePeerId(long dialogId) {
+        return toWirePeerId(currentAccount(), dialogId);
+    }
+
+    public static long toWirePeerId(int account, long dialogId) {
         if (dialogId == 0 || dialogId <= -1000000000000L) {
             return dialogId;
         }
         if (dialogId < 0) {
             long chatId = -dialogId;
             try {
-                TLRPC.Chat chat = MessagesController.getInstance(currentAccount()).getChat(chatId);
+                TLRPC.Chat chat = MessagesController.getInstance(account).getChat(chatId);
                 if (chat != null && ChatObject.isChannel(chat)) {
                     return -1000000000000L + dialogId;
                 }
@@ -1136,7 +1140,11 @@ public final class NovagramHistoryStore {
     }
 
     public static String snapshotFromMessage(TLRPC.Message message, long dialogId, long topicId) {
-        JSONObject json = snapshotObject(message, dialogId, topicId);
+        return snapshotFromMessage(currentAccount(), message, dialogId, topicId);
+    }
+
+    public static String snapshotFromMessage(int account, TLRPC.Message message, long dialogId, long topicId) {
+        JSONObject json = snapshotObject(account, message, dialogId, topicId);
         return json != null ? json.toString() : "{}";
     }
 
@@ -1152,19 +1160,23 @@ public final class NovagramHistoryStore {
     }
 
     public static JSONObject snapshotObject(TLRPC.Message message, long dialogId, long topicId) {
+        return snapshotObject(currentAccount(), message, dialogId, topicId);
+    }
+
+    public static JSONObject snapshotObject(int account, TLRPC.Message message, long dialogId, long topicId) {
         if (message == null) {
             return null;
         }
         try {
             JSONObject json = new JSONObject();
-            long wireDialog = toWirePeerId(dialogId != 0 ? dialogId : MessageObject.getDialogId(message));
+            long wireDialog = toWirePeerId(account, dialogId != 0 ? dialogId : MessageObject.getDialogId(message));
             json.put("ver", 2);
-            json.put("u", currentAccount());
+            json.put("u", account);
             json.put("p", String.valueOf(wireDialog));
             json.put("m", String.valueOf(message.id));
             json.put("tp", topicId);
             json.put("g", String.valueOf(message.grouped_id));
-            long from = toWirePeerId(MessageObject.getPeerId(message.from_id));
+            long from = toWirePeerId(account, MessageObject.getPeerId(message.from_id));
             json.put("f", String.valueOf(from));
             json.put("dt", message.date);
             json.put("ed", message.edit_date);
@@ -1177,7 +1189,7 @@ public final class NovagramHistoryStore {
             json.put("ent", entitiesToJson(message.entities));
             fillMedia(json, message);
             if (message.fwd_from != null) {
-                long fwdPeer = toWirePeerId(MessageObject.getPeerId(message.fwd_from.from_id));
+                long fwdPeer = toWirePeerId(account, MessageObject.getPeerId(message.fwd_from.from_id));
                 if (fwdPeer != 0) {
                     json.put("fwdp", String.valueOf(fwdPeer));
                 }
@@ -1190,7 +1202,7 @@ public final class NovagramHistoryStore {
                 }
             }
             if (message.reply_to != null) {
-                long replyPeer = toWirePeerId(MessageObject.getPeerId(message.reply_to.reply_to_peer_id));
+                long replyPeer = toWirePeerId(account, MessageObject.getPeerId(message.reply_to.reply_to_peer_id));
                 if (replyPeer == 0) {
                     replyPeer = wireDialog;
                 }

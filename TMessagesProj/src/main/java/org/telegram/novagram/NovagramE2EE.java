@@ -46,9 +46,6 @@ public class NovagramE2EE {
     private static final String ENC_PREFIX = "v2:";
     private static final int MAX_SENT_KEYS = 4096;
 
-    private static final byte[] AAD_LEGACY = MARKER.getBytes(StandardCharsets.UTF_8);
-    private static final byte[] HKDF_INFO_LEGACY = "owp_e2ee_key".getBytes(StandardCharsets.UTF_8);
-
     private static final SecureRandom random = new SecureRandom();
 
     public static class PairRecord {
@@ -735,9 +732,6 @@ public class NovagramE2EE {
                 if (aesKey != null) {
                     byte[] aadDesktop = buildAad(MARKER, ephPub, nonce);
                     String dec = tryDecryptWithKey(aesKey, nonce, aadDesktop, cipherBytes);
-                    if (dec == null) {
-                        dec = tryDecryptWithKey(aesKey, nonce, AAD_LEGACY, cipherBytes);
-                    }
                     if (dec != null) {
                         plainCache.put(cacheKey, dec);
                         return dec;
@@ -745,7 +739,7 @@ public class NovagramE2EE {
                 }
             }
 
-            if (r == null || !r.ready || !r.isValid() || r.ownPrivate == null || r.peerPublic == null) {
+            if (r == null || !r.ready || !r.verified || !r.isValid() || r.ownPrivate == null || r.peerPublic == null) {
                 return hasMarkerPrefix ? "[Зашифрованное сообщение]" : ciphertext;
             }
 
@@ -756,17 +750,11 @@ public class NovagramE2EE {
                     return hasMarkerPrefix ? "[Расшифровка недоступна]" : ciphertext;
                 }
 
-                // 1. Try Desktop-standard format
+                // Decrypt with Desktop-standard format only (no legacy downgrade fallback)
                 byte[] info = buildInfo(MARKER, r.peerPublic, r.ownPublic);
                 byte[] keyDesktop = deriveKey(sharedSecret, r.secret, info);
                 byte[] aadDesktop = buildAad(MARKER, ephPub, nonce);
                 String decrypted = tryDecryptWithKey(keyDesktop, nonce, aadDesktop, cipherBytes);
-
-                // 2. Fallback to legacy format
-                if (decrypted == null) {
-                    byte[] keyLegacy = deriveKey(sharedSecret, r.secret, HKDF_INFO_LEGACY);
-                    decrypted = tryDecryptWithKey(keyLegacy, nonce, AAD_LEGACY, cipherBytes);
-                }
 
                 if (decrypted != null) {
                     plainCache.put(cacheKey, decrypted);
@@ -825,6 +813,7 @@ public class NovagramE2EE {
         records.clear();
         plainCache.evictAll();
         loaded = false;
+        storeWritable = false;
         saveScheduled.set(false);
         java.util.concurrent.ScheduledFuture<?> pending = pendingSaveFuture;
         if (pending != null) {

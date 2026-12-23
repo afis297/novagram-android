@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="novagram_e2ee.xml"/>
+        <exclude domain="sharedpref" path="novagram_sync_peer.xml"/>
+        <exclude domain="sharedpref" path="novagram_passcode.xml"/>
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="novagram_e2ee.xml"/>
+        <exclude domain="sharedpref" path="novagram_sync_peer.xml"/>
+        <exclude domain="sharedpref" path="novagram_passcode.xml"/>
+    </device-transfer>
+</data-extraction-rules>

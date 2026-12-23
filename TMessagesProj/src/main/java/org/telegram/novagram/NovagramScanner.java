@@ -189,7 +189,11 @@ public class NovagramScanner {
         long now = System.currentTimeMillis();
         List<ProxyInfo> toRemove = new ArrayList<>();
 
-        for (ProxyInfo p : SharedConfig.proxyList) {
+        List<ProxyInfo> snapshot;
+        synchronized (SharedConfig.proxyList) {
+            snapshot = new ArrayList<>(SharedConfig.proxyList);
+        }
+        for (ProxyInfo p : snapshot) {
             // STRICT INVARIANT: user-added proxies are never touched!
             if ("user".equals(p.source) || TextUtils.isEmpty(p.source)) {
                 continue;
@@ -233,7 +237,11 @@ public class NovagramScanner {
     private static ProxyInfo findProxyByEndpoint(String host, int port, String secret) {
         String normalized = normalizeHost(host);
         String sec = secret != null ? secret : "";
-        for (ProxyInfo info : new ArrayList<>(SharedConfig.proxyList)) {
+        List<ProxyInfo> snapshot;
+        synchronized (SharedConfig.proxyList) {
+            snapshot = new ArrayList<>(SharedConfig.proxyList);
+        }
+        for (ProxyInfo info : snapshot) {
             if (info != null
                     && info.settings.getPort() == port
                     && normalizeHost(info.settings.getAddress()).equals(normalized)
@@ -412,21 +420,37 @@ public class NovagramScanner {
         }
     }
 
+    private static final int MAX_FETCH_CHARS = 1024 * 1024;
+
     private static String fetchUrl(String urlString) {
         StringBuilder sb = new StringBuilder();
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlString);
+            String protocol = url.getProtocol();
+            if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
+                return "";
+            }
+            String host = url.getHost();
+            if (TextUtils.isEmpty(host)) {
+                return "";
+            }
+            java.net.InetAddress addr = java.net.InetAddress.getByName(host);
+            if (addr.isLoopbackAddress() || addr.isAnyLocalAddress()
+                    || addr.isLinkLocalAddress() || addr.isSiteLocalAddress()
+                    || addr.isMulticastAddress()) {
+                return "";
+            }
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(6000);
             conn.setRequestProperty("User-Agent", "Novagram-Mobile/1.0");
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
-                String line;
-                int count = 0;
-                while ((line = reader.readLine()) != null && count < 2000) {
-                    sb.append(line).append("\n");
-                    count++;
+                char[] buf = new char[4096];
+                int n;
+                while (sb.length() < MAX_FETCH_CHARS
+                        && (n = reader.read(buf, 0, Math.min(buf.length, MAX_FETCH_CHARS - sb.length()))) != -1) {
+                    sb.append(buf, 0, n);
                 }
             }
         } catch (Throwable e) {

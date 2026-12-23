@@ -411,9 +411,13 @@ void Handshake::processHandshakeResponse_resPQ(TLObject *message, int64_t messag
                 serverPublicKeys.clear();
                 serverPublicKeysFingerprints.clear();
                 auto &cm = ConnectionsManager::getInstance(currentDatacenter->instanceNum);
-                if (!cm.customPublicKey.empty() && cm.customPublicKeyFingerprint != 0) {
-                    serverPublicKeys.push_back(cm.customPublicKey);
-                    serverPublicKeysFingerprints.push_back(cm.customPublicKeyFingerprint);
+                if (!cm.customPublicKey.empty()) {
+                    if (cm.customPublicKeyFingerprint != 0) {
+                        serverPublicKeys.push_back(cm.customPublicKey);
+                        serverPublicKeysFingerprints.push_back(cm.customPublicKeyFingerprint);
+                    } else if (LOGS_ENABLED) {
+                        DEBUG_E("account%u dc%u handshake: customPublicKey set with zero fingerprint, refusing fallback", currentDatacenter->instanceNum, currentDatacenter->datacenterId);
+                    }
                 } else if (cm.testBackend) {
                     serverPublicKeys.emplace_back("-----BEGIN RSA PUBLIC KEY-----\n"
                                                   "MIIBCgKCAQEAyMEdY1aR+sCR3ZSJrtztKTKqigvO/vBfqACJLZtS7QMgCGXJ6XIR\n"

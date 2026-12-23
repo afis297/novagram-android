@@ -92,8 +92,8 @@ public final class NovagramTranslator {
                             + URLEncoder.encode(lang, "UTF-8")
                             + "&dt=t&q=" + URLEncoder.encode(text, "UTF-8");
                     URL gUrl = new URL(u);
-                    if (!"https".equalsIgnoreCase(gUrl.getProtocol()) && !"http".equalsIgnoreCase(gUrl.getProtocol())) {
-                        throw new IllegalArgumentException("Unsupported URL scheme");
+                    if (!"https".equalsIgnoreCase(gUrl.getProtocol())) {
+                        throw new IllegalArgumentException("Only HTTPS URLs are supported");
                     }
                     HttpURLConnection conn = (HttpURLConnection) gUrl.openConnection();
                     String raw;
@@ -141,8 +141,8 @@ public final class NovagramTranslator {
 
     private static String postJson(String endpoint, String jsonBody, String authHeader) throws Exception {
         URL url = new URL(endpoint);
-        if (!"https".equalsIgnoreCase(url.getProtocol()) && !"http".equalsIgnoreCase(url.getProtocol())) {
-            throw new IllegalArgumentException("Unsupported URL scheme");
+        if (!"https".equalsIgnoreCase(url.getProtocol())) {
+            throw new IllegalArgumentException("Only HTTPS URLs are supported");
         }
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         try {

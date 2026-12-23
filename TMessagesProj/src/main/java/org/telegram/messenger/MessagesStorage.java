@@ -9524,7 +9524,7 @@ public class MessagesStorage extends BaseController {
                     try {
                         boolean readOffline = !ApplicationLoader.isNetworkOnline()
                                 || getConnectionsManager().getConnectionState() != org.telegram.tgnet.ConnectionsManager.ConnectionStateConnected;
-                        if (readOffline) {
+                        if (readOffline && !(org.telegram.novagram.NovagramConfig.ghostReadMessages && org.telegram.novagram.NovagramKeepConfig.shouldGhost(currentAccount, dialogId))) {
                             org.telegram.novagram.NovagramOfflineCache cache = org.telegram.novagram.NovagramOfflineCache.getInstance();
                             cache.rememberPendingRead(currentAccount, dialogId, maxPositiveId, unreadCount);
                             cache.updatePendingReadRemaining(currentAccount, dialogId, maxPositiveId, unreadCount);
@@ -16131,7 +16131,7 @@ public class MessagesStorage extends BaseController {
                             }
                             data.reuse();
                             if (DialogObject.isEncryptedDialog(did) || deleteFiles) {
-                                if (!keepMessage || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
+                                if (!keepMessage || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(currentAccount, did, mid)) {
                                     addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
                                 }
                             }
@@ -16196,7 +16196,7 @@ public class MessagesStorage extends BaseController {
                                 keepMap.put(mid, topicId);
                             }
                             data.reuse();
-                            if (!keepMessage || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid)) {
+                            if (!keepMessage || org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(currentAccount, did, mid)) {
                                 addFilesToDelete(message, filesToDelete, idsToDelete, namesToDelete, false);
                             }
                             if (message.action instanceof TLRPC.TL_messageActionTopicCreate) {
@@ -16415,16 +16415,16 @@ public class MessagesStorage extends BaseController {
                             int mid = mids.get(i);
                             Long keepTopic = keptTopicMap != null ? keptTopicMap.get(mid) : null;
                             boolean keep = keepTopic != null
-                                    && !org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(did, mid);
+                                    && !org.telegram.novagram.NovagramDeletedMessages.isLocallyDeleted(currentAccount, did, mid);
                             if (keep) {
                                 TLRPC.Message keptMessage = keptMessagesForDialog != null
                                         ? keptMessagesForDialog.get(mid) : null;
                                 org.telegram.novagram.NovagramDeletedMessages.markKept(
-                                        did, mid, keptMessage, keepTopic);
+                                        currentAccount, did, mid, keptMessage, keepTopic);
                                 midsKept.add(mid);
                             } else {
                                 midsToDelete.add(mid);
-                                org.telegram.novagram.NovagramDeletedMessages.forgetKept(did, mid);
+                                org.telegram.novagram.NovagramDeletedMessages.forgetKept(currentAccount, did, mid);
                             }
                         }
                         if (!midsKept.isEmpty()) {
@@ -17875,7 +17875,7 @@ public class MessagesStorage extends BaseController {
                                                 || (oldMessage.media != null && !(oldMessage.media instanceof TLRPC.TL_messageMediaEmpty));
                                         if (oldHasContent) {
                                             org.telegram.novagram.NovagramEditHistory.record(
-                                                    dialogId, message.id, oldMessage, editTopicId);
+                                                    currentAccount, dialogId, message.id, oldMessage, editTopicId);
                                         }
                                     }
                                     if (!sameMedia) {

@@ -105,7 +105,7 @@ public class NovagramTgWsProxy {
     private static final long WS_PING_INTERVAL_MS = 20_000L;
     private static final long WS_IDLE_TIMEOUT_MS = 90_000L;
     private static final long ALL_HOSTS_PROBE_INTERVAL_MS = 5_000L;
-    private static final int MAX_BUFFERED_PACKET_BYTES = 16 * 1024 * 1024;
+    private static final int MAX_BUFFERED_PACKET_BYTES = 2 * 1024 * 1024;
     private static final AtomicLong lastAllHostsProbeAtMs = new AtomicLong(0L);
 
     private static volatile NovagramTgWsProxy instance;
@@ -707,13 +707,17 @@ public class NovagramTgWsProxy {
                     && proto != PROTO_PADDED_INTERMEDIATE;
         }
 
-        private void append(byte[] data) {
+        private boolean append(byte[] data) {
+            if ((long) len + data.length > MAX_BUFFERED_PACKET_BYTES) {
+                return false;
+            }
             if (len + data.length > buf.length) {
-                int next = Math.max(buf.length * 2, len + data.length);
+                int next = Math.min(MAX_BUFFERED_PACKET_BYTES, Math.max(buf.length * 2, len + data.length));
                 buf = Arrays.copyOf(buf, next);
             }
             System.arraycopy(data, 0, buf, len, data.length);
             len += data.length;
+            return true;
         }
 
         private int nextPacketLen(int off, int avail) {
@@ -759,7 +763,15 @@ public class NovagramTgWsProxy {
                 parts.add(data);
                 return parts;
             }
-            append(data);
+            if (!append(data)) {
+                if (len > 0) {
+                    parts.add(Arrays.copyOf(buf, len));
+                    len = 0;
+                }
+                parts.add(data);
+                disabled = true;
+                return parts;
+            }
             int offset = 0;
             while (offset < len) {
                 int avail = len - offset;
@@ -1139,7 +1151,46 @@ public class NovagramTgWsProxy {
         return 0;
     }
 
+    private static boolean isTelegramDcIp(String host) {
+        if (TextUtils.isEmpty(host)) return false;
+        String ip = host.trim();
+        if (ip.indexOf(':') >= 0) {
+            if (ip.startsWith("[") && ip.endsWith("]")) {
+                ip = ip.substring(1, ip.length() - 1);
+            }
+            String lower = ip.toLowerCase(java.util.Locale.US);
+            return lower.startsWith("2001:b28:f23d:")
+                    || lower.startsWith("2001:b28:f23f:")
+                    || lower.startsWith("2001:b28:f23c:")
+                    || lower.startsWith("2001:67c:4e8:");
+        }
+        String[] parts = ip.split("\\.");
+        if (parts.length != 4) return false;
+        int[] o = new int[4];
+        try {
+            for (int i = 0; i < 4; i++) {
+                o[i] = Integer.parseInt(parts[i]);
+                if (o[i] < 0 || o[i] > 255) return false;
+            }
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        int a = o[0], b = o[1], c = o[2];
+        if (a == 149 && b == 154 && c >= 160 && c <= 175) return true; // 149.154.160.0/20
+        if (a == 91 && b == 108 && ((c >= 4 && c <= 23) || (c >= 56 && c <= 59))) return true;
+        if (a == 91 && b == 105 && (c == 192 || c == 193)) return true; // 91.105.192.0/23
+        if (a == 95 && b == 161 && c >= 64 && c <= 79) return true; // 95.161.64.0/20
+        if (a == 185 && b == 76 && c == 151) return true; // 185.76.151.0/24
+        return false;
+    }
+
     private void relayDirectTcp(Socket client, InputStream in, OutputStream out, String host, int port, byte[] init) {
+        if (!isTelegramDcIp(host)) {
+            recordFailure("TCP blocked non-Telegram host " + host + ":" + port);
+            log("TCP blocked " + host + ":" + port);
+            try { client.close(); } catch (IOException ignored) {}
+            return;
+        }
         long start = android.os.SystemClock.elapsedRealtime();
         try (Socket remote = new Socket()) {
             remote.connect(new InetSocketAddress(host, port), TCP_RELAY_CONNECT_TIMEOUT_MS);

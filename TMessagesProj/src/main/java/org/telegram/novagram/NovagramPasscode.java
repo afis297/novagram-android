@@ -1,7 +1,9 @@
 package org.telegram.novagram;
 
+import android.app.job.JobScheduler;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -16,6 +18,7 @@ import org.telegram.messenger.Utilities;
 import java.io.File;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 
 import javax.crypto.SecretKeyFactory;
@@ -160,16 +163,43 @@ public class NovagramPasscode {
         }
     }
 
+    private static void wipeNovagramStores(Context context) {
+        NovagramE2EE.wipeAllKeys();
+        NovagramOfflineCache.getInstance().clearCache();
+        Context ctx = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext : context;
+        if (ctx != null) {
+            ctx.getSharedPreferences("novagram_local_tags", Context.MODE_PRIVATE).edit().clear().commit();
+            ctx.getSharedPreferences("novagram_keep_messages", Context.MODE_PRIVATE).edit().clear().commit();
+            ctx.getSharedPreferences("novagram_deleted_messages", Context.MODE_PRIVATE).edit().clear().commit();
+            ctx.getSharedPreferences("novagram_sync_peer", Context.MODE_PRIVATE).edit().clear().commit();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                try {
+                    JobScheduler scheduler = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                    if (scheduler != null) {
+                        scheduler.cancel(NovagramTags.SYNC_JOB_ID);
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+                ks.load(null);
+                if (ks.containsAlias("novagram_sync_peer_key_v1")) {
+                    ks.deleteEntry("novagram_sync_peer_key_v1");
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+    }
+
     public static void executePanic(Context context) {
         try {
-            // 1. Secure wipe of all E2EE keys, offline cache, tags, and keep overrides
-            NovagramE2EE.wipeAllKeys();
-            NovagramOfflineCache.getInstance().clearCache();
-            if (ApplicationLoader.applicationContext != null) {
-                ApplicationLoader.applicationContext.getSharedPreferences("novagram_local_tags", Context.MODE_PRIVATE).edit().clear().commit();
-                ApplicationLoader.applicationContext.getSharedPreferences("novagram_keep_messages", Context.MODE_PRIVATE).edit().clear().commit();
-                ApplicationLoader.applicationContext.getSharedPreferences("novagram_deleted_messages", Context.MODE_PRIVATE).edit().clear().commit();
-            }
+            // 1. Secure wipe of all E2EE keys, offline cache, tags, sync peer, and keep overrides
+            wipeNovagramStores(context);
 
             // 2. Perform logout for all accounts
             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
@@ -195,13 +225,7 @@ public class NovagramPasscode {
     public static void executeMegaPanic(Context context) {
         try {
             // 1. Clear Novagram stores synchronously before logout/wipe
-            NovagramE2EE.wipeAllKeys();
-            NovagramOfflineCache.getInstance().clearCache();
-            if (ApplicationLoader.applicationContext != null) {
-                ApplicationLoader.applicationContext.getSharedPreferences("novagram_local_tags", Context.MODE_PRIVATE).edit().clear().commit();
-                ApplicationLoader.applicationContext.getSharedPreferences("novagram_keep_messages", Context.MODE_PRIVATE).edit().clear().commit();
-                ApplicationLoader.applicationContext.getSharedPreferences("novagram_deleted_messages", Context.MODE_PRIVATE).edit().clear().commit();
-            }
+            wipeNovagramStores(context);
             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
                 try {
                     if (UserConfig.getInstance(a).isClientActivated()) {

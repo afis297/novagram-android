@@ -7576,7 +7576,7 @@ public class MessagesController extends BaseController implements NotificationCe
         if (messages != null) {
             for (int a = 0, N = messages.size(); a < N; a++) {
                 final int mid = messages.get(a);
-                org.telegram.novagram.NovagramDeletedMessages.markLocalDeleted(dialogId, mid);
+                org.telegram.novagram.NovagramDeletedMessages.markLocalDeleted(currentAccount, dialogId, mid);
             }
         }
         ArrayList<Integer> toSend = null;
@@ -13521,7 +13521,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 getMessagesStorage().processPendingRead(dialogId, maxPositiveId, maxNegativeId, scheduledCount, storageCountDiff);
                 final int offlineRemainingFinal = offlineRemaining;
-                if (readOffline) {
+                if (readOffline && !(org.telegram.novagram.NovagramConfig.ghostReadMessages && org.telegram.novagram.NovagramKeepConfig.shouldGhost(currentAccount, dialogId))) {
                     // The server never hears about this read while offline, and Telegram drops queued
                     // read tasks on restart, so persist it and send it once the connection is back.
                     org.telegram.novagram.NovagramOfflineCache.getInstance()

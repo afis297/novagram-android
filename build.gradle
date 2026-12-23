@@ -17,6 +17,39 @@ repositories {
     google()
 }
 
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def signingProp = { String name ->
+    def v = rootProject.findProperty(name) ?: localProps.getProperty(name) ?: System.getenv(name)
+    return v != null && v.toString().trim() ? v.toString().trim() : null
+}
+ext.applyNovagramSigning = { signingConfigs, File defaultStoreFile ->
+    def storePath = signingProp('RELEASE_KEYSTORE_FILE')
+    def storeFileCandidate = storePath ? rootProject.file(storePath) : defaultStoreFile
+    def storePasswordVal = signingProp('RELEASE_STORE_PASSWORD')
+    def keyAliasVal = signingProp('RELEASE_KEY_ALIAS')
+    def keyPasswordVal = signingProp('RELEASE_KEY_PASSWORD')
+    if (storeFileCandidate.exists() && storePasswordVal && keyAliasVal && keyPasswordVal) {
+        signingConfigs.release {
+            storeFile storeFileCandidate
+            storePassword storePasswordVal
+            keyAlias keyAliasVal
+            keyPassword keyPasswordVal
+        }
+        // Only reuse release keystore for debug when explicitly present (local dev);
+        // CI debug/nightly builds omit secrets and fall back to Android's debug keystore.
+        signingConfigs.debug {
+            storeFile storeFileCandidate
+            storePassword storePasswordVal
+            keyAlias keyAliasVal
+            keyPassword keyPasswordVal
+        }
+    }
+}
+
 // Strip JLatexMath fonts we don't ship (transitive AAR assets from
 // io.noties.markwon:ext-latex -> ru.noties:jlatexmath-android, ~764 KB total under
 // assets/org/scilab/forge/jlatexmath/fonts/). Has to live in the APK modules — a

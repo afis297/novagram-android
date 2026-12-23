@@ -103,12 +103,12 @@ public class NovagramTags {
         return NovagramSyncCrypto.verifySyncAuth(secret, method, path, body, header);
     }
 
-    private static JSONObject sealSyncPayload(JSONObject plainObj, String secret) throws Exception {
-        return NovagramSyncCrypto.sealSyncPayload(plainObj, secret);
+    private static JSONObject sealSyncPayload(JSONObject plainObj, String secret, byte[] aad) throws Exception {
+        return NovagramSyncCrypto.sealSyncPayload(plainObj, secret, aad);
     }
 
-    private static JSONObject openSyncPayload(String rawJson, String secret) throws Exception {
-        return NovagramSyncCrypto.openSyncPayload(rawJson, secret);
+    private static JSONObject openSyncPayload(String rawJson, String secret, byte[] aad) throws Exception {
+        return NovagramSyncCrypto.openSyncPayload(rawJson, secret, aad);
     }
 
     public static void preload() {
@@ -455,7 +455,7 @@ public class NovagramTags {
         void onError(String error);
     }
 
-    public static void postJson(String urlStr, JSONObject requestObj, String secret, JsonCallback callback) {
+    public static void postJson(String urlStr, JSONObject requestObj, String secret, String requestNonce, JsonCallback callback) {
         org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
             Handler mainHandler = new Handler(Looper.getMainLooper());
             HttpURLConnection conn = null;
@@ -468,6 +468,9 @@ public class NovagramTags {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 byte[] postData = requestObj.toString().getBytes(StandardCharsets.UTF_8);
+                if (!TextUtils.isEmpty(requestNonce)) {
+                    conn.setRequestProperty("X-Novagram-Nonce", requestNonce);
+                }
                 if (!TextUtils.isEmpty(secret)) {
                     conn.setRequestProperty("X-Novagram-Auth",
                             buildSyncAuth(secret, "POST", url.getPath(), postData));
@@ -495,10 +498,22 @@ public class NovagramTags {
                     return;
                 }
                 if (code == 200) {
-                    String rawBody = baos.toString(StandardCharsets.UTF_8.name());
-                    JSONObject response = !TextUtils.isEmpty(secret)
-                            ? openSyncPayload(rawBody, secret)
-                            : new JSONObject(rawBody);
+                    byte[] respBytes = baos.toByteArray();
+                    String rawBody = new String(respBytes, StandardCharsets.UTF_8);
+                    JSONObject response;
+                    if (!TextUtils.isEmpty(secret)) {
+                        String respAuth = conn.getHeaderField("X-Novagram-Auth");
+                        if (!verifySyncAuth(secret, "POST", url.getPath(), respBytes, respAuth)) {
+                            mainHandler.post(() -> {
+                                if (callback != null) callback.onError("Invalid response auth");
+                            });
+                            return;
+                        }
+                        byte[] respAad = NovagramSyncCrypto.buildSyncAad("res", "POST", url.getPath(), requestNonce);
+                        response = openSyncPayload(rawBody, secret, respAad);
+                    } else {
+                        response = new JSONObject(rawBody);
+                    }
                     if (response == null) {
                         mainHandler.post(() -> {
                             if (callback != null) callback.onError("Invalid encrypted response");
@@ -784,6 +799,7 @@ public class NovagramTags {
                         int contentLength = 0;
                         boolean badRequest = false;
                         String authHeader = "";
+                        String requestNonce = "";
                         for (int i = 1; i < headerLines.length; i++) {
                             String line = headerLines[i];
                             String low = line.toLowerCase(Locale.ROOT);
@@ -797,6 +813,8 @@ public class NovagramTags {
                                 }
                             } else if (low.startsWith("x-novagram-auth:")) {
                                 authHeader = line.substring(16).trim();
+                            } else if (low.startsWith("x-novagram-nonce:")) {
+                                requestNonce = line.substring(17).trim();
                             }
                         }
                         if (badRequest || contentLength < 0 || contentLength > MAX_SYNC_BYTES) {
@@ -824,16 +842,23 @@ public class NovagramTags {
                             sock.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
                             continue;
                         }
+                        if (requestNonce.isEmpty()) {
+                            sock.getOutputStream().write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                            continue;
+                        }
                         if (contentLength > 0) {
-                            JSONObject incoming = openSyncPayload(new String(bodyBytes, StandardCharsets.UTF_8), curSecret);
+                            byte[] reqAad = NovagramSyncCrypto.buildSyncAad("req", method, path, requestNonce);
+                            JSONObject incoming = openSyncPayload(new String(bodyBytes, StandardCharsets.UTF_8), curSecret, reqAad);
                             if (incoming == null) {
                                 sock.getOutputStream().write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
                                 continue;
                             }
                             applySyncPayload(incoming);
                         }
-                        byte[] resp = sealSyncPayload(buildSyncPayload(), curSecret).toString().getBytes(StandardCharsets.UTF_8);
-                        String hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + resp.length + "\r\nConnection: close\r\n\r\n";
+                        byte[] respAad = NovagramSyncCrypto.buildSyncAad("res", method, path, requestNonce);
+                        byte[] resp = sealSyncPayload(buildSyncPayload(), curSecret, respAad).toString().getBytes(StandardCharsets.UTF_8);
+                        String respAuth = buildSyncAuth(curSecret, method, path, resp);
+                        String hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nX-Novagram-Auth: " + respAuth + "\r\nContent-Length: " + resp.length + "\r\nConnection: close\r\n\r\n";
                         OutputStream out = sock.getOutputStream();
                         out.write(hdr.getBytes(StandardCharsets.UTF_8));
                         out.write(resp);
@@ -856,9 +881,12 @@ public class NovagramTags {
         }
         org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
             try {
-                JSONObject sealedReq = sealSyncPayload(buildSyncPayload(), secret);
-                String urlStr = "http://" + ip.trim() + ":" + port + "/api/sync";
-                postJson(urlStr, sealedReq, secret, new JsonCallback() {
+                String path = "/api/sync";
+                String reqNonce = NovagramSyncCrypto.makeSyncNonce();
+                byte[] reqAad = NovagramSyncCrypto.buildSyncAad("req", "POST", path, reqNonce);
+                JSONObject sealedReq = sealSyncPayload(buildSyncPayload(), secret, reqAad);
+                String urlStr = "http://" + ip.trim() + ":" + port + path;
+                postJson(urlStr, sealedReq, secret, reqNonce, new JsonCallback() {
                     @Override
                     public void onSuccess(JSONObject response) {
                         int changes = applySyncPayload(response);
@@ -885,12 +913,16 @@ public class NovagramTags {
         if (ApplicationLoader.applicationContext == null || !isLocalSyncHost(ip) || port <= 0 || port > 65535 || TextUtils.isEmpty(secret)) {
             return;
         }
+        String sealedSecret = NovagramSyncCrypto.sealSecret(secret);
+        if (TextUtils.isEmpty(sealedSecret)) {
+            return;
+        }
         ApplicationLoader.applicationContext
                 .getSharedPreferences(PEER_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString("ip", ip)
                 .putInt("port", port)
-                .putString("secret", NovagramSyncCrypto.sealSecret(secret))
+                .putString("secret", sealedSecret)
                 .apply();
     }
 
