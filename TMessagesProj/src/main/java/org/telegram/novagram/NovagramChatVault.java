@@ -1,0 +1,133 @@
+package org.telegram.novagram;
+
+import android.app.Activity;
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.Build;
+import android.os.CancellationSignal;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.UserConfig;
+
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Per-account chat lock vault: hides notifications and gates opening locked
+ * chats behind Android biometric / device PIN authentication.
+ */
+public final class NovagramChatVault {
+
+    private static final String PREFS_NAME = "novagram_chat_vault";
+    private static final String KEY_LOCKED_PREFIX = "locked_";
+    private static final Object LOCK = new Object();
+
+    private NovagramChatVault() {
+    }
+
+    private static SharedPreferences prefs() {
+        Context ctx = ApplicationLoader.applicationContext;
+        return ctx != null ? ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) : null;
+    }
+
+    private static String keyForAccount(int account) {
+        long selfId = UserConfig.getInstance(account).getClientUserId();
+        return KEY_LOCKED_PREFIX + (selfId != 0 ? selfId : account);
+    }
+
+    public static boolean isLocked(int account, long dialogId) {
+        if (dialogId == 0) {
+            return false;
+        }
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return false;
+        }
+        String target = Long.toString(dialogId);
+        synchronized (LOCK) {
+            Set<String> set = p.getStringSet(keyForAccount(account), Collections.emptySet());
+            return set != null && set.contains(target);
+        }
+    }
+
+    public static void setLocked(int account, long dialogId, boolean locked) {
+        if (dialogId == 0) {
+            return;
+        }
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return;
+        }
+        String key = keyForAccount(account);
+        String target = Long.toString(dialogId);
+        synchronized (LOCK) {
+            Set<String> current = p.getStringSet(key, null);
+            HashSet<String> next = current != null ? new HashSet<>(current) : new HashSet<>();
+            if (locked) {
+                next.add(target);
+            } else {
+                next.remove(target);
+            }
+            p.edit().putStringSet(key, next).apply();
+        }
+    }
+
+    public static boolean toggleLocked(int account, long dialogId) {
+        boolean next = !isLocked(account, dialogId);
+        setLocked(account, dialogId, next);
+        return next;
+    }
+
+    public static int lockedCount(int account) {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return 0;
+        }
+        synchronized (LOCK) {
+            Set<String> set = p.getStringSet(keyForAccount(account), Collections.emptySet());
+            return set != null ? set.size() : 0;
+        }
+    }
+
+    public static void clearAll() {
+        SharedPreferences p = prefs();
+        if (p != null) {
+            synchronized (LOCK) {
+                p.edit().clear().commit();
+            }
+        }
+    }
+
+    /** Returns true if a prompt was shown and caller should wait for onSuccess. */
+    public static boolean authenticate(Activity activity, String title, String subtitle, Runnable onSuccess) {
+        if (activity == null || Build.VERSION.SDK_INT < 30) {
+            return false;
+        }
+        KeyguardManager km = (KeyguardManager) activity.getSystemService(Context.KEYGUARD_SERVICE);
+        if (km == null || !km.isDeviceSecure()) {
+            return false;
+        }
+        BiometricPrompt prompt = new BiometricPrompt.Builder(activity)
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .build();
+        prompt.authenticate(new CancellationSignal(), activity.getMainExecutor(),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        if (onSuccess != null) {
+                            AndroidUtilities.runOnUIThread(onSuccess);
+                        }
+                    }
+                });
+        return true;
+    }
+}

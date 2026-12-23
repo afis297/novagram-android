@@ -165,6 +165,7 @@ public class NovagramPasscode {
 
     private static void wipeNovagramStores(Context context) {
         NovagramE2EE.wipeAllKeys();
+        NovagramChatVault.clearAll();
         NovagramOfflineCache.getInstance().clearCache();
         Context ctx = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext : context;
         if (ctx != null) {

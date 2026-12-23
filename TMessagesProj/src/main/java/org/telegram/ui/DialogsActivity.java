@@ -8050,24 +8050,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     Bundle args = new Bundle();
                     args.putInt("folderId", dialogFolder.folder.id);
                     if (dialogFolder.folder.id == 1 && org.telegram.novagram.NovagramConfig.lockArchive
-                            && android.os.Build.VERSION.SDK_INT >= 30 && getParentActivity() != null) {
-                        android.app.KeyguardManager km = (android.app.KeyguardManager) getParentActivity().getSystemService(Context.KEYGUARD_SERVICE);
-                        if (km != null && km.isDeviceSecure()) {
-                            android.hardware.biometrics.BiometricPrompt prompt = new android.hardware.biometrics.BiometricPrompt.Builder(getParentActivity())
-                                    .setTitle("Архив NovaGram")
-                                    .setSubtitle("Подтвердите личность для входа в архив")
-                                    .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK
-                                            | android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-                                    .build();
-                            prompt.authenticate(new android.os.CancellationSignal(), getParentActivity().getMainExecutor(),
-                                    new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                                        @Override
-                                        public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) {
-                                            AndroidUtilities.runOnUIThread(() -> presentFragment(new DialogsActivity(args)));
-                                        }
-                                    });
-                            return;
-                        }
+                            && org.telegram.novagram.NovagramChatVault.authenticate(
+                                    getParentActivity(),
+                                    "Архив NovaGram",
+                                    "Подтвердите личность для входа в архив",
+                                    () -> presentFragment(new DialogsActivity(args)))) {
+                        return;
                     }
                     presentFragment(new DialogsActivity(args));
                     return;
@@ -8229,6 +8217,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     }
                 }
                 args.putLong("chat_id", -did);
+            }
+            if (org.telegram.novagram.NovagramChatVault.isLocked(currentAccount, dialogId)
+                    && org.telegram.novagram.NovagramChatVault.authenticate(
+                            getParentActivity(),
+                            "Сейф чатов NovaGram",
+                            "Подтвердите личность для открытия чата",
+                            () -> presentFragment(new ChatActivity(args)))) {
+                return;
             }
             if (message_id != 0) {
                 args.putInt("message_id", message_id);

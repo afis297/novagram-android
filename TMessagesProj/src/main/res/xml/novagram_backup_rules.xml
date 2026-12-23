@@ -3,4 +3,5 @@
     <exclude domain="sharedpref" path="novagram_e2ee.xml"/>
     <exclude domain="sharedpref" path="novagram_sync_peer.xml"/>
     <exclude domain="sharedpref" path="novagram_passcode.xml"/>
+    <exclude domain="sharedpref" path="novagram_chat_vault.xml"/>
 </full-backup-content>

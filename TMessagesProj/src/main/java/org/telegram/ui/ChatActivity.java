@@ -20944,10 +20944,17 @@ public class ChatActivity extends BaseFragment implements
         }
         final int delMode = org.telegram.novagram.NovagramKeepConfig.getDeletedMode(dialogId, topicId);
         final int editMode = org.telegram.novagram.NovagramKeepConfig.getEditedMode(dialogId, topicId);
-        final CharSequence[] options = new CharSequence[]{
-                "Удалённые: " + novagramKeepModeLabel(delMode),
-                "Правки: " + novagramKeepModeLabel(editMode)
-        };
+        final boolean lockedInVault = topicId == 0 && org.telegram.novagram.NovagramChatVault.isLocked(currentAccount, dialogId);
+        final CharSequence[] options = topicId == 0
+                ? new CharSequence[]{
+                        "Удалённые: " + novagramKeepModeLabel(delMode),
+                        "Правки: " + novagramKeepModeLabel(editMode),
+                        lockedInVault ? "Сейф чатов: вкл (PIN/биометрия)" : "Сейф чатов: выкл"
+                }
+                : new CharSequence[]{
+                        "Удалённые: " + novagramKeepModeLabel(delMode),
+                        "Правки: " + novagramKeepModeLabel(editMode)
+                };
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle(topicId != 0 ? "Сохранение для топика" : "Сохранение сообщений");
         builder.setItems(options, (dialog, which) -> {
@@ -20955,6 +20962,11 @@ public class ChatActivity extends BaseFragment implements
                 org.telegram.novagram.NovagramKeepConfig.setDeletedMode(dialogId, topicId, (delMode + 1) % 3);
             } else if (which == 1) {
                 org.telegram.novagram.NovagramKeepConfig.setEditedMode(dialogId, topicId, (editMode + 1) % 3);
+            } else if (which == 2 && topicId == 0) {
+                boolean next = org.telegram.novagram.NovagramChatVault.toggleLocked(currentAccount, dialogId);
+                BulletinFactory.of(this).createSimpleBulletin(
+                        next ? R.raw.ic_pin : R.raw.info,
+                        next ? "Чат добавлен в сейф (уведомления скрыты)" : "Чат убран из сейфа").show();
             }
             showNovagramKeepRulesDialog(dialogId, topicId);
         });
