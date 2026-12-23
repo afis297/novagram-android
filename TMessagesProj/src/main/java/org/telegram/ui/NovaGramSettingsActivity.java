@@ -10,6 +10,8 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.novagram.NovagramConfig;
+import org.telegram.novagram.NovagramTrust;
+import org.telegram.novagram.NovagramUpdater;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BulletinFactory;
@@ -231,6 +233,9 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     static final int BUTTON_TRUST = 194;
     static final int BUTTON_ZALGO_FILTER = 195;
     static final int BUTTON_GHOST_ACCOUNT = 196;
+    static final int BUTTON_UPDATE_BETA = 197;
+    static final int BUTTON_UPDATE_CHECK = 198;
+    static final int BUTTON_UPDATE_INSTALL = 199;
     static final int BUTTON_BOTTOM_TAB_BASE = 200;
     static final int BUTTON_FOLDER_TAB_BASE = 10000;
 
@@ -248,6 +253,10 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     private boolean tgWsRefreshScheduled;
     private String lastTgWsStatusText;
     private final Runnable tgWsRefreshRunnable = this::refreshTgWsStatus;
+    private boolean updateCheckStarted;
+    private boolean updateChecking;
+    private boolean updateDownloading;
+    private String updateStatusText;
 
     public static NovaGramSettingsActivity newInstance(int section) {
         return newInstance(section, -1);
@@ -344,6 +353,10 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (section == 0 && !updateCheckStarted) {
+            updateCheckStarted = true;
+            startUpdateCheck(false);
+        }
         if (section == SECTION_TOS) {
             maybeShowTosWarning();
         }
@@ -366,6 +379,73 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         tgWsResumed = false;
         cancelTgWsRefresh();
         super.onFragmentDestroy();
+    }
+
+    private void startUpdateCheck(boolean userInitiated) {
+        if (updateChecking || updateDownloading) {
+            return;
+        }
+        updateChecking = true;
+        if (userInitiated) {
+            updateStatusText = "Проверка…";
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        }
+        final boolean beta = NovagramUpdater.isBetaChannel();
+        NovagramUpdater.checkForUpdates(beta, (info, error) -> {
+            updateChecking = false;
+            if (error != null) {
+                updateStatusText = "Ошибка";
+                if (userInitiated) {
+                    BulletinFactory.of(this).createErrorBulletin("Обновления: " + error).show();
+                }
+            } else if (info != null && info.updateAvailable) {
+                updateStatusText = "Доступна " + info.tagName;
+                if (userInitiated) {
+                    BulletinFactory.of(this)
+                            .createSimpleBulletin(R.raw.info, "Доступно обновление " + info.tagName)
+                            .show();
+                }
+            } else {
+                updateStatusText = "Актуально";
+                if (userInitiated) {
+                    BulletinFactory.of(this)
+                            .createSimpleBulletin(R.raw.contact_check, "Установлена последняя версия")
+                            .show();
+                }
+            }
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        });
+    }
+
+    private void startUpdateDownload() {
+        NovagramUpdater.UpdateInfo info = NovagramUpdater.getCachedUpdate();
+        if (info == null || !info.updateAvailable || updateDownloading) {
+            return;
+        }
+        if (getParentActivity() == null) {
+            return;
+        }
+        updateDownloading = true;
+        AlertDialog progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_LOADING);
+        progressDialog.setCanCancel(false);
+        progressDialog.setMessage("Подготовка обновления…");
+        showDialog(progressDialog);
+        NovagramUpdater.downloadAndInstall(getParentActivity(), info,
+                (percent, stage) -> {
+                    if (progressDialog.isShowing()) {
+                        progressDialog.setMessage(stage);
+                    }
+                },
+                error -> {
+                    updateDownloading = false;
+                    try {
+                        progressDialog.dismiss();
+                    } catch (Throwable ignored) {
+                    }
+                    if (error != null) {
+                        BulletinFactory.of(this).createErrorBulletin(error).show();
+                    }
+                });
     }
 
     private void maybeShowTosWarning() {
@@ -460,6 +540,22 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(BUTTON_IMPORT_SETTINGS, R.drawable.msg_download, "Импортировать настройки из буфера"));
         items.add(UItem.asButton(BUTTON_RESET_SETTINGS, R.drawable.msg_reset, "Сбросить настройки NovaGram"));
         items.add(UItem.asShadow("Экспорт сохраняет JSON-файл."));
+        items.add(UItem.asHeader("Обновления"));
+        NovagramUpdater.UpdateInfo cachedUpdate = NovagramUpdater.getCachedUpdate();
+        if (cachedUpdate != null && cachedUpdate.updateAvailable) {
+            items.add(UItem.asButton(BUTTON_UPDATE_INSTALL,
+                    R.drawable.msg_download,
+                    "Обновить до " + cachedUpdate.tagName).accent());
+        }
+        items.add(UItem.asCheck(BUTTON_UPDATE_BETA, "Тестовые обновления (beta)")
+                .setChecked(NovagramUpdater.isBetaChannel()));
+        String updateValue = updateStatusText != null
+                ? updateStatusText
+                : NovagramTrust.getVersionName(ApplicationLoader.applicationContext);
+        items.add(UItem.asButton(BUTTON_UPDATE_CHECK,
+                R.drawable.msg_retry,
+                "Проверить обновления",
+                updateValue));
         items.add(UItem.asHeader("О проекте"));
         items.add(UItem.asButton(BUTTON_TRUST,
                 R.drawable.msg_info,
@@ -2207,6 +2303,22 @@ public class NovaGramSettingsActivity extends UniversalFragment {
 
             case BUTTON_TRUST:
                 presentFragment(new NovagramTrustActivity());
+                break;
+
+            case BUTTON_UPDATE_BETA: {
+                boolean next = !NovagramUpdater.isBetaChannel();
+                NovagramUpdater.setBetaChannel(next);
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                startUpdateCheck(false);
+                break;
+            }
+
+            case BUTTON_UPDATE_CHECK:
+                startUpdateCheck(true);
+                break;
+
+            case BUTTON_UPDATE_INSTALL:
+                startUpdateDownload();
                 break;
 
             case BUTTON_SAVE_DELETED:
