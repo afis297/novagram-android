@@ -505,6 +505,7 @@ public class NovagramDeletedMessages {
                         return null;
                     }
                 }
+                pruneMediaArchive(dir, 500L * 1024L * 1024L);
                 return dest.getAbsolutePath();
             } catch (Throwable e) {
                 FileLog.e(e);
@@ -514,6 +515,38 @@ public class NovagramDeletedMessages {
         } catch (Throwable e) {
             FileLog.e(e);
             return null;
+        }
+    }
+
+    private static void pruneMediaArchive(File dir, long maxBytes) {
+        try {
+            File[] files = dir.listFiles();
+            if (files == null || files.length == 0) {
+                return;
+            }
+            long total = 0;
+            for (File f : files) {
+                if (f.isFile()) {
+                    total += f.length();
+                }
+            }
+            if (total <= maxBytes) {
+                return;
+            }
+            java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            for (File f : files) {
+                if (total <= maxBytes) {
+                    break;
+                }
+                if (f.isFile()) {
+                    long len = f.length();
+                    if (f.delete()) {
+                        total -= len;
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
         }
     }
 

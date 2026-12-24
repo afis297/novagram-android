@@ -126,6 +126,8 @@ public class NovagramOfflineCache {
         public int docDuration;
         public String stickerEmoji;
         public int topicId;
+        public int replyToMsgId;
+        public int editDate;
         /** Channel post signature (kept separate from the real author name). */
         public String postAuthor;
         public boolean post;
@@ -171,6 +173,8 @@ public class NovagramOfflineCache {
                 if (docDuration > 0) obj.put("docDuration", docDuration);
                 if (stickerEmoji != null && !stickerEmoji.isEmpty()) obj.put("stickerEmoji", stickerEmoji);
                 if (topicId != 0) obj.put("topicId", topicId);
+                if (replyToMsgId != 0) obj.put("replyToMsgId", replyToMsgId);
+                if (editDate > 0) obj.put("editDate", editDate);
                 if (postAuthor != null && !postAuthor.isEmpty()) obj.put("postAuthor", postAuthor);
                 if (post) obj.put("post", true);
                 if (deleted) obj.put("deleted", true);
@@ -231,6 +235,8 @@ public class NovagramOfflineCache {
             msg.docDuration = obj.optInt("docDuration", 0);
             msg.stickerEmoji = obj.optString("stickerEmoji");
             msg.topicId = obj.optInt("topicId", 0);
+            msg.replyToMsgId = obj.optInt("replyToMsgId", 0);
+            msg.editDate = obj.optInt("editDate", 0);
             msg.postAuthor = obj.optString("postAuthor");
             msg.post = obj.optBoolean("post", false);
             msg.deleted = obj.optBoolean("deleted", false);
@@ -815,6 +821,12 @@ public class NovagramOfflineCache {
                         : (cm.out ? UserConfig.getInstance(message.currentAccount).getClientUserId() : (dialogId > 0 ? dialogId : 0));
                 if (dialogId < 0 && ChatObject.isForum(MessagesController.getInstance(message.currentAccount).getChat(-dialogId))) {
                     cm.topicId = (int) MessageObject.getTopicId(message.currentAccount, message.messageOwner, true);
+                }
+                if (message.messageOwner.reply_to != null && message.messageOwner.reply_to.reply_to_msg_id != 0) {
+                    cm.replyToMsgId = message.messageOwner.reply_to.reply_to_msg_id;
+                }
+                if (message.messageOwner.edit_date > 0) {
+                    cm.editDate = message.messageOwner.edit_date;
                 }
                 cm.postAuthor = message.messageOwner.post_author;
                 cm.post = message.messageOwner.post;
@@ -2788,14 +2800,23 @@ public class NovagramOfflineCache {
             // readMax 0 means "nothing read yet": incoming messages are unread, not read.
             // Preserved deleted (kept) messages are always treated as read like their DB rows.
             msg.unread = !cm.out && !cm.deleted && cm.messageId > readMax;
-            if (cm.topicId > 0) {
+            if (cm.topicId > 0 || cm.replyToMsgId > 0) {
                 TLRPC.TL_messageReplyHeader rh = new TLRPC.TL_messageReplyHeader();
-                rh.flags |= 16 | 8;
-                rh.forum_topic = true;
-                rh.reply_to_top_id = cm.topicId;
-                rh.reply_to_msg_id = cm.topicId;
+                rh.flags |= 16;
+                if (cm.topicId > 0) {
+                    rh.flags |= 8;
+                    rh.forum_topic = true;
+                    rh.reply_to_top_id = cm.topicId;
+                    rh.reply_to_msg_id = cm.replyToMsgId > 0 ? cm.replyToMsgId : cm.topicId;
+                } else {
+                    rh.reply_to_msg_id = cm.replyToMsgId;
+                }
                 msg.reply_to = rh;
                 msg.flags |= 8;
+            }
+            if (cm.editDate > 0) {
+                msg.edit_date = cm.editDate;
+                msg.flags |= 32768; // FLAG_15: edit_date
             }
             if (cm.out) {
                 msg.flags |= 2;
@@ -2911,6 +2932,23 @@ public class NovagramOfflineCache {
                 msg.message = "(медиа не сохранено)";
             }
             res.messages.add(msg);
+        }
+        if (!res.messages.isEmpty()) {
+            // Link replyMessage pointers for replies whose targets are inside the cached page.
+            java.util.HashMap<Integer, TLRPC.Message> byId = new java.util.HashMap<>(res.messages.size());
+            for (int i = 0; i < res.messages.size(); i++) {
+                TLRPC.Message m = res.messages.get(i);
+                byId.put(m.id, m);
+            }
+            for (int i = 0; i < res.messages.size(); i++) {
+                TLRPC.Message m = res.messages.get(i);
+                if (m.reply_to != null && m.reply_to.reply_to_msg_id > 0 && m.reply_to.reply_to_msg_id != m.id) {
+                    TLRPC.Message target = byId.get(m.reply_to.reply_to_msg_id);
+                    if (target != null) {
+                        m.replyMessage = target;
+                    }
+                }
+            }
         }
         if (!pathRecords.isEmpty()) {
             // One DB transaction for the whole page instead of one queue task/transaction per photo

@@ -915,7 +915,13 @@ public final class NovagramHistoryStore {
             values.put("blob", blob);
             putStructuredValues(values, snapshot);
             try {
-                return database.insert("edited_messages", null, values);
+                long rowId = database.insert("edited_messages", null, values);
+                // Keep edit history bounded per account (20k newest revisions).
+                database.execSQL(
+                        "DELETE FROM edited_messages WHERE account_id=? AND id NOT IN ("
+                                + "SELECT id FROM edited_messages WHERE account_id=? ORDER BY id DESC LIMIT 20000)",
+                        new Object[]{account, account});
+                return rowId;
             } catch (Throwable e) {
                 FileLog.e(e);
                 return 0;
