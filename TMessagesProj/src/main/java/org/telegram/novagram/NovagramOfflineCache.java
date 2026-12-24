@@ -984,8 +984,10 @@ public class NovagramOfflineCache {
         }
         long fromId = MessageObject.getPeerId(message.messageOwner.from_id);
         if (fromId == 0) {
-            // Private chat: the peer is the author of the incoming message.
-            fromId = message.getDialogId();
+            // Only private chats imply the peer as the author of an incoming message.
+            if (!message.isOut() && message.getDialogId() > 0) {
+                fromId = message.getDialogId();
+            }
         }
         String resolved = "";
         if (fromId > 0) {

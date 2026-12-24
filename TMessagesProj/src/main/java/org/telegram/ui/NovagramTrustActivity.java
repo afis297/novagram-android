@@ -12,6 +12,7 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.novagram.NovagramTrust;
+import org.telegram.novagram.NovagramUpdater;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -27,6 +28,9 @@ public class NovagramTrustActivity extends UniversalFragment {
     private static final int ID_COPY_SIGNING = 1;
     private static final int ID_COPY_APK_HASH = 2;
     private static final int ID_COPY_REPORT = 3;
+    private static final int ID_OPEN_RELEASES = 4;
+    private static final String REPO_URL = "https://github.com/afis297/novagram-android";
+    private static final String RELEASES_URL = REPO_URL + "/releases";
 
     private String apkSha256;
     private boolean hashLoading;
@@ -35,6 +39,11 @@ public class NovagramTrustActivity extends UniversalFragment {
     @Override
     protected CharSequence getTitle() {
         return LocaleController.getString(R.string.NovagramTrustTitle);
+    }
+
+    @Override
+    public void setTitleOverlayText(String title, int titleId, Runnable action) {
+        // Keep the screen title readable even while offline.
     }
 
     @Override
@@ -78,7 +87,12 @@ public class NovagramTrustActivity extends UniversalFragment {
         build.append(LocaleController.getString(R.string.NovagramTrustType))
                 .append(": ").append(LocaleController.getString(BuildVars.DEBUG_VERSION
                         ? R.string.NovagramTrustDebugBuild
-                        : R.string.NovagramTrustReleaseBuild));
+                        : R.string.NovagramTrustReleaseBuild))
+                .append('\n')
+                .append("Канал обновлений: ")
+                .append(NovagramUpdater.isBetaChannel() ? "Тестовый (beta)" : "Стабильный")
+                .append('\n')
+                .append("Репозиторий: ").append(REPO_URL);
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.NovagramTrustBuildHeader)));
         items.add(UItem.asShadow(build.toString()));
@@ -100,6 +114,8 @@ public class NovagramTrustActivity extends UniversalFragment {
                 LocaleController.getString(R.string.NovagramTrustCopyApk)));
         items.add(UItem.asButton(ID_COPY_REPORT,
                 LocaleController.getString(R.string.NovagramTrustCopy)));
+        items.add(UItem.asButton(ID_OPEN_RELEASES,
+                "Открыть релизы на GitHub"));
     }
 
     private String wrapHex(String hash) {
@@ -185,6 +201,10 @@ public class NovagramTrustActivity extends UniversalFragment {
                             context,
                             apkSha256,
                             NovagramTrust.getSigningCertSha256(context)));
+        } else if (item.id == ID_OPEN_RELEASES) {
+            org.telegram.messenger.browser.Browser.openUrl(
+                    getParentActivity() != null ? getParentActivity() : context,
+                    RELEASES_URL);
         }
     }
 
