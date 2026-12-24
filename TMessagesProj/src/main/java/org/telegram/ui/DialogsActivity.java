@@ -11357,10 +11357,20 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         MessagesController messagesController = AccountInstance.getInstance(currentAccount).getMessagesController();
         if (dialogsType == DIALOGS_TYPE_DEFAULT) {
-            if (folderId == 0 && isAllChatsUnreadOnlyList()) {
-                return messagesController.dialogsUnreadOnly;
+            ArrayList<TLRPC.Dialog> base = (folderId == 0 && isAllChatsUnreadOnlyList())
+                    ? messagesController.dialogsUnreadOnly
+                    : messagesController.getDialogs(folderId);
+            if (org.telegram.novagram.NovagramChatVault.lockedCount(currentAccount) <= 0) {
+                return base;
             }
-            return messagesController.getDialogs(folderId);
+            ArrayList<TLRPC.Dialog> filtered = new ArrayList<>(base.size());
+            for (int i = 0, n = base.size(); i < n; i++) {
+                TLRPC.Dialog d = base.get(i);
+                if (d == null || !org.telegram.novagram.NovagramChatVault.isLocked(currentAccount, d.id)) {
+                    filtered.add(d);
+                }
+            }
+            return filtered;
         } else if (dialogsType == DIALOGS_TYPE_WIDGET || dialogsType == DIALOGS_TYPE_IMPORT_HISTORY) {
             return messagesController.dialogsServerOnly;
         } else if (dialogsType == DIALOGS_TYPE_ADD_USERS_TO) {

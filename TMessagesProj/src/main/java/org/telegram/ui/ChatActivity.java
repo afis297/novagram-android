@@ -20964,9 +20964,10 @@ public class ChatActivity extends BaseFragment implements
                 org.telegram.novagram.NovagramKeepConfig.setEditedMode(dialogId, topicId, (editMode + 1) % 3);
             } else if (which == 2 && topicId == 0) {
                 boolean next = org.telegram.novagram.NovagramChatVault.toggleLocked(currentAccount, dialogId);
+                getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
                 BulletinFactory.of(this).createSimpleBulletin(
                         next ? R.raw.ic_pin : R.raw.info,
-                        next ? "Чат добавлен в сейф (уведомления скрыты)" : "Чат убран из сейфа").show();
+                        next ? "Чат добавлен в сейф (скрыт из списка и уведомлений)" : "Чат убран из сейфа").show();
             }
             showNovagramKeepRulesDialog(dialogId, topicId);
         });

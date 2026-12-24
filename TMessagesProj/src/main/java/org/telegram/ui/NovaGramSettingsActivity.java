@@ -9,6 +9,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.novagram.NovagramChatVault;
 import org.telegram.novagram.NovagramConfig;
 import org.telegram.novagram.NovagramTrust;
 import org.telegram.novagram.NovagramUpdater;
@@ -236,6 +237,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     static final int BUTTON_UPDATE_BETA = 197;
     static final int BUTTON_UPDATE_CHECK = 198;
     static final int BUTTON_UPDATE_INSTALL = 199;
+    static final int BUTTON_CHAT_VAULT = 9999;
     static final int BUTTON_BOTTOM_TAB_BASE = 200;
     static final int BUTTON_FOLDER_TAB_BASE = 10000;
 
@@ -448,6 +450,54 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 });
     }
 
+    private void openChatVaultDialog() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        Runnable showList = () -> {
+            java.util.ArrayList<Long> ids = NovagramChatVault.getLockedIds(currentAccount);
+            if (ids.isEmpty()) {
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Сейф чатов пуст").show();
+                return;
+            }
+            CharSequence[] titles = new CharSequence[ids.size()];
+            for (int i = 0; i < ids.size(); i++) {
+                titles[i] = org.telegram.messenger.DialogObject.getName(currentAccount, ids.get(i));
+            }
+            AlertDialog.Builder b = new AlertDialog.Builder(getParentActivity());
+            b.setTitle("Сейф чатов (" + ids.size() + ")");
+            b.setItems(titles, (d, which) -> {
+                long did = ids.get(which);
+                android.os.Bundle args = new android.os.Bundle();
+                if (org.telegram.messenger.DialogObject.isEncryptedDialog(did)) {
+                    args.putInt("enc_id", org.telegram.messenger.DialogObject.getEncryptedChatId(did));
+                } else if (org.telegram.messenger.DialogObject.isUserDialog(did)) {
+                    args.putLong("user_id", did);
+                } else {
+                    args.putLong("chat_id", -did);
+                }
+                presentFragment(new ChatActivity(args));
+            });
+            b.setNeutralButton("Открыть все", (d, w) -> {
+                for (long did : ids) {
+                    NovagramChatVault.setLocked(currentAccount, did, false);
+                }
+                org.telegram.messenger.NotificationCenter.getInstance(currentAccount)
+                        .postNotificationName(org.telegram.messenger.NotificationCenter.dialogsNeedReload);
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            });
+            b.setNegativeButton(LocaleController.getString(R.string.Close), null);
+            showDialog(b.create());
+        };
+        if (!NovagramChatVault.authenticate(
+                getParentActivity(),
+                "Сейф чатов NovaGram",
+                "Подтвердите личность для доступа к скрытым чатам",
+                showList)) {
+            showList.run();
+        }
+    }
+
     private void maybeShowTosWarning() {
         if (NovagramConfig.tosWarningAcknowledged || tosWarningShowing) {
             return;
@@ -556,6 +606,11 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 R.drawable.msg_retry,
                 "Проверить обновления",
                 updateValue));
+        int vaultCount = NovagramChatVault.lockedCount(currentAccount);
+        items.add(UItem.asButton(BUTTON_CHAT_VAULT,
+                R.drawable.msg_pin,
+                "Сейф чатов",
+                vaultCount > 0 ? String.valueOf(vaultCount) : "Пусто"));
         items.add(UItem.asHeader("О проекте"));
         items.add(UItem.asButton(BUTTON_TRUST,
                 R.drawable.msg_info,
@@ -2319,6 +2374,10 @@ public class NovaGramSettingsActivity extends UniversalFragment {
 
             case BUTTON_UPDATE_INSTALL:
                 startUpdateDownload();
+                break;
+
+            case BUTTON_CHAT_VAULT:
+                openChatVaultDialog();
                 break;
 
             case BUTTON_SAVE_DELETED:

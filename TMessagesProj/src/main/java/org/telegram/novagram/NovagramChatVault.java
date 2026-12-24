@@ -13,6 +13,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.UserConfig;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
@@ -92,6 +93,26 @@ public final class NovagramChatVault {
             Set<String> set = p.getStringSet(keyForAccount(account), Collections.emptySet());
             return set != null ? set.size() : 0;
         }
+    }
+
+    public static ArrayList<Long> getLockedIds(int account) {
+        ArrayList<Long> out = new ArrayList<>();
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return out;
+        }
+        synchronized (LOCK) {
+            Set<String> set = p.getStringSet(keyForAccount(account), Collections.emptySet());
+            if (set != null) {
+                for (String s : set) {
+                    try {
+                        out.add(Long.parseLong(s));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     public static void clearAll() {
