@@ -8218,13 +8218,18 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
                 args.putLong("chat_id", -did);
             }
-            if (org.telegram.novagram.NovagramChatVault.isLocked(currentAccount, dialogId)
-                    && org.telegram.novagram.NovagramChatVault.authenticate(
-                            getParentActivity(),
-                            "Сейф чатов NovaGram",
-                            "Подтвердите личность для открытия чата",
-                            () -> presentFragment(new ChatActivity(args)))) {
-                return;
+            if (org.telegram.novagram.NovagramChatVault.isLocked(currentAccount, dialogId)) {
+                final Bundle vaultArgs = new Bundle(args);
+                if (message_id != 0) {
+                    vaultArgs.putInt("message_id", message_id);
+                }
+                if (org.telegram.novagram.NovagramChatVault.authenticate(
+                        getParentActivity(),
+                        "Сейф чатов NovaGram",
+                        "Подтвердите личность для открытия чата",
+                        () -> presentFragment(new ChatActivity(vaultArgs)))) {
+                    return;
+                }
             }
             if (message_id != 0) {
                 args.putInt("message_id", message_id);
