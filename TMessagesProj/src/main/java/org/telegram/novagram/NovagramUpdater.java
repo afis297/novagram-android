@@ -149,8 +149,22 @@ public final class NovagramUpdater {
                     }
 
                     int cmp = compareVersions(normRemote, normLocal);
-                    boolean available = !normRemote.isEmpty()
-                            && (cmp > 0 || (prerelease && !normRemote.equalsIgnoreCase(normLocal)));
+                    boolean available = false;
+                    if (!normRemote.isEmpty()) {
+                        if (cmp > 0) {
+                            available = true;
+                        } else if (cmp == 0) {
+                            String lastTag = stripV(prefs().getString("installed_tag", ""));
+                            int remoteNg = parseSuffixNumber(normRemote, "ng");
+                            int localNg = parseSuffixNumber(!lastTag.isEmpty() ? lastTag : normLocal, "ng");
+                            if (remoteNg > 0 && remoteNg > localNg) {
+                                available = true;
+                            } else if (!normRemote.equalsIgnoreCase(normLocal)
+                                    && !normRemote.equalsIgnoreCase(lastTag)) {
+                                available = true;
+                            }
+                        }
+                    }
                     result = new UpdateInfo(tag, normRemote, prerelease, apkUrl, apkName, sumsUrl, available);
                     cachedUpdate = result;
                 }
@@ -215,6 +229,7 @@ public final class NovagramUpdater {
                 }
 
                 final File verifiedApk = apkFile;
+                prefs().edit().putString("installed_tag", info.tagName != null ? info.tagName : "").apply();
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -412,6 +427,20 @@ public final class NovagramUpdater {
             s = s.substring(1).trim();
         }
         return s;
+    }
+
+    private static int parseSuffixNumber(String normTag, String prefix) {
+        if (normTag == null) return 0;
+        int dash = normTag.indexOf('-');
+        if (dash < 0) return 0;
+        String suffix = normTag.substring(dash + 1).toLowerCase(Locale.US);
+        if (!suffix.startsWith(prefix)) return 0;
+        String digits = suffix.substring(prefix.length());
+        try {
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
     }
 
     static int compareVersions(String remote, String local) {
