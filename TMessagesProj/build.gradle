@@ -142,6 +142,7 @@ def novagramGitCommit = novagramGit(["rev-parse", "--short=12", "HEAD"])
 if (novagramGitCommit.isEmpty()) {
     novagramGitCommit = "unknown"
 }
+def novagramGitTag = (System.getenv("GITHUB_REF_TYPE") == "tag" ? System.getenv("GITHUB_REF_NAME")?.trim() : "") ?: novagramGit(["describe", "--tags", "--exact-match", "HEAD"])
 def novagramGitDirty = !novagramGit(["status", "--porcelain", "--untracked-files=no"]).isEmpty()
 def novagramBuildTime = System.getenv("SOURCE_DATE_EPOCH")?.trim()
 if (!novagramBuildTime) {
@@ -184,6 +185,7 @@ android {
 
         multiDexEnabled true
         buildConfigField "String", "NOVAGRAM_GIT_COMMIT", "\"" + novagramGitCommit.replace("\"", "") + "\""
+        buildConfigField "String", "NOVAGRAM_GIT_TAG", "\"" + novagramGitTag.replace("\"", "") + "\""
         buildConfigField "boolean", "NOVAGRAM_GIT_DIRTY", novagramGitDirty ? "true" : "false"
         buildConfigField "long", "NOVAGRAM_BUILD_TIME", novagramBuildTime + "L"
 

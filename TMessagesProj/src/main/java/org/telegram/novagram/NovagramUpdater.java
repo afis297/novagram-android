@@ -14,6 +14,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.Utilities;
 
 import java.io.ByteArrayOutputStream;
@@ -154,7 +155,9 @@ public final class NovagramUpdater {
                         if (cmp > 0) {
                             available = true;
                         } else if (cmp == 0) {
-                            String lastTag = stripV(prefs().getString("installed_tag", ""));
+                            String lastTag = stripV(BuildVars.NOVAGRAM_GIT_TAG != null && !BuildVars.NOVAGRAM_GIT_TAG.isEmpty()
+                                    ? BuildVars.NOVAGRAM_GIT_TAG
+                                    : prefs().getString("installed_tag", ""));
                             int remoteNg = parseSuffixNumber(normRemote, "ng");
                             int localNg = parseSuffixNumber(!lastTag.isEmpty() ? lastTag : normLocal, "ng");
                             if (remoteNg > 0 && remoteNg > localNg) {

@@ -26,6 +26,7 @@ public class BuildVars {
     public static boolean NO_SCOPED_STORAGE = Build.VERSION.SDK_INT <= 29;
     public static String BUILD_VERSION_STRING = BuildConfig.BUILD_VERSION_STRING;
     public static String NOVAGRAM_GIT_COMMIT = BuildConfig.NOVAGRAM_GIT_COMMIT;
+    public static String NOVAGRAM_GIT_TAG = BuildConfig.NOVAGRAM_GIT_TAG;
     public static boolean NOVAGRAM_GIT_DIRTY = BuildConfig.NOVAGRAM_GIT_DIRTY;
     public static long NOVAGRAM_BUILD_TIME = BuildConfig.NOVAGRAM_BUILD_TIME;
 
