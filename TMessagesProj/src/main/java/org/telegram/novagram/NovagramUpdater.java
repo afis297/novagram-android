@@ -149,25 +149,8 @@ public final class NovagramUpdater {
                         }
                     }
 
-                    int cmp = compareVersions(normRemote, normLocal);
-                    boolean available = false;
-                    if (!normRemote.isEmpty()) {
-                        if (cmp > 0) {
-                            available = true;
-                        } else if (cmp == 0) {
-                            String lastTag = stripV(BuildVars.NOVAGRAM_GIT_TAG != null && !BuildVars.NOVAGRAM_GIT_TAG.isEmpty()
-                                    ? BuildVars.NOVAGRAM_GIT_TAG
-                                    : prefs().getString("installed_tag", ""));
-                            int remoteNg = parseSuffixNumber(normRemote, "ng");
-                            int localNg = parseSuffixNumber(!lastTag.isEmpty() ? lastTag : normLocal, "ng");
-                            if (remoteNg > 0 && remoteNg > localNg) {
-                                available = true;
-                            } else if (!normRemote.equalsIgnoreCase(normLocal)
-                                    && !normRemote.equalsIgnoreCase(lastTag)) {
-                                available = true;
-                            }
-                        }
-                    }
+                    boolean available = !normRemote.isEmpty()
+                            && compareVersions(normRemote, normLocal) > 0;
                     result = new UpdateInfo(tag, normRemote, prerelease, apkUrl, apkName, sumsUrl, available);
                     cachedUpdate = result;
                 }
@@ -432,27 +415,15 @@ public final class NovagramUpdater {
         return s;
     }
 
-    private static int parseSuffixNumber(String normTag, String prefix) {
-        if (normTag == null) return 0;
-        int dash = normTag.indexOf('-');
-        if (dash < 0) return 0;
-        String suffix = normTag.substring(dash + 1).toLowerCase(Locale.US);
-        if (!suffix.startsWith(prefix)) return 0;
-        String digits = suffix.substring(prefix.length());
-        try {
-            return Integer.parseInt(digits);
-        } catch (NumberFormatException ignored) {
-            return 0;
-        }
-    }
-
     static int compareVersions(String remote, String local) {
         if (remote == null || remote.isEmpty()) return 0;
         if (local == null || local.isEmpty() || local.equals("?")) return 1;
         String rCore = remote.split("[-+]", 2)[0];
         String lCore = local.split("[-+]", 2)[0];
-        String[] rParts = rCore.split("\\.");
-        String[] lParts = lCore.split("\\.");
+        boolean rTest = isTestVersion(rCore);
+        boolean lTest = isTestVersion(lCore);
+        String[] rParts = stripTestSuffix(rCore).split("\\.");
+        String[] lParts = stripTestSuffix(lCore).split("\\.");
         int max = Math.max(rParts.length, lParts.length);
         for (int i = 0; i < max; i++) {
             long rv = i < rParts.length ? parseSegment(rParts[i]) : 0;
@@ -461,7 +432,18 @@ public final class NovagramUpdater {
                 return Long.compare(rv, lv);
             }
         }
+        if (rTest != lTest) {
+            return rTest ? -1 : 1;
+        }
         return 0;
+    }
+
+    private static boolean isTestVersion(String core) {
+        return core.toLowerCase(Locale.US).endsWith("t");
+    }
+
+    private static String stripTestSuffix(String core) {
+        return isTestVersion(core) ? core.substring(0, core.length() - 1) : core;
     }
 
     private static long parseSegment(String s) {
