@@ -93,8 +93,8 @@ public class NovagramServers {
     public static NovagramServer novagramServer() {
         NovagramServer s = new NovagramServer();
         s.id                 = ID_NOVAGRAM;
-        s.name               = "Novagram";
-        s.description        = "This is a test Novagram server.";
+        s.name               = "OwpenGram (тест)";
+        s.description        = "Тестовый сервер OwpenGram.";
         s.host               = DEFAULT_HOST;
         s.port               = DEFAULT_PORT;
         s.isOfficial         = true;
