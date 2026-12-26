@@ -2,6 +2,10 @@
 
 Кратко: что и зачем изменили. Новое сверху. Одна строка на изменение, без воды.
 
+## 2026-12-26 — экономия памяти: не поднимать 50 аккаунтов на старте
+
+- `NotificationPermissionDialog`: циклы по `MAX_ACCOUNT_COUNT` (observer и подсчёт непрочитанных) теперь пропускают неактивированные слоты; раньше при первом запуске создавались `MessagesStorage`/`MessagesController`/`ConnectionsManager` для всех 50 аккаунтов (50 `storageQueue_N`, 50 SQLite-баз и ~138 МБ `files/account1..49`).
+
 ## 2026-12-26 — иконка тестового сервера OwpenGram
 
 - `ServerSelectFragment`, `ServerInfoFragment`, `res/drawable-nodpi/server_owpengram.png`: унаследованный сервер `152.89.254.50:2398` показывается с логотипом OwpenGram (синий «>») вместо жёлтой иконки NovaGram; иконка NovaGram осталась у приложения (intro/splash).
