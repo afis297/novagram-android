@@ -512,7 +512,7 @@ public class ServerSelectFragment extends BaseFragment {
         if (ctx == null || server == null) return null;
         int res = 0;
         if (TextUtils.isEmpty(server.logoPath)) {
-            if (NovagramServers.ID_NOVAGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_novagram;
+            if (NovagramServers.ID_NOVAGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_owpengram;
             else if (NovagramServers.ID_TELEGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_telegram;
             if (res == 0) return null;
         }

@@ -426,7 +426,7 @@ public class ServerInfoFragment extends BaseFragment {
             if (ctx == null || server == null) return null;
             int res = 0;
             if (TextUtils.isEmpty(server.logoPath)) {
-                if (org.telegram.novagram.NovagramServers.ID_NOVAGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_novagram;
+                if (org.telegram.novagram.NovagramServers.ID_NOVAGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_owpengram;
                 else if (org.telegram.novagram.NovagramServers.ID_TELEGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_telegram;
                 if (res == 0) return null;
             }
