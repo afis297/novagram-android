@@ -91,6 +91,7 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkPath;
 import org.telegram.ui.Components.LinkSpanDrawable;
+import org.telegram.ui.Components.PermissionRequest;
 import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Components.URLSpanNoUnderline;
 
@@ -187,6 +188,19 @@ public class CameraScanActivity extends BaseFragment {
 
     public static BottomSheet showAsSheet(Activity parentActivity, boolean gallery, int type, CameraScanActivityDelegate cameraDelegate) {
         if (parentActivity == null) {
+            return null;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && parentActivity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            PermissionRequest.ensureAllPermissions(
+                    R.raw.permission_request_camera,
+                    R.string.QRCodePermissionNoCameraWithHint,
+                    new String[]{Manifest.permission.CAMERA},
+                    granted -> {
+                        if (granted) {
+                            showAsSheet(parentActivity, gallery, type, cameraDelegate);
+                        }
+                    });
             return null;
         }
         INavigationLayout[] actionBarLayout = new INavigationLayout[]{INavigationLayout.newLayout(parentActivity, false)};
