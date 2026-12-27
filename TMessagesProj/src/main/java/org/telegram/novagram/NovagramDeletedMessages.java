@@ -64,7 +64,7 @@ public class NovagramDeletedMessages {
             new java.util.concurrent.atomic.AtomicLong();
     private static volatile boolean loaded;
     private static volatile int loadedAccount = -1;
-    private static int batchDepth;
+    private static final ThreadLocal<Integer> batchDepth = ThreadLocal.withInitial(() -> 0);
 
     public static void preload() {
         ensureLoaded();
@@ -192,20 +192,24 @@ public class NovagramDeletedMessages {
         return result;
     }
 
-    /** Defers transaction commit while a large delete update is processed. */
-    public static synchronized void beginBatch() {
+    /** Defers transaction commit on the current thread while a batch is processed. */
+    public static void beginBatch() {
         ensureLoaded();
-        if (batchDepth == 0) {
+        int depth = batchDepth.get();
+        if (depth == 0) {
             NovagramHistoryStore.beginBatch();
         }
-        batchDepth++;
+        batchDepth.set(depth + 1);
     }
 
-    public static synchronized void endBatch() {
-        if (batchDepth > 0) {
-            batchDepth--;
+    public static void endBatch() {
+        int depth = batchDepth.get();
+        if (depth <= 0) {
+            return;
         }
-        if (batchDepth == 0) {
+        depth--;
+        batchDepth.set(depth);
+        if (depth == 0) {
             NovagramHistoryStore.endBatch(true);
         }
     }
@@ -219,19 +223,19 @@ public class NovagramDeletedMessages {
     }
 
     /** True when the message is a deleted message kept for this chat. */
-    public static synchronized boolean isKept(long dialogId, int mid) {
+    public static boolean isKept(long dialogId, int mid) {
         ensureLoaded();
         String key = key(dialogId, mid);
         return kept.containsKey(key) && !localDeleted.containsKey(key);
     }
 
     /** True when the user permanently removed a kept deleted message. */
-    public static synchronized boolean isLocallyDeleted(long dialogId, int mid) {
+    public static boolean isLocallyDeleted(long dialogId, int mid) {
         return isLocallyDeleted(NovagramHistoryStore.currentAccount(), dialogId, mid);
     }
 
     /** True when the user permanently removed a kept deleted message for the given account. */
-    public static synchronized boolean isLocallyDeleted(int account, long dialogId, int mid) {
+    public static boolean isLocallyDeleted(int account, long dialogId, int mid) {
         ensureLoaded();
         if (account == loadedAccount) {
             return localDeleted.containsKey(key(dialogId, mid));
@@ -240,22 +244,22 @@ public class NovagramDeletedMessages {
     }
 
     /** Records a message that the server deleted and this chat keeps. */
-    public static synchronized void markKept(long dialogId, int mid) {
+    public static void markKept(long dialogId, int mid) {
         markKept(dialogId, mid, null);
     }
 
     /** Records a kept message together with the full snapshot the clients can restore. */
-    public static synchronized void markKept(long dialogId, int mid, TLRPC.Message message) {
+    public static void markKept(long dialogId, int mid, TLRPC.Message message) {
         markKept(dialogId, mid, message, resolveTopicId(dialogId, message));
     }
 
     /** Records a kept message in the given topic (topicId == 0 for non-forum chats). */
-    public static synchronized void markKept(long dialogId, int mid, TLRPC.Message message, long topicId) {
+    public static void markKept(long dialogId, int mid, TLRPC.Message message, long topicId) {
         markKept(NovagramHistoryStore.currentAccount(), dialogId, mid, message, topicId);
     }
 
     /** Records a kept message in the given account and topic (topicId == 0 for non-forum chats). */
-    public static synchronized void markKept(int account, long dialogId, int mid, TLRPC.Message message, long topicId) {
+    public static void markKept(int account, long dialogId, int mid, TLRPC.Message message, long topicId) {
         ensureLoaded();
         String key = key(dialogId, mid);
         boolean activeAccount = (account == loadedAccount);
@@ -570,12 +574,12 @@ public class NovagramDeletedMessages {
     }
 
     /** Records a permanently removed kept message and drops its kept marker. */
-    public static synchronized void markLocalDeleted(long dialogId, int mid) {
+    public static void markLocalDeleted(long dialogId, int mid) {
         markLocalDeleted(NovagramHistoryStore.currentAccount(), dialogId, mid);
     }
 
     /** Records a permanently removed kept message for the given account and drops its kept marker. */
-    public static synchronized void markLocalDeleted(int account, long dialogId, int mid) {
+    public static void markLocalDeleted(int account, long dialogId, int mid) {
         ensureLoaded();
         String key = key(dialogId, mid);
         long timestamp = now();
@@ -591,12 +595,12 @@ public class NovagramDeletedMessages {
     }
 
     /** Drops a kept marker without turning it into a tombstone. */
-    public static synchronized void forgetKept(long dialogId, int mid) {
+    public static void forgetKept(long dialogId, int mid) {
         forgetKept(NovagramHistoryStore.currentAccount(), dialogId, mid);
     }
 
     /** Drops a kept marker for the given account without turning it into a tombstone. */
-    public static synchronized void forgetKept(int account, long dialogId, int mid) {
+    public static void forgetKept(int account, long dialogId, int mid) {
         ensureLoaded();
         if (account == loadedAccount) {
             String key = key(dialogId, mid);
@@ -609,14 +613,14 @@ public class NovagramDeletedMessages {
     }
 
     /** Returns true when this chat has at least one saved deleted message. */
-    public static synchronized boolean hasDeletedForDialog(long dialogId) {
+    public static boolean hasDeletedForDialog(long dialogId) {
         ensureLoaded();
         return NovagramHistoryStore.hasKeptForDialog(
                 NovagramHistoryStore.currentAccount(), dialogId);
     }
 
     /** Removes all saved deleted messages for a chat (tombstones are kept). */
-    public static synchronized int clearDeleted(long dialogId) {
+    public static int clearDeleted(long dialogId) {
         ensureLoaded();
         int account = NovagramHistoryStore.currentAccount();
         int cleared = NovagramHistoryStore.clearKept(account, dialogId);
@@ -688,7 +692,7 @@ public class NovagramDeletedMessages {
     }
 
     /** Merges the desktop state; newer kept entries win, tombstones always win. */
-    public static synchronized MergeResult mergeIncomingJson(JSONObject json) {
+    public static MergeResult mergeIncomingJson(JSONObject json) {
         MergeResult result = new MergeResult();
         if (json == null) {
             return result;

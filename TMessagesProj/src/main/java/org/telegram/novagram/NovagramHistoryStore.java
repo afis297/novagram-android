@@ -38,7 +38,7 @@ public final class NovagramHistoryStore {
     private static final Object LOCK = new Object();
     private static final int EDIT_PRUNE_INTERVAL = 100;
     private static final java.util.HashMap<Integer, Integer> editInsertsSincePrune = new java.util.HashMap<>();
-    private static final ArrayList<File> pendingMediaDeletes = new ArrayList<>();
+    private static final ThreadLocal<ArrayList<File>> pendingMediaDeletes = ThreadLocal.withInitial(ArrayList::new);
     private static Db helper;
 
     private NovagramHistoryStore() {
@@ -214,7 +214,7 @@ public final class NovagramHistoryStore {
 
     public static void closeAndDelete(Context context) {
         synchronized (LOCK) {
-            pendingMediaDeletes.clear();
+            pendingMediaDeletes.get().clear();
             editInsertsSincePrune.clear();
             if (helper != null) {
                 try {
@@ -251,69 +251,63 @@ public final class NovagramHistoryStore {
     // --------------------------------------------------------------------- deleted archive
 
     public static void beginBatch() {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return;
+        }
+        try {
+            if (!database.inTransaction()) {
+                database.beginTransactionNonExclusive();
             }
-            try {
-                if (!database.inTransaction()) {
-                    database.beginTransaction();
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
+        } catch (Throwable e) {
+            FileLog.e(e);
         }
     }
 
     public static void endBatch(boolean successful) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                pendingMediaDeletes.clear();
-                return;
-            }
-            ArrayList<File> toDelete = null;
-            try {
-                if (database.inTransaction()) {
-                    if (successful) {
-                        database.setTransactionSuccessful();
-                    }
-                    database.endTransaction();
+        SQLiteDatabase database = db();
+        if (database == null) {
+            pendingMediaDeletes.get().clear();
+            return;
+        }
+        ArrayList<File> toDelete = null;
+        try {
+            if (database.inTransaction()) {
+                if (successful) {
+                    database.setTransactionSuccessful();
                 }
-                if (successful && !pendingMediaDeletes.isEmpty()) {
-                    toDelete = new ArrayList<>(pendingMediaDeletes);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                pendingMediaDeletes.clear();
+                database.endTransaction();
             }
-            if (toDelete != null) {
-                deleteFiles(toDelete);
+            if (successful && !pendingMediaDeletes.get().isEmpty()) {
+                toDelete = new ArrayList<>(pendingMediaDeletes.get());
             }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            pendingMediaDeletes.get().clear();
+        }
+        if (toDelete != null) {
+            deleteFiles(toDelete);
         }
     }
 
     public static boolean hasLocalDeleted(int account, long dialogId, int mid) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return false;
-            }
-            Cursor cursor = null;
-            try {
-                cursor = database.query("local_deleted_messages", new String[]{"1"},
-                        "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
-                        null, null, null, "1");
-                return cursor != null && cursor.moveToFirst();
-            } catch (Throwable e) {
-                FileLog.e(e);
-                return false;
-            } finally {
-                if (cursor != null) cursor.close();
-            }
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return false;
+        }
+        Cursor cursor = null;
+        try {
+            cursor = database.query("local_deleted_messages", new String[]{"1"},
+                    "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
+                    null, null, null, "1");
+            return cursor != null && cursor.moveToFirst();
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
+        } finally {
+            if (cursor != null) cursor.close();
         }
     }
 
@@ -351,158 +345,150 @@ public final class NovagramHistoryStore {
 
     public static boolean upsertKept(int account, long dialogId, int mid, long ts,
                                      long topicId, String snapshot, byte[] blob) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return false;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return false;
+        }
+        if (hasLocalDeletedLocked(database, account, dialogId, mid)) {
+            return false;
+        }
+        long oldTs = 0;
+        String oldSnapshot = null;
+        byte[] oldBlob = null;
+        Cursor cursor = null;
+        try {
+            cursor = database.query("deleted_messages", new String[]{"ts", "snapshot", "blob"},
+                    "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
+                    null, null, null, "1");
+            if (cursor != null && cursor.moveToFirst()) {
+                oldTs = cursor.getLong(0);
+                oldSnapshot = cursor.getString(1);
+                oldBlob = cursor.getBlob(2);
             }
-            if (hasLocalDeletedLocked(database, account, dialogId, mid)) {
-                return false;
-            }
-            long oldTs = 0;
-            String oldSnapshot = null;
-            byte[] oldBlob = null;
-            Cursor cursor = null;
-            try {
-                cursor = database.query("deleted_messages", new String[]{"ts", "snapshot", "blob"},
-                        "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
-                        null, null, null, "1");
-                if (cursor != null && cursor.moveToFirst()) {
-                    oldTs = cursor.getLong(0);
-                    oldSnapshot = cursor.getString(1);
-                    oldBlob = cursor.getBlob(2);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
-            }
-            final long mergedTs = Math.max(ts, oldTs);
-            final String finalSnapshot = (snapshot == null || snapshot.isEmpty() || "{}".equals(snapshot))
-                    ? (oldSnapshot != null ? oldSnapshot : "")
-                    : snapshot;
-            final byte[] finalBlob = blob != null && blob.length > 0 ? blob : oldBlob;
-            ContentValues values = new ContentValues();
-            values.put("account_id", account);
-            values.put("dialog_id", dialogId);
-            values.put("mid", mid);
-            values.put("ts", mergedTs);
-            values.put("topic_id", topicId);
-            values.put("snapshot", finalSnapshot);
-            values.put("blob", finalBlob);
-            putStructuredValues(values, finalSnapshot);
-            try {
-                return database.insertWithOnConflict("deleted_messages", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1;
-            } catch (Throwable e) {
-                FileLog.e(e);
-                return false;
-            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        final long mergedTs = Math.max(ts, oldTs);
+        final String finalSnapshot = (snapshot == null || snapshot.isEmpty() || "{}".equals(snapshot))
+                ? (oldSnapshot != null ? oldSnapshot : "")
+                : snapshot;
+        final byte[] finalBlob = blob != null && blob.length > 0 ? blob : oldBlob;
+        ContentValues values = new ContentValues();
+        values.put("account_id", account);
+        values.put("dialog_id", dialogId);
+        values.put("mid", mid);
+        values.put("ts", mergedTs);
+        values.put("topic_id", topicId);
+        values.put("snapshot", finalSnapshot);
+        values.put("blob", finalBlob);
+        putStructuredValues(values, finalSnapshot);
+        try {
+            return database.insertWithOnConflict("deleted_messages", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
         }
     }
 
     public static void markLocalDeleted(int account, long dialogId, int mid, long ts) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return;
+        }
+        long oldTs = 0;
+        Cursor cursor = null;
+        try {
+            cursor = database.query("local_deleted_messages", new String[]{"ts"},
+                    "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
+                    null, null, null, "1");
+            if (cursor != null && cursor.moveToFirst()) {
+                oldTs = cursor.getLong(0);
             }
-            long oldTs = 0;
-            Cursor cursor = null;
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        ContentValues values = new ContentValues();
+        values.put("account_id", account);
+        values.put("dialog_id", dialogId);
+        values.put("mid", mid);
+        values.put("ts", Math.max(ts, oldTs));
+        boolean ownTransaction = false;
+        boolean committed = false;
+        boolean deletedKept = false;
+        try {
+            if (!database.inTransaction()) {
+                database.beginTransactionNonExclusive();
+                ownTransaction = true;
+            }
+            deletedKept = database.delete("deleted_messages", "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)}) > 0;
+            database.insertWithOnConflict("local_deleted_messages", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+            if (ownTransaction) {
+                database.setTransactionSuccessful();
+                database.endTransaction();
+                committed = true;
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
             try {
-                cursor = database.query("local_deleted_messages", new String[]{"ts"},
-                        "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
-                        null, null, null, "1");
-                if (cursor != null && cursor.moveToFirst()) {
-                    oldTs = cursor.getLong(0);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
+                if (ownTransaction && database.inTransaction()) database.endTransaction();
+            } catch (Throwable ignored) {
             }
-            ContentValues values = new ContentValues();
-            values.put("account_id", account);
-            values.put("dialog_id", dialogId);
-            values.put("mid", mid);
-            values.put("ts", Math.max(ts, oldTs));
-            boolean ownTransaction = false;
-            boolean committed = false;
-            boolean deletedKept = false;
-            try {
-                if (!database.inTransaction()) {
-                    database.beginTransaction();
-                    ownTransaction = true;
-                }
-                deletedKept = database.delete("deleted_messages", "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)}) > 0;
-                database.insertWithOnConflict("local_deleted_messages", null, values, SQLiteDatabase.CONFLICT_REPLACE);
-                if (ownTransaction) {
-                    database.setTransactionSuccessful();
-                    database.endTransaction();
-                    committed = true;
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-                try {
-                    if (ownTransaction && database.inTransaction()) database.endTransaction();
-                } catch (Throwable ignored) {
-                }
-            }
-            if (deletedKept && (!ownTransaction || committed)) {
-                ArrayList<File> files = findArchivedMediaFiles(account, dialogId, mid);
-                if (ownTransaction) {
-                    deleteFiles(files);
-                } else {
-                    pendingMediaDeletes.addAll(files);
-                }
+        }
+        if (deletedKept && (!ownTransaction || committed)) {
+            ArrayList<File> files = findArchivedMediaFiles(account, dialogId, mid);
+            if (ownTransaction) {
+                deleteFiles(files);
+            } else {
+                pendingMediaDeletes.get().addAll(files);
             }
         }
     }
 
     public static void deleteKept(int account, long dialogId, int mid) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return;
+        }
+        try {
+            int deleted = database.delete("deleted_messages", "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)});
+            if (deleted > 0) {
+                scheduleMediaDeleteLocked(database, findArchivedMediaFiles(account, dialogId, mid));
             }
-            try {
-                int deleted = database.delete("deleted_messages", "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)});
-                if (deleted > 0) {
-                    scheduleMediaDeleteLocked(database, findArchivedMediaFiles(account, dialogId, mid));
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
+        } catch (Throwable e) {
+            FileLog.e(e);
         }
     }
 
     public static int clearKept(int account, long dialogId) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return 0;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return 0;
+        }
+        try {
+            int deleted;
+            if (dialogId == 0) {
+                deleted = database.delete("deleted_messages", "account_id=?",
+                        new String[]{String.valueOf(account)});
+            } else {
+                deleted = database.delete("deleted_messages", "account_id=? AND dialog_id=?",
+                        new String[]{String.valueOf(account), String.valueOf(dialogId)});
             }
-            try {
-                int deleted;
-                if (dialogId == 0) {
-                    deleted = database.delete("deleted_messages", "account_id=?",
-                            new String[]{String.valueOf(account)});
-                } else {
-                    deleted = database.delete("deleted_messages", "account_id=? AND dialog_id=?",
-                            new String[]{String.valueOf(account), String.valueOf(dialogId)});
-                }
-                if (deleted > 0) {
-                    scheduleMediaDeleteLocked(database,
-                            findArchivedMediaFilesForDialog(account, dialogId));
-                }
-                return deleted;
-            } catch (Throwable e) {
-                FileLog.e(e);
-                return 0;
+            if (deleted > 0) {
+                scheduleMediaDeleteLocked(database,
+                        findArchivedMediaFilesForDialog(account, dialogId));
             }
+            return deleted;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return 0;
         }
     }
 
@@ -576,7 +562,7 @@ public final class NovagramHistoryStore {
             return;
         }
         if (database != null && database.inTransaction()) {
-            pendingMediaDeletes.addAll(files);
+            pendingMediaDeletes.get().addAll(files);
         } else {
             deleteFiles(files);
         }
@@ -598,164 +584,152 @@ public final class NovagramHistoryStore {
     }
 
     public static boolean hasKeptForDialog(int account, long dialogId) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return false;
-            }
-            Cursor cursor = null;
-            try {
-                cursor = database.query("deleted_messages", new String[]{"1"},
-                        "account_id=? AND dialog_id=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId)},
-                        null, null, null, "1");
-                return cursor != null && cursor.moveToFirst();
-            } catch (Throwable e) {
-                FileLog.e(e);
-                return false;
-            } finally {
-                if (cursor != null) cursor.close();
-            }
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return false;
+        }
+        Cursor cursor = null;
+        try {
+            cursor = database.query("deleted_messages", new String[]{"1"},
+                    "account_id=? AND dialog_id=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId)},
+                    null, null, null, "1");
+            return cursor != null && cursor.moveToFirst();
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
+        } finally {
+            if (cursor != null) cursor.close();
         }
     }
 
     public static long keptTimestamp(int account, long dialogId, int mid) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return 0;
-            }
-            Cursor cursor = null;
-            try {
-                cursor = database.query("deleted_messages", new String[]{"ts"},
-                        "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
-                        null, null, null, "1");
-                if (cursor != null && cursor.moveToFirst()) {
-                    return cursor.getLong(0);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
-            }
+        SQLiteDatabase database = db();
+        if (database == null) {
             return 0;
         }
+        Cursor cursor = null;
+        try {
+            cursor = database.query("deleted_messages", new String[]{"ts"},
+                    "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
+                    null, null, null, "1");
+            if (cursor != null && cursor.moveToFirst()) {
+                return cursor.getLong(0);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return 0;
     }
 
     public static long localTimestamp(int account, long dialogId, int mid) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return 0;
-            }
-            Cursor cursor = null;
-            try {
-                cursor = database.query("local_deleted_messages", new String[]{"ts"},
-                        "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
-                        null, null, null, "1");
-                if (cursor != null && cursor.moveToFirst()) {
-                    return cursor.getLong(0);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
-            }
+        SQLiteDatabase database = db();
+        if (database == null) {
             return 0;
         }
+        Cursor cursor = null;
+        try {
+            cursor = database.query("local_deleted_messages", new String[]{"ts"},
+                    "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
+                    null, null, null, "1");
+            if (cursor != null && cursor.moveToFirst()) {
+                return cursor.getLong(0);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return 0;
     }
 
     public static ArrayList<DeletedRow> loadKeptMarkers(int account) {
         ArrayList<DeletedRow> result = new ArrayList<>();
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return result;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return result;
+        }
+        Cursor cursor = null;
+        try {
+            cursor = database.query("deleted_messages",
+                    new String[]{"dialog_id", "mid", "ts", "topic_id"},
+                    "account_id=?", new String[]{String.valueOf(account)},
+                    null, null, null);
+            while (cursor != null && cursor.moveToNext()) {
+                DeletedRow row = new DeletedRow();
+                row.dialogId = cursor.getLong(0);
+                row.mid = cursor.getInt(1);
+                row.timestamp = cursor.getLong(2);
+                row.topicId = cursor.getLong(3);
+                result.add(row);
             }
-            Cursor cursor = null;
-            try {
-                cursor = database.query("deleted_messages",
-                        new String[]{"dialog_id", "mid", "ts", "topic_id"},
-                        "account_id=?", new String[]{String.valueOf(account)},
-                        null, null, null);
-                while (cursor != null && cursor.moveToNext()) {
-                    DeletedRow row = new DeletedRow();
-                    row.dialogId = cursor.getLong(0);
-                    row.mid = cursor.getInt(1);
-                    row.timestamp = cursor.getLong(2);
-                    row.topicId = cursor.getLong(3);
-                    result.add(row);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
-            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
         }
         return result;
     }
 
     public static ArrayList<DeletedRow> loadLocalDeleted(int account) {
         ArrayList<DeletedRow> result = new ArrayList<>();
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return result;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return result;
+        }
+        Cursor cursor = null;
+        try {
+            cursor = database.query("local_deleted_messages",
+                    new String[]{"dialog_id", "mid", "ts"},
+                    "account_id=?", new String[]{String.valueOf(account)},
+                    null, null, null);
+            while (cursor != null && cursor.moveToNext()) {
+                DeletedRow row = new DeletedRow();
+                row.dialogId = cursor.getLong(0);
+                row.mid = cursor.getInt(1);
+                row.timestamp = cursor.getLong(2);
+                result.add(row);
             }
-            Cursor cursor = null;
-            try {
-                cursor = database.query("local_deleted_messages",
-                        new String[]{"dialog_id", "mid", "ts"},
-                        "account_id=?", new String[]{String.valueOf(account)},
-                        null, null, null);
-                while (cursor != null && cursor.moveToNext()) {
-                    DeletedRow row = new DeletedRow();
-                    row.dialogId = cursor.getLong(0);
-                    row.mid = cursor.getInt(1);
-                    row.timestamp = cursor.getLong(2);
-                    result.add(row);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
-            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
         }
         return result;
     }
 
     public static DeletedRow getKeptRow(int account, long dialogId, int mid) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return null;
-            }
-            Cursor cursor = null;
-            try {
-                cursor = database.query("deleted_messages",
-                        new String[]{"dialog_id", "mid", "ts", "topic_id", "snapshot", "blob"},
-                        "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
-                        null, null, null, "1");
-                if (cursor != null && cursor.moveToFirst()) {
-                    DeletedRow row = new DeletedRow();
-                    row.dialogId = cursor.getLong(0);
-                    row.mid = cursor.getInt(1);
-                    row.timestamp = cursor.getLong(2);
-                    row.topicId = cursor.getLong(3);
-                    row.snapshot = cursor.getString(4);
-                    row.blob = cursor.getBlob(5);
-                    return row;
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
-            }
+        SQLiteDatabase database = db();
+        if (database == null) {
             return null;
         }
+        Cursor cursor = null;
+        try {
+            cursor = database.query("deleted_messages",
+                    new String[]{"dialog_id", "mid", "ts", "topic_id", "snapshot", "blob"},
+                    "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
+                    null, null, null, "1");
+            if (cursor != null && cursor.moveToFirst()) {
+                DeletedRow row = new DeletedRow();
+                row.dialogId = cursor.getLong(0);
+                row.mid = cursor.getInt(1);
+                row.timestamp = cursor.getLong(2);
+                row.topicId = cursor.getLong(3);
+                row.snapshot = cursor.getString(4);
+                row.blob = cursor.getBlob(5);
+                return row;
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return null;
     }
 
     public static ArrayList<DeletedRow> queryDeleted(int account, long dialogId,
@@ -767,62 +741,60 @@ public final class NovagramHistoryStore {
                                                      String search, String mediaKind, String searchKind,
                                                      int offset, int limit) {
         ArrayList<DeletedRow> result = new ArrayList<>();
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return result;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return result;
+        }
+        Cursor cursor = null;
+        try {
+            String sql = "SELECT dialog_id, mid, ts, topic_id, snapshot, blob FROM deleted_messages "
+                    + "WHERE account_id=?";
+            ArrayList<String> args = new ArrayList<>();
+            args.add(String.valueOf(account));
+            if (dialogId != 0) {
+                sql += " AND dialog_id=?";
+                args.add(String.valueOf(dialogId));
             }
-            Cursor cursor = null;
-            try {
-                String sql = "SELECT dialog_id, mid, ts, topic_id, snapshot, blob FROM deleted_messages "
-                        + "WHERE account_id=?";
-                ArrayList<String> args = new ArrayList<>();
-                args.add(String.valueOf(account));
-                if (dialogId != 0) {
-                    sql += " AND dialog_id=?";
-                    args.add(String.valueOf(dialogId));
+            if (search != null && !search.trim().isEmpty()) {
+                String like = "%" + escapeLike(search.trim()) + "%";
+                sql += " AND (msg_text LIKE ? ESCAPE '\\' OR media_title LIKE ? ESCAPE '\\'"
+                        + " OR media_mime LIKE ? ESCAPE '\\' OR media_type LIKE ? ESCAPE '\\'"
+                        + " OR media_path LIKE ? ESCAPE '\\'"
+                        + " OR CAST(mid AS TEXT) LIKE ? ESCAPE '\\'";
+                for (int i = 0; i < 6; i++) {
+                    args.add(like);
                 }
-                if (search != null && !search.trim().isEmpty()) {
-                    String like = "%" + escapeLike(search.trim()) + "%";
-                    sql += " AND (msg_text LIKE ? ESCAPE '\\' OR media_title LIKE ? ESCAPE '\\'"
-                            + " OR media_mime LIKE ? ESCAPE '\\' OR media_type LIKE ? ESCAPE '\\'"
-                            + " OR media_path LIKE ? ESCAPE '\\'"
-                            + " OR CAST(mid AS TEXT) LIKE ? ESCAPE '\\'";
-                    for (int i = 0; i < 6; i++) {
-                        args.add(like);
-                    }
-                    String searchKindSql = mediaKindWhere(searchKind);
-                    if (searchKindSql != null) {
-                        sql += " OR " + searchKindSql;
-                    }
-                    sql += ")";
+                String searchKindSql = mediaKindWhere(searchKind);
+                if (searchKindSql != null) {
+                    sql += " OR " + searchKindSql;
                 }
-                String mediaKindSql = mediaKindWhere(mediaKind);
-                if (mediaKindSql != null) {
-                    sql += " AND " + mediaKindSql;
-                }
-                sql += " ORDER BY mid DESC";
-                if (limit > 0) {
-                    sql += " LIMIT ? OFFSET ?";
-                    args.add(String.valueOf(limit));
-                    args.add(String.valueOf(Math.max(0, offset)));
-                }
-                cursor = database.rawQuery(sql, args.toArray(new String[0]));
-                while (cursor.moveToNext()) {
-                    DeletedRow row = new DeletedRow();
-                    row.dialogId = cursor.getLong(0);
-                    row.mid = cursor.getInt(1);
-                    row.timestamp = cursor.getLong(2);
-                    row.topicId = cursor.getLong(3);
-                    row.snapshot = cursor.getString(4);
-                    row.blob = cursor.getBlob(5);
-                    result.add(row);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
+                sql += ")";
             }
+            String mediaKindSql = mediaKindWhere(mediaKind);
+            if (mediaKindSql != null) {
+                sql += " AND " + mediaKindSql;
+            }
+            sql += " ORDER BY mid DESC";
+            if (limit > 0) {
+                sql += " LIMIT ? OFFSET ?";
+                args.add(String.valueOf(limit));
+                args.add(String.valueOf(Math.max(0, offset)));
+            }
+            cursor = database.rawQuery(sql, args.toArray(new String[0]));
+            while (cursor.moveToNext()) {
+                DeletedRow row = new DeletedRow();
+                row.dialogId = cursor.getLong(0);
+                row.mid = cursor.getInt(1);
+                row.timestamp = cursor.getLong(2);
+                row.topicId = cursor.getLong(3);
+                row.snapshot = cursor.getString(4);
+                row.blob = cursor.getBlob(5);
+                result.add(row);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
         }
         return result;
     }
@@ -871,34 +843,32 @@ public final class NovagramHistoryStore {
 
     public static ArrayList<DeletedRow> allDeletedRows(int account, boolean local) {
         ArrayList<DeletedRow> result = new ArrayList<>();
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return result;
-            }
-            Cursor cursor = null;
-            try {
-                String table = local ? "local_deleted_messages" : "deleted_messages";
-                String columns = local ? "dialog_id, mid, ts" : "dialog_id, mid, ts, topic_id, snapshot, blob";
-                cursor = database.query(table, columns.split(", "),
-                        "account_id=?", new String[]{String.valueOf(account)}, null, null, null);
-                while (cursor != null && cursor.moveToNext()) {
-                    DeletedRow row = new DeletedRow();
-                    row.dialogId = cursor.getLong(0);
-                    row.mid = cursor.getInt(1);
-                    row.timestamp = cursor.getLong(2);
-                    if (!local) {
-                        row.topicId = cursor.getLong(3);
-                        row.snapshot = cursor.getString(4);
-                        row.blob = cursor.getBlob(5);
-                    }
-                    result.add(row);
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return result;
+        }
+        Cursor cursor = null;
+        try {
+            String table = local ? "local_deleted_messages" : "deleted_messages";
+            String columns = local ? "dialog_id, mid, ts" : "dialog_id, mid, ts, topic_id, snapshot, blob";
+            cursor = database.query(table, columns.split(", "),
+                    "account_id=?", new String[]{String.valueOf(account)}, null, null, null);
+            while (cursor != null && cursor.moveToNext()) {
+                DeletedRow row = new DeletedRow();
+                row.dialogId = cursor.getLong(0);
+                row.mid = cursor.getInt(1);
+                row.timestamp = cursor.getLong(2);
+                if (!local) {
+                    row.topicId = cursor.getLong(3);
+                    row.snapshot = cursor.getString(4);
+                    row.blob = cursor.getBlob(5);
                 }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
+                result.add(row);
             }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
         }
         return result;
     }
@@ -922,48 +892,48 @@ public final class NovagramHistoryStore {
 
     public static long addEdit(int account, long dialogId, int mid, long topicId,
                                int editDate, int createdAt, String snapshot, byte[] blob) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return 0;
-            }
-            // Skip an identical latest revision (the same edit can be observed by both the
-            // storage thread and the chat UI).
-            EditRow latest = latestEditLocked(database, account, dialogId, mid);
-            if (latest != null && sameRevision(latest.snapshot, snapshot, latest.editDate, editDate)) {
-                return 0;
-            }
-            ContentValues values = new ContentValues();
-            values.put("account_id", account);
-            values.put("dialog_id", dialogId);
-            values.put("mid", mid);
-            values.put("topic_id", topicId);
-            values.put("edit_date", editDate);
-            values.put("created_at", createdAt);
-            values.put("snapshot", snapshot != null ? snapshot : "");
-            values.put("blob", blob);
-            putStructuredValues(values, snapshot);
-            try {
-                long rowId = database.insert("edited_messages", null, values);
-                if (rowId != -1) {
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return 0;
+        }
+        // Skip an identical latest revision (the same edit can be observed by both the
+        // storage thread and the chat UI).
+        EditRow latest = latestEditLocked(database, account, dialogId, mid);
+        if (latest != null && sameRevision(latest.snapshot, snapshot, latest.editDate, editDate)) {
+            return 0;
+        }
+        ContentValues values = new ContentValues();
+        values.put("account_id", account);
+        values.put("dialog_id", dialogId);
+        values.put("mid", mid);
+        values.put("topic_id", topicId);
+        values.put("edit_date", editDate);
+        values.put("created_at", createdAt);
+        values.put("snapshot", snapshot != null ? snapshot : "");
+        values.put("blob", blob);
+        putStructuredValues(values, snapshot);
+        try {
+            long rowId = database.insert("edited_messages", null, values);
+            if (rowId != -1) {
+                boolean shouldPrune;
+                synchronized (LOCK) {
                     Integer prev = editInsertsSincePrune.get(account);
                     int count = (prev != null ? prev : 0) + 1;
-                    if (count >= EDIT_PRUNE_INTERVAL) {
-                        editInsertsSincePrune.put(account, 0);
-                        // Keep edit history bounded per account (20k newest revisions).
-                        database.execSQL(
-                                "DELETE FROM edited_messages WHERE account_id=? AND id NOT IN ("
-                                        + "SELECT id FROM edited_messages WHERE account_id=? ORDER BY id DESC LIMIT 20000)",
-                                new Object[]{account, account});
-                    } else {
-                        editInsertsSincePrune.put(account, count);
-                    }
+                    shouldPrune = count >= EDIT_PRUNE_INTERVAL;
+                    editInsertsSincePrune.put(account, shouldPrune ? 0 : count);
                 }
-                return rowId;
-            } catch (Throwable e) {
-                FileLog.e(e);
-                return 0;
+                if (shouldPrune) {
+                    // Keep edit history bounded per account (20k newest revisions).
+                    database.execSQL(
+                            "DELETE FROM edited_messages WHERE account_id=? AND id NOT IN ("
+                                    + "SELECT id FROM edited_messages WHERE account_id=? ORDER BY id DESC LIMIT 20000)",
+                            new Object[]{account, account});
+                }
             }
+            return rowId;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return 0;
         }
     }
 
@@ -987,86 +957,80 @@ public final class NovagramHistoryStore {
     }
 
     public static boolean deleteEdit(long id) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return false;
-            }
-            try {
-                return database.delete("edited_messages", "id=?", new String[]{String.valueOf(id)}) > 0;
-            } catch (Throwable e) {
-                FileLog.e(e);
-                return false;
-            }
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return false;
+        }
+        try {
+            return database.delete("edited_messages", "id=?", new String[]{String.valueOf(id)}) > 0;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
         }
     }
 
     public static boolean hasEdits(int account, long dialogId, int mid) {
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return false;
-            }
-            Cursor cursor = null;
-            try {
-                cursor = database.query("edited_messages", new String[]{"1"},
-                        "account_id=? AND dialog_id=? AND mid=?",
-                        new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
-                        null, null, null, "1");
-                return cursor != null && cursor.moveToFirst();
-            } catch (Throwable e) {
-                FileLog.e(e);
-                return false;
-            } finally {
-                if (cursor != null) cursor.close();
-            }
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return false;
+        }
+        Cursor cursor = null;
+        try {
+            cursor = database.query("edited_messages", new String[]{"1"},
+                    "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
+                    null, null, null, "1");
+            return cursor != null && cursor.moveToFirst();
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
+        } finally {
+            if (cursor != null) cursor.close();
         }
     }
 
     public static ArrayList<EditRow> queryEdits(int account, long dialogId, int mid,
                                                 String search, int offset, int limit) {
         ArrayList<EditRow> result = new ArrayList<>();
-        synchronized (LOCK) {
-            SQLiteDatabase database = db();
-            if (database == null) {
-                return result;
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return result;
+        }
+        Cursor cursor = null;
+        try {
+            String sql = "SELECT id, dialog_id, mid, topic_id, edit_date, created_at, snapshot, blob "
+                    + "FROM edited_messages WHERE account_id=?";
+            ArrayList<String> args = new ArrayList<>();
+            args.add(String.valueOf(account));
+            if (dialogId != 0) {
+                sql += " AND dialog_id=?";
+                args.add(String.valueOf(dialogId));
             }
-            Cursor cursor = null;
-            try {
-                String sql = "SELECT id, dialog_id, mid, topic_id, edit_date, created_at, snapshot, blob "
-                        + "FROM edited_messages WHERE account_id=?";
-                ArrayList<String> args = new ArrayList<>();
-                args.add(String.valueOf(account));
-                if (dialogId != 0) {
-                    sql += " AND dialog_id=?";
-                    args.add(String.valueOf(dialogId));
-                }
-                if (mid != 0) {
-                    sql += " AND mid=?";
-                    args.add(String.valueOf(mid));
-                }
-                if (search != null && !search.trim().isEmpty()) {
-                    String like = "%" + escapeLike(search.trim()) + "%";
-                    sql += " AND (msg_text LIKE ? ESCAPE '\\' OR media_title LIKE ? ESCAPE '\\' OR media_mime LIKE ? ESCAPE '\\')";
-                    args.add(like);
-                    args.add(like);
-                    args.add(like);
-                }
-                sql += " ORDER BY id DESC";
-                if (limit > 0) {
-                    sql += " LIMIT ? OFFSET ?";
-                    args.add(String.valueOf(limit));
-                    args.add(String.valueOf(Math.max(0, offset)));
-                }
-                cursor = database.rawQuery(sql, args.toArray(new String[0]));
-                while (cursor.moveToNext()) {
-                    result.add(readEditRow(cursor));
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) cursor.close();
+            if (mid != 0) {
+                sql += " AND mid=?";
+                args.add(String.valueOf(mid));
             }
+            if (search != null && !search.trim().isEmpty()) {
+                String like = "%" + escapeLike(search.trim()) + "%";
+                sql += " AND (msg_text LIKE ? ESCAPE '\\' OR media_title LIKE ? ESCAPE '\\' OR media_mime LIKE ? ESCAPE '\\')";
+                args.add(like);
+                args.add(like);
+                args.add(like);
+            }
+            sql += " ORDER BY id DESC";
+            if (limit > 0) {
+                sql += " LIMIT ? OFFSET ?";
+                args.add(String.valueOf(limit));
+                args.add(String.valueOf(Math.max(0, offset)));
+            }
+            cursor = database.rawQuery(sql, args.toArray(new String[0]));
+            while (cursor.moveToNext()) {
+                result.add(readEditRow(cursor));
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
         }
         return result;
     }

@@ -15972,7 +15972,6 @@ public class MessagesStorage extends BaseController {
     private ArrayList<Long> markMessagesAsDeletedInternal(long dialogId, ArrayList<Integer> messages, boolean deleteFiles, int mode, int threadMessageId) {
         SQLiteCursor cursor = null;
         SQLitePreparedStatement state = null;
-        org.telegram.novagram.NovagramDeletedMessages.beginBatch();
         try {
             if (getUserConfig().getClientUserId() == dialogId) {
                 database.executeFast(String.format(Locale.US, "DELETE FROM tag_message_id WHERE mid IN(%s)", TextUtils.join(",", messages))).stepThis().dispose();
@@ -16645,7 +16644,6 @@ public class MessagesStorage extends BaseController {
             if (state != null) {
                 state.dispose();
             }
-            org.telegram.novagram.NovagramDeletedMessages.endBatch();
         }
         return null;
     }
