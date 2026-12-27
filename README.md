@@ -1,53 +1,58 @@
-# NovaGram Android
+<p align="center">
+  <img src="TMessagesProj/src/main/res/drawable-nodpi/server_novagram.png" width="96" alt="NovaGram Android">
+</p>
 
-Неофициальный форк [Telegram for Android](https://github.com/DrKLO/Telegram) на базе **`v13.4.6`** с тёплыми темами `NovaGold` / `NovaAmber`, расширенной приватностью, локальным сохранением сообщений, оффлайн-кэшем и встроенным обновлением из GitHub Releases.
+<h1 align="center">NovaGram Android</h1>
 
-Соседний клиент: [NovaGram Desktop](https://github.com/afis297/novagram-desktop).  
-Релизы и тестовые сборки: [Releases](https://github.com/afis297/novagram-android/releases).
+<p align="center">
+  Неофициальный клиент Telegram для Android на базе <a href="https://github.com/DrKLO/Telegram">Telegram for Android v13.4.6</a> с темами <code>NovaGold</code> / <code>NovaAmber</code>, сейфом чатов, оффлайн-кэшем и встроенным обновлением.
+</p>
 
-## Установка и обновления
+<p align="center">
+  <a href="https://github.com/afis297/novagram-android/releases/latest"><img src="https://img.shields.io/github/v/release/afis297/novagram-android?label=release&labelColor=231d12&color=d4a843" alt="Latest release"></a>
+  <a href="https://github.com/DrKLO/Telegram"><img src="https://img.shields.io/badge/base-v13.4.6-d4a843?labelColor=231d12" alt="Base v13.4.6"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0%2B-d4a843?labelColor=231d12" alt="License: GPL-2.0+"></a>
+  <a href="https://github.com/afis297/novagram-desktop"><img src="https://img.shields.io/badge/companion-Desktop-d4a843?labelColor=231d12" alt="NovaGram Desktop"></a>
+</p>
 
-1. Скачайте подписанный `NovaGram-Android-v*.apk` и `SHA256SUMS` со страницы [Releases](https://github.com/afis297/novagram-android/releases).
-2. При необходимости проверьте контрольную сумму:
+## Функции
 
-   ```bash
-   sha256sum -c SHA256SUMS
-   ```
+- Темы `NovaGold` и `NovaAmber` (в т.ч. тёмные/AMOLED-варианты) и 9 SVG-иконок лаунчера
+- Настройки NovaGram с разделом «Вне правил Telegram»
+- Сохранение удалённых и изменённых сообщений с правилами для отдельных чатов, профилей и топиков + быстрые исключения в меню списка чатов
+- Режим призрака (в т.ч. отдельно на каждый аккаунт)
+- Сейф чатов с блокировкой PIN/биометрией, скрытием из списка и уведомлений и исключением из оффлайн-кэша
+- Оффлайн-кэш чатов и предзагрузка (в т.ч. по топикам) с читаемыми заглушками незагруженных медиа
+- Локальные лимиты сохранённых GIF и избранных стикеров до 10 000 с предупреждением о превышении лимитов Telegram
+- Локальный Telegram Premium, фильтр Zalgo, расшифровка и фильтр голоса, переводчик (в т.ч. LLM)
+- Встроенный `tg-ws-proxy`, Cloudflare-прокси и менеджер MTProto-прокси
+- LAN-синхронизация тегов, истории и настроек с [NovaGram Desktop](https://github.com/afis297/novagram-desktop) по QR / Wi-Fi (без секретов прокси)
+- Встроенный апдейтер из GitHub Releases и экран «Доверие и версия»
 
-3. Установите APK.
+И многое другое — полный список в [FEATURES.md](FEATURES.md).
 
-**Как работают обновления:**
-- В настройках NovaGram можно выбрать канал (`стабильный` / `тестовый`), проверить наличие новой версии и установить обновление по кнопке.
-- Апдейтер скачивает APK и `SHA256SUMS` только по HTTPS, проверяет SHA-256 и передаёт проверенный файл системному установщику Android.
-- Тестовые debug-сборки из ручного запуска CI (`workflow_dispatch`, `channel: test`) выгружаются только в Actions Artifacts и имеют другую подпись — поверх подписанного релиза они не устанавливаются.
+## Загрузки
 
-## Проверка подлинности
+| Источник | Что внутри |
+| --- | --- |
+| [GitHub Releases (latest)](https://github.com/afis297/novagram-android/releases/latest) | Подписанный стабильный APK и `SHA256SUMS` |
+| [GitHub Releases (prerelease)](https://github.com/afis297/novagram-android/releases) | Подписанные тестовые сборки с тегом `v*t` |
+| [GitHub Actions](https://github.com/afis297/novagram-android/actions) | Debug APK (`workflow_dispatch`, другая подпись) |
 
-- Сверьте APK с `SHA256SUMS` из того же релиза командой `sha256sum -c SHA256SUMS`.
-- Подпись можно проверить через `apksigner verify --print-certs NovaGram-Android-v*.apk`.
-- Внутри приложения откройте **Настройки NovaGram → Доверие и версия**: там доступны версия, git-коммит, время сборки (UTC), SHA-256 APK и отпечаток сертификата подписи.
+### Установка и обновления
 
-## Свои функции NovaGram
+```bash
+sha256sum -c SHA256SUMS
+apksigner verify --print-certs NovaGram-Android-v*.apk
+```
 
-В [FEATURES.md](FEATURES.md) все возможности разделены на наши собственные доработки и функции, унаследованные из OwpenGram / Nagram / Forkgram.
+- В настройках NovaGram можно переключить канал (`стабильный` / `тестовый`), проверить обновление и установить его: APK и `SHA256SUMS` загружаются по HTTPS, сверяются и передаются системному установщику Android.
+- Debug APK из Actions Artifacts имеют отдельную подпись и не ставятся поверх подписанного релиза.
+- Проверить версию, коммит, время сборки (UTC), SHA-256 APK и отпечаток сертификата подписи можно в **Настройки NovaGram → Доверие и версия**.
 
-Ключевое, что написано нами в NovaGram Android:
-- **Сейф чатов (по аккаунтам)** — блокировка выбранных чатов по PIN/биометрии, скрытие из списка и уведомлений, исключение из оффлайн-кэша.
-- **Расширенный оффлайн-кэш и предзагрузка** — предзагрузка по топикам (`getReplies`), сохранение `reply_to` и `edit_date`, лимиты архива и заглушки для незагруженных медиа.
-- **Встроенный апдейтер из GitHub Releases** — выбор канала, проверка `NOVAGRAM_GIT_TAG`, HTTPS-загрузка APK и `SHA256SUMS`, установка через `FileProvider`.
-- **«Доверие и версия»** — коммит сборки, время UTC, SHA-256 APK и отпечаток сертификата подписи.
-- **Локальные лимиты до 10 000** для сохранённых GIF и избранных стикеров с предупреждением о превышении лимитов Telegram.
-- **Приватность и правила:** сохранение удалённых/изменённых по чатам, профилям и топикам + быстрые исключения в меню списка чатов, режим призрака для отдельного аккаунта, фильтр Zalgo.
-- **Оформление и безопасность:** темы `NovaGold` / `NovaAmber` (синхронизированы с Desktop), 9 SVG-иконок лаунчера, Keystore-шифрование и replay-кэш в LAN-синхронизации (без секретов прокси), доработки `tg-ws-proxy`.
+## Версионирование
 
-Полный список (наши + унаследованные функции): **[FEATURES.md](FEATURES.md)**.
-
-## Версионирование и релизы
-
-Формат версий: `<upstream>.<N>[t]`, git-тег — `v<version>`:
-- `13.4.6.3` — стабильный релиз NovaGram на базе Telegram for Android `13.4.6`.
-- `13.4.6.3t` — тестовый подписанный `prerelease` (не помечается как `latest`, виден при включённом тестовом канале).
-- Обычные релизы выходят раз в 2–4 недели после 3–5 дней обкатки тестовой сборки; критические фиксы и патчи безопасности — сразу.
+Формат: `<upstream>.<N>[t]`, тег `v<version>` (например, `v13.4.6.3t` — тестовый подписанный `prerelease`, `v13.4.6.3` — стабильный релиз). Стабильные релизы выходят раз в 2–4 недели после 3–5 дней обкатки тестовой сборки; критические фиксы — сразу.
 
 ## Сборка из исходников
 
@@ -58,11 +63,11 @@ cd novagram-android
 ```
 
 Готовый APK: `TMessagesProj_AppStandalone/build/outputs/apk/afat/standalone/app.apk`.  
-Ключи подписи и `TELEGRAM_APP_ID` / `TELEGRAM_APP_HASH` передаются через `local.properties` (в `.gitignore`), флаги `-P` или переменные окружения (в CI — через GitHub Actions Secrets).
+Ключи подписи и `TELEGRAM_APP_ID` / `TELEGRAM_APP_HASH` задаются через `local.properties` (в `.gitignore`), флаги `-P` или переменные окружения (в CI — через GitHub Actions Secrets).
 
 ## Лицензия и благодарности
 
 Распространяется под **GPL-2.0+** ([LICENSE](LICENSE)), как и [Telegram for Android](https://github.com/DrKLO/Telegram).  
-Проект не аффилирован с Telegram; ответственность за соблюдение правил сервиса и использование опций «Вне правил Telegram» лежит на пользователе.
+Проект не аффилирован с Telegram; ответственность за соблюдение правил сервиса лежит на пользователе.
 
-Форк [OwpenGram Android](https://github.com/owpengram/owpengram-android-client). Также использовались идеи и наработки [Nagram](https://github.com/NextAlone/Nagram), [Forkgram](https://github.com/Forkgram/TelegramAndroid) и других open-source форков Telegram.
+Основан на [Telegram for Android](https://github.com/DrKLO/Telegram) и [OwpenGram Android](https://github.com/owpengram/owpengram-android-client). В разработке также использовались наработки [Nagram](https://github.com/NextAlone/Nagram), [Forkgram](https://github.com/Forkgram/TelegramAndroid) и других open-source форков Telegram.
