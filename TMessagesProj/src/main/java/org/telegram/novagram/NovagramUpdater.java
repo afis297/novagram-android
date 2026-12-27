@@ -15,6 +15,7 @@ import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.Utilities;
 
 import java.io.ByteArrayOutputStream;
@@ -190,6 +191,22 @@ public final class NovagramUpdater {
         }
 
         final Context appCtx = activity.getApplicationContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !appCtx.getPackageManager().canRequestPackageInstalls()) {
+            try {
+                Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + appCtx.getPackageName()));
+                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                appCtx.startActivity(permIntent);
+            } catch (Throwable e) {
+                FileLog.e("NovagramUpdater permission intent failed", e);
+            }
+            if (done != null) {
+                done.onDone("Разрешите установку из неизвестных источников и нажмите «Обновить» снова");
+            }
+            return;
+        }
         Utilities.globalQueue.postRunnable(() -> {
             File apkFile = null;
             try {
@@ -244,12 +261,14 @@ public final class NovagramUpdater {
                         appCtx.startActivity(install);
                         if (done != null) done.onDone(null);
                     } catch (Throwable e) {
+                        FileLog.e("NovagramUpdater install failed", e);
                         if (done != null) {
                             done.onDone(e.getMessage() != null ? e.getMessage() : "Не удалось открыть установщик");
                         }
                     }
                 });
             } catch (Throwable e) {
+                FileLog.e("NovagramUpdater download failed", e);
                 if (apkFile != null && apkFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     apkFile.delete();
