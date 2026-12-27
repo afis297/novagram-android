@@ -11573,7 +11573,7 @@
     <string name="UnsupportedUpdate">Update</string>
 
     <!-- NovaGram strings -->
-    <string name="NovagramSettings">NovaGram Settings</string>
+    <string name="NovagramSettings">NovaGram settings</string>
     <string name="NovagramSectionChat">Chat</string>
     <string name="NovagramSectionAppearance">Appearance</string>
     <string name="NovagramSectionOffline">Offline mode</string>
@@ -11606,12 +11606,11 @@
     <string name="NovagramTitle">NovaGram</string>
     <string name="NovagramPerChatExceptions">Chats with their own rule</string>
     <string name="NovagramPerChatAllChats">All chats</string>
-    <string name="NovagramPerChatInherit">Same as in NovaGram settings</string>
     <string name="NovagramPerChatAlways">Always keep</string>
     <string name="NovagramPerChatNever">Never keep</string>
     <string name="NovagramPerChatReset">Reset chat rules</string>
     <string name="NovagramKeepSync">Sync with desktop</string>
-    <string name="NovagramKeepSyncInfo">Shares chat rules and kept deleted messages with another device on the same Wi-Fi. Runs hourly in the background</string>
+    <string name="NovagramKeepSyncInfo">Shares chat rules and kept deleted messages with another device on the same Wi-Fi. Runs in the background on the configured schedule.</string>
     <string name="NovagramKeepSyncHostHint">Address, e.g. 192.168.1.10</string>
     <string name="NovagramKeepSyncSecretHint">Pairing code</string>
     <string name="NovagramKeepSyncAction">Sync</string>
@@ -11674,7 +11673,6 @@
     <string name="NovagramOffHourShort">%1$d h</string>
     <string name="NovagramOffNoNetwork">No network connection</string>
     <string name="NovagramOffStarted">Chat download started</string>
-    <string name="NovagramOffClearMessage">Cached messages for all chats will be deleted. Downloaded photos stay in the media cache.</string>
     <string name="NovagramOffStopTitle">Stop download?</string>
     <string name="NovagramOffStopMessage">The chat will keep the messages already downloaded.</string>
     <string name="NovagramOffPresets">Value</string>
@@ -11691,7 +11689,7 @@
     <string name="NovagramConfirmVideoTitle">Send video note?</string>
     <string name="NovagramScreenshotMode">Screenshot mode</string>
     <string name="NovagramScreenshotModeInfo">Masks names, usernames and avatars</string>
-    <string name="NovagramAdblock">Block sponsored messages &amp; ads</string>
+    <string name="NovagramAdblock">Block ads &amp; promo channels</string>
     <string name="NovagramCopyWithoutAuthor">Copy without author</string>
     <string name="NovagramSeparateProxies">Separate Wi-Fi and Mobile proxies</string>
     <string name="NovagramProxyAutoSwitch">Auto-switch proxy on network change</string>
@@ -11708,22 +11706,22 @@
     <string name="NovagramPasscodePanicDesc">Logs out of all accounts and wipes E2EE encryption keys.</string>
     <string name="NovagramPasscodeMegaPanic">Mega-panic code</string>
     <string name="NovagramPasscodeMegaPanicDesc">Erases all app data and quits.</string>
-    <string name="NovagramSetPanicCode">Set Panic code</string>
-    <string name="NovagramSetMegaPanicCode">Set Mega-Panic code</string>
-    <string name="NovagramChangePanicCode">Change Panic code</string>
-    <string name="NovagramChangeMegaPanicCode">Change Mega-Panic code</string>
-    <string name="NovagramDisablePanicCode">Disable Panic code</string>
-    <string name="NovagramDisableMegaPanicCode">Disable Mega-Panic code</string>
+    <string name="NovagramSetPanicCode">Set panic code</string>
+    <string name="NovagramSetMegaPanicCode">Set mega-panic code</string>
+    <string name="NovagramChangePanicCode">Change panic code</string>
+    <string name="NovagramChangeMegaPanicCode">Change mega-panic code</string>
+    <string name="NovagramDisablePanicCode">Disable panic code</string>
+    <string name="NovagramDisableMegaPanicCode">Disable mega-panic code</string>
     <string name="NovagramEnterNewCode">Enter new code</string>
     <string name="NovagramCodeMatchesNormal">Code cannot match your main passcode.</string>
     <string name="NovagramCodeMatchesOther">Code cannot match another panic code.</string>
-    <string name="NovagramScannerTitle">MTProto Scanner</string>
-    <string name="NovagramStartScan">Start Scanner</string>
-    <string name="NovagramStopScan">Stop Scanner</string>
-    <string name="NovagramScannerStats">Scanner Statistics</string>
-    <string name="NovagramScannerAddSource">Add Source</string>
+    <string name="NovagramScannerTitle">MTProto scanner</string>
+    <string name="NovagramStartScan">Start scanner</string>
+    <string name="NovagramStopScan">Stop scanner</string>
+    <string name="NovagramScannerStats">Scanner statistics</string>
+    <string name="NovagramScannerAddSource">Add source</string>
     <string name="NovagramScannerAddSourceHint">Proxy list URL or a tg://proxy? link</string>
-    <string name="NovagramScannerSources">Scanner Sources</string>
+    <string name="NovagramScannerSources">Scanner sources</string>
     <string name="NovagramScannerPrune">Delete inactive (&gt;3 days)</string>
     <string name="NovagramOfflineChatToggle">Offline access</string>
     <string name="NovagramOfflinePreload">Download history for offline</string>
@@ -12386,7 +12384,7 @@
     <string name="NovagramTgWsStatusRunning">State: running on 127.0.0.1:%1$d, uptime %2$s</string>
     <string name="NovagramTgWsStatusStopped">State: stopped</string>
     <string name="NovagramTgWsStatusConnections">Connections: active %1$d (peak %2$d), accepted %3$d, ok %4$d, errors %5$d</string>
-    <string name="NovagramTgWsStatusTraffic">Traffic: up %1$s, down %2$s</string>
+    <string name="NovagramTgWsStatusTraffic">Traffic: ↑ %1$s, ↓ %2$s</string>
     <string name="NovagramTgWsStatusLastRoute">Last route: DC%1$d → %2$s (%3$s), %4$d ms</string>
     <string name="NovagramTgWsStatusLastRouteNoDc">Last route: %1$s (%2$s), %3$d ms</string>
     <string name="NovagramTgWsStatusNoRoute">No relayed connections yet</string>
@@ -12422,7 +12420,6 @@
     <string name="NovagramFolderTabsHeader">Folder tabs</string>
     <string name="NovagramHideAllChatsTab">Hide “All chats” tab</string>
     <string name="NovagramFolderTabsHint">Choose which folder tabs are shown above the chat list.</string>
-    <string name="NovagramCreateLocalFolder">Create local folder</string>
     <string name="NovagramManageFolders">Manage folders</string>
     <string name="NovagramHideFolderTab">Hide tab</string>
     <string name="NovagramShowFolderTab">Show tab</string>
@@ -12450,7 +12447,6 @@
     <string name="NovagramTrustComputing">calculating…</string>
     <string name="NovagramTrustInfo">Compare the APK SHA-256 and certificate fingerprint with a published release. Updates must be signed with the same certificate.</string>
     <string name="NovagramTrustCopy">Copy build report</string>
-    <string name="NovagramTrustCopySubtitle">Version, commit, hashes and package for verification</string>
     <string name="NovagramTrustCopied">Copied</string>
     <string name="NovagramTrustCopyCert">Copy certificate</string>
     <string name="NovagramTrustCopyApk">Copy APK SHA-256</string>

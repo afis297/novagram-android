@@ -83,6 +83,10 @@ public class NovagramPasscode {
         if (TextUtils.isEmpty(passcode)) {
             return KIND_NONE;
         }
+        // Skip dummy PBKDF2 work on the UI thread when no panic passcode is configured.
+        if (!isPanicSet() && !isMegaPanicSet()) {
+            return SharedConfig.checkPasscode(passcode) ? KIND_NORMAL : KIND_NONE;
+        }
         boolean isMega = checkMegaPanicCode(passcode);
         boolean isPanic = checkPanicCode(passcode);
         if (isMega) {
@@ -168,7 +172,10 @@ public class NovagramPasscode {
         NovagramChatVault.clearAll();
         NovagramOfflineCache.getInstance().clearCache();
         Context ctx = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext : context;
+        NovagramDeletedMessages.clearMemoryCache();
+        NovagramHistoryStore.closeAndDelete(ctx);
         if (ctx != null) {
+            wipeDirectorySecure(new File(ctx.getFilesDir(), "owp_deleted_media"));
             ctx.getSharedPreferences("novagram_local_tags", Context.MODE_PRIVATE).edit().clear().commit();
             ctx.getSharedPreferences("novagram_keep_messages", Context.MODE_PRIVATE).edit().clear().commit();
             ctx.getSharedPreferences("novagram_deleted_messages", Context.MODE_PRIVATE).edit().clear().commit();

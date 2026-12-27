@@ -3511,7 +3511,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 notifyEvent("scan_qr_popup_closed", null);
                 hasQRPending = false;
             }
-        });
+        }, sheet -> cameraBottomSheet = sheet);
     }
 
     private JSONObject buildThemeParams() {

@@ -183,24 +183,34 @@ public class CameraScanActivity extends BaseFragment {
     }
 
     public static BottomSheet showAsSheet(BaseFragment parentFragment, boolean gallery, int type, CameraScanActivityDelegate cameraDelegate) {
-        return showAsSheet(parentFragment.getParentActivity(), gallery, type, cameraDelegate);
+        return showAsSheet(parentFragment.getParentActivity(), gallery, type, cameraDelegate, null);
     }
 
     public static BottomSheet showAsSheet(Activity parentActivity, boolean gallery, int type, CameraScanActivityDelegate cameraDelegate) {
+        return showAsSheet(parentActivity, gallery, type, cameraDelegate, null);
+    }
+
+    public static BottomSheet showAsSheet(Activity parentActivity, boolean gallery, int type, CameraScanActivityDelegate cameraDelegate, Utilities.Callback<BottomSheet> onCreated) {
         if (parentActivity == null) {
             return null;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 && parentActivity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            PermissionRequest.ensureAllPermissions(
-                    R.raw.permission_request_camera,
-                    R.string.QRCodePermissionNoCameraWithHint,
-                    new String[]{Manifest.permission.CAMERA},
-                    granted -> {
-                        if (granted) {
-                            showAsSheet(parentActivity, gallery, type, cameraDelegate);
-                        }
-                    });
+            boolean hadRationaleBefore = parentActivity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA);
+            PermissionRequest.requestPermission(Manifest.permission.CAMERA, granted -> {
+                if (granted) {
+                    showAsSheet(parentActivity, gallery, type, cameraDelegate, onCreated);
+                } else if (!hadRationaleBefore && !parentActivity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+                    new org.telegram.ui.ActionBar.AlertDialog.Builder(parentActivity, null)
+                            .setTopAnimation(R.raw.permission_request_camera, org.telegram.ui.Components.AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
+                            .setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
+                            .setMessage(AndroidUtilities.replaceTags(LocaleController.getString(R.string.QRCodePermissionNoCameraWithHint)))
+                            .setPositiveButton(LocaleController.getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> PermissionRequest.showPermissionSettings(Manifest.permission.CAMERA))
+                            .setNegativeButton(LocaleController.getString(R.string.ContactsPermissionAlertNotNow), null)
+                            .create()
+                            .show();
+                }
+            });
             return null;
         }
         INavigationLayout[] actionBarLayout = new INavigationLayout[]{INavigationLayout.newLayout(parentActivity, false)};
@@ -262,6 +272,9 @@ public class CameraScanActivity extends BaseFragment {
         bottomSheet.setUseLightStatusBar(false);
         bottomSheet.getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
         bottomSheet.show();
+        if (onCreated != null) {
+            onCreated.run(bottomSheet);
+        }
         return bottomSheet;
     }
 

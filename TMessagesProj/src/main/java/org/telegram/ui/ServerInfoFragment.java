@@ -132,7 +132,7 @@ public class ServerInfoFragment extends BaseFragment {
     private void updateStatus(int ms) {
         if (statusTv == null || latencyTv == null) return;
         if (ms == -2) {
-            statusTv.setText("Checking...");
+            statusTv.setText("Checking…");
             statusTv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             latencyTv.setText("");
             if (statusDot != null) statusDot.setBackground(
@@ -230,7 +230,7 @@ public class ServerInfoFragment extends BaseFragment {
         textCol.setOrientation(LinearLayout.VERTICAL);
 
         statusTv = new TextView(context);
-        statusTv.setText("Checking...");
+        statusTv.setText("Checking…");
         statusTv.setTextSize(15);
         statusTv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         textCol.addView(statusTv);
@@ -426,8 +426,7 @@ public class ServerInfoFragment extends BaseFragment {
             if (ctx == null || server == null) return null;
             int res = 0;
             if (TextUtils.isEmpty(server.logoPath)) {
-                if (org.telegram.novagram.NovagramServers.ID_NOVAGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_owpengram;
-                else if (org.telegram.novagram.NovagramServers.ID_TELEGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_telegram;
+                res = org.telegram.novagram.NovagramServers.getServerIconRes(server);
                 if (res == 0) return null;
             }
             String cacheKey = server.id + "|" + (res != 0 ? String.valueOf(res) : server.logoPath);

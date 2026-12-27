@@ -20963,7 +20963,14 @@ public class ChatActivity extends BaseFragment implements
             } else if (which == 1) {
                 org.telegram.novagram.NovagramKeepConfig.setEditedMode(dialogId, topicId, (editMode + 1) % 3);
             } else if (which == 2 && topicId == 0) {
+                if (!lockedInVault && !org.telegram.novagram.NovagramChatVault.canAuthenticate(getParentActivity())) {
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Задайте PIN-код или блокировку экрана (требуется Android 11+)").show();
+                    return;
+                }
                 boolean next = org.telegram.novagram.NovagramChatVault.toggleLocked(currentAccount, dialogId);
+                if (next) {
+                    org.telegram.novagram.NovagramOfflineCache.getInstance().deleteChatCache(currentAccount, dialogId);
+                }
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
                 BulletinFactory.of(this).createSimpleBulletin(
                         next ? R.raw.ic_pin : R.raw.info,

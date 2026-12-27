@@ -207,6 +207,7 @@ public class NovagramTgWsProxy {
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
                         SSLParameters params = ssl.getSSLParameters();
                         params.setServerNames(java.util.Collections.singletonList(new SNIHostName(host)));
+                        params.setEndpointIdentificationAlgorithm("HTTPS");
                         ssl.setSSLParameters(params);
                     }
                     ssl.setSoTimeout(4500);

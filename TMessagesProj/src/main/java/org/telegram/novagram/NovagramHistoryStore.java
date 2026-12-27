@@ -36,6 +36,8 @@ public final class NovagramHistoryStore {
     private static final String DB_NAME = "novagram_history.db";
     private static final int DB_VERSION = 2;
     private static final Object LOCK = new Object();
+    private static final int EDIT_PRUNE_INTERVAL = 100;
+    private static final java.util.HashMap<Integer, Integer> editInsertsSincePrune = new java.util.HashMap<>();
     private static final ArrayList<File> pendingMediaDeletes = new ArrayList<>();
     private static Db helper;
 
@@ -206,6 +208,33 @@ public final class NovagramHistoryStore {
             } catch (Throwable e) {
                 FileLog.e(e);
                 return null;
+            }
+        }
+    }
+
+    public static void closeAndDelete(Context context) {
+        synchronized (LOCK) {
+            pendingMediaDeletes.clear();
+            editInsertsSincePrune.clear();
+            if (helper != null) {
+                try {
+                    helper.close();
+                } catch (Throwable ignored) {
+                }
+                helper = null;
+            }
+            Context ctx = context != null ? context : ApplicationLoader.applicationContext;
+            if (ctx != null) {
+                try {
+                    File dbFile = ctx.getDatabasePath(DB_NAME);
+                    if (dbFile != null) {
+                        dbFile.delete();
+                        new File(dbFile.getPath() + "-wal").delete();
+                        new File(dbFile.getPath() + "-shm").delete();
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
             }
         }
     }
@@ -916,11 +945,20 @@ public final class NovagramHistoryStore {
             putStructuredValues(values, snapshot);
             try {
                 long rowId = database.insert("edited_messages", null, values);
-                // Keep edit history bounded per account (20k newest revisions).
-                database.execSQL(
-                        "DELETE FROM edited_messages WHERE account_id=? AND id NOT IN ("
-                                + "SELECT id FROM edited_messages WHERE account_id=? ORDER BY id DESC LIMIT 20000)",
-                        new Object[]{account, account});
+                if (rowId != -1) {
+                    Integer prev = editInsertsSincePrune.get(account);
+                    int count = (prev != null ? prev : 0) + 1;
+                    if (count >= EDIT_PRUNE_INTERVAL) {
+                        editInsertsSincePrune.put(account, 0);
+                        // Keep edit history bounded per account (20k newest revisions).
+                        database.execSQL(
+                                "DELETE FROM edited_messages WHERE account_id=? AND id NOT IN ("
+                                        + "SELECT id FROM edited_messages WHERE account_id=? ORDER BY id DESC LIMIT 20000)",
+                                new Object[]{account, account});
+                    } else {
+                        editInsertsSincePrune.put(account, count);
+                    }
+                }
                 return rowId;
             } catch (Throwable e) {
                 FileLog.e(e);

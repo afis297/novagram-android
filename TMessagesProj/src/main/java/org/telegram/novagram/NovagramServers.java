@@ -144,6 +144,13 @@ public class NovagramServers {
         return null;
     }
 
+    public static int getServerIconRes(NovagramServer server) {
+        if (server == null) return 0;
+        if (ID_NOVAGRAM.equals(server.id)) return org.telegram.messenger.R.drawable.server_owpengram;
+        if (ID_TELEGRAM.equals(server.id)) return org.telegram.messenger.R.drawable.server_telegram;
+        return 0;
+    }
+
     // --- Custom server persistence ---
 
     private static final Object customServersLock = new Object();

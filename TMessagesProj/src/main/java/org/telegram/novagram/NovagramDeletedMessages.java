@@ -56,6 +56,12 @@ public class NovagramDeletedMessages {
                 t.setPriority(Thread.MIN_PRIORITY);
                 return t;
             });
+    private static final int MEDIA_PRUNE_EVERY_WRITES = 20;
+    private static final long MEDIA_PRUNE_EVERY_BYTES = 32L * 1024L * 1024L;
+    private static final java.util.concurrent.atomic.AtomicInteger mediaWritesSincePrune =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicLong mediaBytesSincePrune =
+            new java.util.concurrent.atomic.AtomicLong();
     private static volatile boolean loaded;
     private static volatile int loadedAccount = -1;
     private static int batchDepth;
@@ -505,7 +511,12 @@ public class NovagramDeletedMessages {
                         return null;
                     }
                 }
-                pruneMediaArchive(dir, 500L * 1024L * 1024L);
+                if (mediaWritesSincePrune.incrementAndGet() >= MEDIA_PRUNE_EVERY_WRITES
+                        || mediaBytesSincePrune.addAndGet(dest.length()) >= MEDIA_PRUNE_EVERY_BYTES) {
+                    mediaWritesSincePrune.set(0);
+                    mediaBytesSincePrune.set(0);
+                    pruneMediaArchive(dir, 500L * 1024L * 1024L, dest);
+                }
                 return dest.getAbsolutePath();
             } catch (Throwable e) {
                 FileLog.e(e);
@@ -518,7 +529,7 @@ public class NovagramDeletedMessages {
         }
     }
 
-    private static void pruneMediaArchive(File dir, long maxBytes) {
+    private static void pruneMediaArchive(File dir, long maxBytes, File keepFile) {
         try {
             File[] files = dir.listFiles();
             if (files == null || files.length == 0) {
@@ -533,12 +544,13 @@ public class NovagramDeletedMessages {
             if (total <= maxBytes) {
                 return;
             }
+            String keepName = keepFile != null ? keepFile.getName() : null;
             java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
             for (File f : files) {
                 if (total <= maxBytes) {
                     break;
                 }
-                if (f.isFile()) {
+                if (f.isFile() && !f.getName().equals(keepName)) {
                     long len = f.length();
                     if (f.delete()) {
                         total -= len;
@@ -548,6 +560,13 @@ public class NovagramDeletedMessages {
         } catch (Throwable e) {
             FileLog.e(e);
         }
+    }
+
+    static synchronized void clearMemoryCache() {
+        kept.clear();
+        localDeleted.clear();
+        loaded = false;
+        loadedAccount = -1;
     }
 
     /** Records a permanently removed kept message and drops its kept marker. */

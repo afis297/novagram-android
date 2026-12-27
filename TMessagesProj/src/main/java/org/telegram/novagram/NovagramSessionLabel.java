@@ -9,8 +9,8 @@ import org.telegram.tgnet.TLRPC;
  */
 public final class NovagramSessionLabel {
 
-    public static final String ANDROID_NAME = "Novagram android";
-    public static final String DESKTOP_NAME = "Novagram desktop";
+    public static final String ANDROID_NAME = "NovaGram Android";
+    public static final String DESKTOP_NAME = "NovaGram Desktop";
 
     private NovagramSessionLabel() {
     }

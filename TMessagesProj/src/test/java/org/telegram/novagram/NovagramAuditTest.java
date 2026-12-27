@@ -157,4 +157,54 @@ public class NovagramAuditTest {
             NovagramTags.setReactionTags(200L, Collections.emptyList());
         }
     }
+
+    @Test
+    public void updaterCompareVersionsHandlesTestSuffixAndLegacyTags() {
+        assertTrue(NovagramUpdater.compareVersions("13.4.6.2", "13.4.6.2t") > 0);
+        assertTrue(NovagramUpdater.compareVersions("13.4.6.2t", "13.4.6.2") < 0);
+        assertTrue(NovagramUpdater.compareVersions("13.4.6.2t", "13.4.6.1") > 0);
+        assertTrue(NovagramUpdater.compareVersions("13.4.6.3", "13.4.6-ng2") > 0);
+        assertTrue(NovagramUpdater.compareVersions("13.4.6.10", "13.4.6.2") > 0);
+        assertEquals(0, NovagramUpdater.compareVersions("13.4.6.2", "13.4.6.2"));
+        assertEquals(0, NovagramUpdater.compareVersions("13.4.6.2t", "13.4.6.2t"));
+    }
+
+    @Test
+    public void updaterParseSha256ValidAndInvalid() {
+        String validHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        String sums = "# comment\n"
+                + validHash.toUpperCase(java.util.Locale.US) + "  *dist/NovaGram-13.4.6.3.apk\n"
+                + "zzzz456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  bad.apk\n"
+                + "0123456789abcdef  short.apk\n";
+
+        assertEquals(validHash, NovagramUpdater.parseSha256(sums, "NovaGram-13.4.6.3.apk"));
+        assertNull(NovagramUpdater.parseSha256(sums, "missing.apk"));
+        assertNull(NovagramUpdater.parseSha256(sums, "bad.apk"));
+        assertNull(NovagramUpdater.parseSha256(sums, "short.apk"));
+        assertNull(NovagramUpdater.parseSha256(null, "NovaGram-13.4.6.3.apk"));
+        assertNull(NovagramUpdater.parseSha256(sums, null));
+    }
+
+    @Test
+    public void syncCryptoPureJvmHelpersWork() throws Exception {
+        byte[] encKey = NovagramSyncCrypto.deriveSyncEncKey("test-secret");
+        byte[] authKey = NovagramSyncCrypto.deriveSyncAuthKey("test-secret");
+        assertEquals(32, encKey.length);
+        assertEquals(32, authKey.length);
+        assertFalse(Arrays.equals(encKey, authKey));
+
+        String nonce1 = NovagramSyncCrypto.makeSyncNonce();
+        String nonce2 = NovagramSyncCrypto.makeSyncNonce();
+        assertEquals(32, nonce1.length());
+        assertNotEquals(nonce1, nonce2);
+
+        byte[] aad = NovagramSyncCrypto.buildSyncAad("req", "post", "/api/sync", nonce1);
+        assertEquals("req|POST|/api/sync|" + nonce1, new String(aad, java.nio.charset.StandardCharsets.UTF_8));
+
+        String auth = NovagramSyncCrypto.buildSyncAuth("test-secret", "POST", "/api/sync", aad);
+        String[] parts = auth.split(":", 2);
+        assertEquals(2, parts.length);
+        assertTrue(Long.parseLong(parts[0]) > 0L);
+        assertEquals(64, parts[1].length());
+    }
 }

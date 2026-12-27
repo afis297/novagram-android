@@ -489,13 +489,15 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             b.setNegativeButton(LocaleController.getString(R.string.Close), null);
             showDialog(b.create());
         };
-        if (!NovagramChatVault.authenticate(
+        if (!NovagramChatVault.canAuthenticate(getParentActivity())) {
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Задайте PIN-код или блокировку экрана (требуется Android 11+)").show();
+            return;
+        }
+        NovagramChatVault.authenticate(
                 getParentActivity(),
                 "Сейф чатов NovaGram",
                 "Подтвердите личность для доступа к скрытым чатам",
-                showList)) {
-            showList.run();
-        }
+                showList);
     }
 
     private void maybeShowTosWarning() {
@@ -589,7 +591,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(BUTTON_EXPORT_SETTINGS, R.drawable.msg_shareout, "Экспортировать настройки"));
         items.add(UItem.asButton(BUTTON_IMPORT_SETTINGS, R.drawable.msg_download, "Импортировать настройки из буфера"));
         items.add(UItem.asButton(BUTTON_RESET_SETTINGS, R.drawable.msg_reset, "Сбросить настройки NovaGram"));
-        items.add(UItem.asShadow("Экспорт сохраняет JSON-файл."));
+        items.add(UItem.asShadow("Экспорт сохраняет JSON-файл и копирует его в буфер обмена."));
         items.add(UItem.asHeader("Обновления"));
         NovagramUpdater.UpdateInfo cachedUpdate = NovagramUpdater.getCachedUpdate();
         if (cachedUpdate != null && cachedUpdate.updateAvailable) {
@@ -633,7 +635,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
 
     private void fillChat(ArrayList<UItem> items) {
         fillMessages(items);
-        items.add(UItem.asHeader("Взаимодействие и прочее"));
+        items.add(UItem.asHeader("Взаимодействие"));
         final int interactionStart = items.size();
         items.add(UItem.asButton(BUTTON_DOUBLE_TAP, "Двойной тап по сообщению",
                 doubleTapText(NovagramConfig.doubleTapAction)));
@@ -1013,7 +1015,6 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             items.add(UItem.asIntSlideView(0, 4, NovagramConfig.launchAnimationDuration / 50, 30,
                     v -> (v * 50) + " мс",
                     val -> NovagramConfig.setLaunchAnimationDuration(val * 50)));
-            items.add(UItem.asShadow("Длительность анимации открытия приложения (200–1500 мс)."));
         }
     }
 
@@ -1153,13 +1154,13 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         items.add(UItem.asCheck(BUTTON_GHOST_GROUPS, "В группах").setChecked(NovagramConfig.ghostGroups));
         items.add(UItem.asCheck(BUTTON_GHOST_CHANNELS, "В каналах").setChecked(NovagramConfig.ghostChannels));
         int accGhostMode = org.telegram.novagram.NovagramKeepConfig.getAccountGhostMode(currentAccount);
-        String accGhostLabel = accGhostMode == 1 ? "всегда" : (accGhostMode == 2 ? "выкл" : "по умолчанию");
+        String accGhostLabel = accGhostMode == 1 ? "Всегда" : (accGhostMode == 2 ? "Выкл" : "По умолчанию");
         items.add(UItem.asButton(BUTTON_GHOST_ACCOUNT, "Призрак для аккаунта", accGhostLabel));
         items.add(UItem.asShadow(null));
     }
 
     private CharSequence markText(String mark) {
-        return mark == null || mark.isEmpty() ? "По умолчанию (иконка)" : mark;
+        return mark == null || mark.isEmpty() ? "Иконка" : mark;
     }
 
     private CharSequence doubleTapText(int action) {
@@ -1651,7 +1652,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 break;
 
             case BUTTON_TRANSLATE_LANG:
-                showTextEditDialog("Язык перевода (ru/en/uk/de...)", NovagramConfig.translateTargetLang, value -> {
+                showTextEditDialog("Язык перевода (ru, en, uk, de)", NovagramConfig.translateTargetLang, value -> {
                     NovagramConfig.translateTargetLang = value.trim();
                     NovagramConfig.saveConfig();
                     updateList();
@@ -2400,7 +2401,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 break;
 
             case BUTTON_CUSTOM_TITLE: {
-                CharSequence[] options = new CharSequence[]{"По умолчанию", "NovaGram", "Telegram", "Свой текст..."};
+                CharSequence[] options = new CharSequence[]{"По умолчанию", "NovaGram", "Telegram", "Свой текст…"};
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                 builder.setTitle("Заголовок списка чатов");
                 builder.setItems(options, (dialog, which) -> {

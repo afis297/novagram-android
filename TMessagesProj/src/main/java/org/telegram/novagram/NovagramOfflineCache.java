@@ -802,8 +802,9 @@ public class NovagramOfflineCache {
                 long dialogId = message.getDialogId();
                 if (dialogId == 0 || !isChatOptedIn(dialogId)
                         || DialogObject.isEncryptedDialog(dialogId)
+                        || NovagramChatVault.isLocked(message.currentAccount, dialogId)
                         || org.telegram.novagram.NovagramE2EE.isEncrypted(message.messageOwner.message)) {
-                    // Secret and NovaGram E2EE chats must never be cached on disk in plaintext.
+                    // Secret, locked vault, and NovaGram E2EE chats must never be cached on disk in plaintext.
                     continue;
                 }
 
@@ -1074,7 +1075,8 @@ public class NovagramOfflineCache {
         }
         // A preload/delete race must not recreate a snapshot after the user disabled offline
         // access or for a secret chat.
-        if (dialogId == 0 || !isChatOptedIn(dialogId) || DialogObject.isEncryptedDialog(dialogId)) {
+        if (dialogId == 0 || !isChatOptedIn(dialogId) || DialogObject.isEncryptedDialog(dialogId)
+                || NovagramChatVault.isLocked(account, dialogId)) {
             return;
         }
         final String chatKey = account + "_" + dialogId;
@@ -1138,7 +1140,8 @@ public class NovagramOfflineCache {
         synchronized (this) {
             // Check under the monitor against deleteChatCache/setChatOptedIn: a chat opted out while
             // this batch was pending must never have its snapshot resurrected.
-            if (!isChatOptedIn(dialogId) || DialogObject.isEncryptedDialog(dialogId)) {
+            if (!isChatOptedIn(dialogId) || DialogObject.isEncryptedDialog(dialogId)
+                    || NovagramChatVault.isLocked(account, dialogId)) {
                 pendingSaveMessages.remove(chatKey);
                 return false;
             }
@@ -1197,6 +1200,12 @@ public class NovagramOfflineCache {
                     }
                     if ((cm.postAuthor == null || cm.postAuthor.isEmpty()) && old.postAuthor != null && !old.postAuthor.isEmpty()) {
                         cm.postAuthor = old.postAuthor;
+                    }
+                    if (cm.replyToMsgId == 0 && old.replyToMsgId != 0) {
+                        cm.replyToMsgId = old.replyToMsgId;
+                    }
+                    if (cm.editDate == 0 && old.editDate != 0) {
+                        cm.editDate = old.editDate;
                     }
                 }
                 list.set(idx, cm);
@@ -1393,7 +1402,8 @@ public class NovagramOfflineCache {
     private void flushPendingForChatLocked(int account, long dialogId) {
         List<CachedMessage> pending = pendingSaveMessages.remove(account + "_" + dialogId);
         if (pending != null && !pending.isEmpty()
-                && isChatOptedIn(dialogId) && !DialogObject.isEncryptedDialog(dialogId)) {
+                && isChatOptedIn(dialogId) && !DialogObject.isEncryptedDialog(dialogId)
+                && !NovagramChatVault.isLocked(account, dialogId)) {
             applyMessagesLocked(account, dialogId, pending);
         }
     }
@@ -2804,7 +2814,7 @@ public class NovagramOfflineCache {
                 TLRPC.TL_messageReplyHeader rh = new TLRPC.TL_messageReplyHeader();
                 rh.flags |= 16;
                 if (cm.topicId > 0) {
-                    rh.flags |= 8;
+                    rh.flags |= 8 | 2; // FLAG_3: forum_topic, FLAG_1: reply_to_top_id
                     rh.forum_topic = true;
                     rh.reply_to_top_id = cm.topicId;
                     rh.reply_to_msg_id = cm.replyToMsgId > 0 ? cm.replyToMsgId : cm.topicId;

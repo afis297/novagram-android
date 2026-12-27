@@ -298,12 +298,11 @@
     <string name="NovagramTitle">NovaGram</string>
     <string name="NovagramPerChatExceptions">Чаты со своим правилом</string>
     <string name="NovagramPerChatAllChats">Все чаты</string>
-    <string name="NovagramPerChatInherit">Как в настройках NovaGram</string>
     <string name="NovagramPerChatAlways">Всегда сохранять</string>
     <string name="NovagramPerChatNever">Не сохранять</string>
     <string name="NovagramPerChatReset">Сбросить правило чата</string>
     <string name="NovagramKeepSync">Синхронизация с десктопом</string>
-    <string name="NovagramKeepSyncInfo">Передаёт правила чатов и сохранённые удалённые сообщения на другое устройство в той же сети Wi-Fi. Синхронизация идёт в фоне каждый час</string>
+    <string name="NovagramKeepSyncInfo">Передаёт правила чатов и сохранённые удалённые сообщения на другое устройство в той же сети Wi-Fi. Синхронизация идёт в фоне по заданному расписанию.</string>
     <string name="NovagramKeepSyncHostHint">Адрес, например 192.168.1.10</string>
     <string name="NovagramKeepSyncSecretHint">Код сопряжения</string>
     <string name="NovagramKeepSyncAction">Синхронизировать</string>
@@ -366,7 +365,6 @@
     <string name="NovagramOffHourShort">%1$d ч</string>
     <string name="NovagramOffNoNetwork">Нет сети</string>
     <string name="NovagramOffStarted">Загрузка чатов запущена</string>
-    <string name="NovagramOffClearMessage">Закешированные сообщения всех чатов будут удалены. Скачанные фото останутся в кеше медиа.</string>
     <string name="NovagramOffStopTitle">Остановить загрузку?</string>
     <string name="NovagramOffStopMessage">В чате останутся уже скачанные сообщения.</string>
     <string name="NovagramOffPresets">Значение</string>
@@ -378,7 +376,7 @@
     <string name="NovagramOffManualParallel">Параллельных чатов при загрузке</string>
     <string name="NovagramOffManualParallelInfo">Сколько чатов качается одновременно из очереди.</string>
     <string name="NovagramShowSeconds">Показывать секунды в сообщениях</string>
-    <string name="NovagramConfirmMedia">Подтверждение отправки голосовых и видео</string>
+    <string name="NovagramConfirmMedia">Подтверждение отправки голосовых и видеосообщений</string>
     <string name="NovagramConfirmVoiceTitle">Отправить голосовое сообщение?</string>
     <string name="NovagramConfirmVideoTitle">Отправить видеосообщение?</string>
     <string name="NovagramScreenshotMode">Режим скриншота</string>
@@ -401,14 +399,14 @@
     <string name="NovagramPasscodeMegaPanic">Мега-паника-код</string>
     <string name="NovagramPasscodeMegaPanicDesc">Удаляет все данные приложения и завершает работу.</string>
     <string name="NovagramSetPanicCode">Задать паника-код</string>
-    <string name="NovagramSetMegaPanicCode">Задать мега-паника код</string>
+    <string name="NovagramSetMegaPanicCode">Задать мега-паника-код</string>
     <string name="NovagramChangePanicCode">Сменить паника-код</string>
-    <string name="NovagramChangeMegaPanicCode">Сменить мега-паника код</string>
+    <string name="NovagramChangeMegaPanicCode">Сменить мега-паника-код</string>
     <string name="NovagramDisablePanicCode">Отключить паника-код</string>
-    <string name="NovagramDisableMegaPanicCode">Отключить мега-паника код</string>
+    <string name="NovagramDisableMegaPanicCode">Отключить мега-паника-код</string>
     <string name="NovagramEnterNewCode">Введите новый код</string>
     <string name="NovagramCodeMatchesNormal">Код не может совпадать с основным кодом блокировки.</string>
-    <string name="NovagramCodeMatchesOther">Код не может совпадать с другим кодом паники.</string>
+    <string name="NovagramCodeMatchesOther">Код не может совпадать с другим паника-кодом.</string>
     <string name="NovagramScannerTitle">Сканер MTProto</string>
     <string name="NovagramStartScan">Запустить сканер</string>
     <string name="NovagramStopScan">Остановить сканер</string>
@@ -486,7 +484,6 @@
     <string name="NovagramFolderTabsHeader">Вкладки папок</string>
     <string name="NovagramHideAllChatsTab">Скрыть вкладку «Все чаты»</string>
     <string name="NovagramFolderTabsHint">Выберите, какие вкладки папок показывать над списком чатов.</string>
-    <string name="NovagramCreateLocalFolder">Создать локальную папку</string>
     <string name="NovagramManageFolders">Управление папками</string>
     <string name="NovagramHideFolderTab">Скрыть вкладку</string>
     <string name="NovagramShowFolderTab">Показать вкладку</string>
@@ -514,7 +511,6 @@
     <string name="NovagramTrustComputing">вычисляется…</string>
     <string name="NovagramTrustInfo">Сверьте SHA-256 APK и отпечаток сертификата с опубликованным релизом. Обновления должны быть подписаны тем же сертификатом.</string>
     <string name="NovagramTrustCopy">Скопировать отчёт о сборке</string>
-    <string name="NovagramTrustCopySubtitle">Версия, коммит, хеши и пакет для проверки</string>
     <string name="NovagramTrustCopied">Скопировано</string>
     <string name="NovagramTrustCopyCert">Скопировать сертификат</string>
     <string name="NovagramTrustCopyApk">Скопировать SHA-256 APK</string>

@@ -133,7 +133,6 @@ public class ServerSelectFragment extends BaseFragment {
     public View createView(Context context) {
         actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
         actionBar.setTitle("Choose a server");
-        actionBar.setSubtitle("Pick where to sign in");
         // Proxy entry point before login: a blocked network is exactly the case where
         // the user cannot get past this screen without configuring a proxy first.
         ActionBarMenu menu = actionBar.createMenu();
@@ -512,8 +511,7 @@ public class ServerSelectFragment extends BaseFragment {
         if (ctx == null || server == null) return null;
         int res = 0;
         if (TextUtils.isEmpty(server.logoPath)) {
-            if (NovagramServers.ID_NOVAGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_owpengram;
-            else if (NovagramServers.ID_TELEGRAM.equals(server.id)) res = org.telegram.messenger.R.drawable.server_telegram;
+            res = NovagramServers.getServerIconRes(server);
             if (res == 0) return null;
         }
         // Keyed on logoPath too (not just id) so re-uploading a custom

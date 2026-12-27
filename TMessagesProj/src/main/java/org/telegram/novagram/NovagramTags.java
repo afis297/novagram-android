@@ -8,7 +8,6 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
-import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -35,18 +34,12 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 
 public class NovagramTags {
 
@@ -462,6 +455,7 @@ public class NovagramTags {
             try {
                 URL url = new URL(urlStr);
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(6000);
@@ -777,6 +771,10 @@ public class NovagramTags {
                 server.bind(new java.net.InetSocketAddress(24545));
                 while (true) {
                     try (Socket sock = server.accept()) {
+                        InetAddress remoteAddr = sock.getInetAddress();
+                        if (remoteAddr == null || !isLocalSyncHost(remoteAddr.getHostAddress())) {
+                            continue;
+                        }
                         sock.setSoTimeout(5000);
                         BufferedInputStream in = new BufferedInputStream(sock.getInputStream());
                         ByteArrayOutputStream headerBuf = new ByteArrayOutputStream(1024);
@@ -838,6 +836,10 @@ public class NovagramTags {
                         String method = parts.length > 0 ? parts[0] : "";
                         int qmark = urlPart.indexOf('?');
                         String path = qmark >= 0 ? urlPart.substring(0, qmark) : urlPart;
+                        if (!"POST".equals(method) || !"/api/sync".equals(path)) {
+                            sock.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                            continue;
+                        }
                         if (!verifySyncAuth(curSecret, method, path, bodyBytes, authHeader)) {
                             sock.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
                             continue;

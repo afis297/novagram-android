@@ -8049,12 +8049,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     TLRPC.TL_dialogFolder dialogFolder = (TLRPC.TL_dialogFolder) dialog;
                     Bundle args = new Bundle();
                     args.putInt("folderId", dialogFolder.folder.id);
-                    if (dialogFolder.folder.id == 1 && org.telegram.novagram.NovagramConfig.lockArchive
-                            && org.telegram.novagram.NovagramChatVault.authenticate(
-                                    getParentActivity(),
-                                    "Архив NovaGram",
-                                    "Подтвердите личность для входа в архив",
-                                    () -> presentFragment(new DialogsActivity(args)))) {
+                    if (dialogFolder.folder.id == 1 && org.telegram.novagram.NovagramConfig.lockArchive) {
+                        if (!org.telegram.novagram.NovagramChatVault.canAuthenticate(getParentActivity())) {
+                            BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Задайте PIN-код или блокировку экрана (требуется Android 11+)").show();
+                            return;
+                        }
+                        org.telegram.novagram.NovagramChatVault.authenticate(
+                                getParentActivity(),
+                                "Архив NovaGram",
+                                "Подтвердите личность для входа в архив",
+                                () -> presentFragment(new DialogsActivity(args)));
                         return;
                     }
                     presentFragment(new DialogsActivity(args));
@@ -8218,25 +8222,42 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
                 args.putLong("chat_id", -did);
             }
+            if (message_id != 0) {
+                args.putInt("message_id", message_id);
+            }
+            args.putInt("dialog_folder_id", folderId);
+            args.putInt("dialog_filter_id", filterId);
             if (org.telegram.novagram.NovagramChatVault.isLocked(currentAccount, dialogId)) {
-                final Bundle vaultArgs = new Bundle(args);
-                if (message_id != 0) {
-                    vaultArgs.putInt("message_id", message_id);
+                if (!org.telegram.novagram.NovagramChatVault.canAuthenticate(getParentActivity())) {
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Задайте PIN-код или блокировку экрана (требуется Android 11+)").show();
+                    return;
                 }
-                if (org.telegram.novagram.NovagramChatVault.authenticate(
+                final Bundle vaultArgs = new Bundle(args);
+                final boolean globalSearchCopy = isGlobalSearch;
+                final int msgIdCopy = message_id;
+                final long sDialogIdCopy = searchDialogId;
+                final TLObject sObjCopy = searchObject;
+                searchObject = null;
+                org.telegram.novagram.NovagramChatVault.authenticate(
                         getParentActivity(),
                         "Сейф чатов NovaGram",
                         "Подтвердите личность для открытия чата",
-                        () -> presentFragment(new ChatActivity(vaultArgs)))) {
-                    return;
-                }
+                        () -> {
+                            if (msgIdCopy == 0) {
+                                if (!globalSearchCopy) {
+                                    closeSearch();
+                                } else if (sObjCopy != null && searchViewPager != null) {
+                                    searchViewPager.dialogsSearchAdapter.putRecentSearch(sDialogIdCopy, sObjCopy);
+                                }
+                            }
+                            presentFragment(new ChatActivity(vaultArgs));
+                        });
+                return;
             }
-            if (message_id != 0) {
-                args.putInt("message_id", message_id);
-            } else if (!isGlobalSearch) {
-                closeSearch();
-            } else {
-                if (searchObject != null) {
+            if (message_id == 0) {
+                if (!isGlobalSearch) {
+                    closeSearch();
+                } else if (searchObject != null) {
                     if (searchViewPager != null) {
                         searchViewPager.dialogsSearchAdapter.putRecentSearch(searchDialogId, searchObject);
                     }
@@ -8244,8 +8265,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
             boolean canOpenInRightSlidingView = !(LocaleController.isRTL || searching || (AndroidUtilities.isTablet() && folderId != 0)) && LiteMode.isEnabled(LiteMode.FLAG_CHAT_FORUM_TWOCOLUMN) && !TMP_DISABLE_TOPICS_TWO_COLUMNS && communityId == 0;
-            args.putInt("dialog_folder_id", folderId);
-            args.putInt("dialog_filter_id", filterId);
             if (AndroidUtilities.isTablet() && (!getMessagesController().isForum(dialogId) || !canOpenInRightSlidingView)) {
                 if (openedDialogId.dialogId == dialogId && (searchViewPager == null || adapter != searchViewPager.dialogsSearchAdapter)) {
                     if (getParentActivity() instanceof LaunchActivity) {

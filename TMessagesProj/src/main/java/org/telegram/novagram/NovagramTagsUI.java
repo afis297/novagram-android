@@ -33,7 +33,7 @@ public class NovagramTagsUI {
 
         Map<String, Integer> tags = NovagramTags.getAllTags();
         if (tags.isEmpty()) {
-            builder.setMessage("Тегов пока нет. Добавьте метку к любому сообщению в «Избранном».");
+            builder.setMessage("Тегов пока нет. Добавьте тег к любому сообщению в «Избранном».");
         } else {
             final List<String> tagNames = new ArrayList<>(tags.keySet());
             java.util.Collections.sort(tagNames);
@@ -83,7 +83,7 @@ public class NovagramTagsUI {
                             BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "Неверный QR-код").show();
                         }
                     } else {
-                        BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "Это не QR-код синхронизации Novagram").show();
+                        BulletinFactory.of(fragment).createSimpleBulletin(R.raw.error, "Это не QR-код синхронизации NovaGram").show();
                     }
                 }
             });
@@ -99,7 +99,7 @@ public class NovagramTagsUI {
         if (context == null) return;
 
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        builder.setTitle("Метки сообщения");
+        builder.setTitle("Теги сообщения");
 
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -140,7 +140,7 @@ public class NovagramTagsUI {
                 }
             }
             NovagramTags.setTags(msgId, list);
-            BulletinFactory.of(fragment).createSimpleBulletin(R.raw.done, "Метки сохранены локально").show();
+            BulletinFactory.of(fragment).createSimpleBulletin(R.raw.done, "Теги сохранены локально").show();
         });
         builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
 

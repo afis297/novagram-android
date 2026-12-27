@@ -43,7 +43,7 @@ public class NovagramE2EEUI {
         if (!NovagramE2EE.isSupported()) {
             AlertDialog.Builder unsupported = new AlertDialog.Builder(context);
             unsupported.setTitle("Сквозное шифрование (E2EE)");
-            unsupported.setMessage("E2EE требует Android 6.0 (API 23) или новее: на более старых версиях невозможно надёжно сохранить ключи.");
+            unsupported.setMessage("E2EE требует Android 6.0 (API 23) или новее. На более старых версиях невозможно надёжно сохранить ключи.");
             unsupported.setNegativeButton(LocaleController.getString(R.string.Close), null);
             fragment.showDialog(unsupported.create());
             return;

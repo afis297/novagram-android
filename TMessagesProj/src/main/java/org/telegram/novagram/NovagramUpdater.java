@@ -33,7 +33,7 @@ public final class NovagramUpdater {
     private static final String PREFS_NAME = "novagram_updater";
     private static final String KEY_BETA_CHANNEL = "beta_channel";
     private static final String RELEASES_URL =
-            "https://api.github.com/repos/afis297/novagram-android/releases?per_page=10";
+            "https://api.github.com/repos/afis297/novagram-android/releases?per_page=30";
     private static final String USER_AGENT = "NovaGram-Android";
     private static final int TIMEOUT_MS = 15_000;
     private static final int MAX_REDIRECTS = 5;
@@ -106,7 +106,12 @@ public final class NovagramUpdater {
             try {
                 byte[] body = readHttpsBytes(RELEASES_URL, "application/vnd.github+json", MAX_JSON_BYTES);
                 JSONArray releases = new JSONArray(new String(body, StandardCharsets.UTF_8));
-                JSONObject chosen = null;
+                String current = (BuildVars.NOVAGRAM_GIT_TAG != null && !BuildVars.NOVAGRAM_GIT_TAG.trim().isEmpty())
+                        ? BuildVars.NOVAGRAM_GIT_TAG.trim()
+                        : NovagramTrust.getVersionName(ApplicationLoader.applicationContext);
+                String normLocal = stripV(current);
+
+                UpdateInfo best = null;
                 for (int i = 0; i < releases.length(); i++) {
                     JSONObject rel = releases.optJSONObject(i);
                     if (rel == null || rel.optBoolean("draft", false)) {
@@ -116,26 +121,19 @@ public final class NovagramUpdater {
                     if (!beta && prerelease) {
                         continue;
                     }
-                    chosen = rel;
-                    break;
-                }
-                if (chosen == null) {
-                    cachedUpdate = null;
-                    error = beta ? "Релизы не найдены" : "Стабильные релизы не найдены";
-                } else {
-                    String tag = chosen.optString("tag_name", "").trim();
+                    String tag = rel.optString("tag_name", "").trim();
                     String normRemote = stripV(tag);
-                    String current = NovagramTrust.getVersionName(ApplicationLoader.applicationContext);
-                    String normLocal = stripV(current);
-                    boolean prerelease = chosen.optBoolean("prerelease", false);
+                    if (normRemote.isEmpty()) {
+                        continue;
+                    }
 
                     String apkUrl = null;
                     String apkName = null;
                     String sumsUrl = null;
-                    JSONArray assets = chosen.optJSONArray("assets");
+                    JSONArray assets = rel.optJSONArray("assets");
                     if (assets != null) {
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject a = assets.optJSONObject(i);
+                        for (int j = 0; j < assets.length(); j++) {
+                            JSONObject a = assets.optJSONObject(j);
                             if (a == null) continue;
                             String name = a.optString("name", "");
                             String url = a.optString("browser_download_url", "");
@@ -148,10 +146,19 @@ public final class NovagramUpdater {
                             }
                         }
                     }
-
-                    boolean available = !normRemote.isEmpty()
-                            && compareVersions(normRemote, normLocal) > 0;
-                    result = new UpdateInfo(tag, normRemote, prerelease, apkUrl, apkName, sumsUrl, available);
+                    if (apkUrl == null || sumsUrl == null) {
+                        continue;
+                    }
+                    if (best == null || compareVersions(normRemote, best.version) > 0) {
+                        boolean available = compareVersions(normRemote, normLocal) > 0;
+                        best = new UpdateInfo(tag, normRemote, prerelease, apkUrl, apkName, sumsUrl, available);
+                    }
+                }
+                if (best == null) {
+                    cachedUpdate = null;
+                    error = beta ? "Релизы не найдены" : "Стабильные релизы не найдены";
+                } else {
+                    result = best;
                     cachedUpdate = result;
                 }
             } catch (Throwable e) {
@@ -215,7 +222,6 @@ public final class NovagramUpdater {
                 }
 
                 final File verifiedApk = apkFile;
-                prefs().edit().putString("installed_tag", info.tagName != null ? info.tagName : "").apply();
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O

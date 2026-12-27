@@ -38,11 +38,15 @@ public final class NovagramChatVault {
 
     private static String keyForAccount(int account) {
         long selfId = UserConfig.getInstance(account).getClientUserId();
-        return KEY_LOCKED_PREFIX + (selfId != 0 ? selfId : account);
+        return selfId != 0 ? KEY_LOCKED_PREFIX + selfId : null;
     }
 
     public static boolean isLocked(int account, long dialogId) {
         if (dialogId == 0) {
+            return false;
+        }
+        String key = keyForAccount(account);
+        if (key == null) {
             return false;
         }
         SharedPreferences p = prefs();
@@ -51,7 +55,7 @@ public final class NovagramChatVault {
         }
         String target = Long.toString(dialogId);
         synchronized (LOCK) {
-            Set<String> set = p.getStringSet(keyForAccount(account), Collections.emptySet());
+            Set<String> set = p.getStringSet(key, Collections.emptySet());
             return set != null && set.contains(target);
         }
     }
@@ -60,11 +64,14 @@ public final class NovagramChatVault {
         if (dialogId == 0) {
             return;
         }
+        String key = keyForAccount(account);
+        if (key == null) {
+            return;
+        }
         SharedPreferences p = prefs();
         if (p == null) {
             return;
         }
-        String key = keyForAccount(account);
         String target = Long.toString(dialogId);
         synchronized (LOCK) {
             Set<String> current = p.getStringSet(key, null);
@@ -79,30 +86,41 @@ public final class NovagramChatVault {
     }
 
     public static boolean toggleLocked(int account, long dialogId) {
+        if (dialogId == 0 || keyForAccount(account) == null) {
+            return false;
+        }
         boolean next = !isLocked(account, dialogId);
         setLocked(account, dialogId, next);
         return next;
     }
 
     public static int lockedCount(int account) {
+        String key = keyForAccount(account);
+        if (key == null) {
+            return 0;
+        }
         SharedPreferences p = prefs();
         if (p == null) {
             return 0;
         }
         synchronized (LOCK) {
-            Set<String> set = p.getStringSet(keyForAccount(account), Collections.emptySet());
+            Set<String> set = p.getStringSet(key, Collections.emptySet());
             return set != null ? set.size() : 0;
         }
     }
 
     public static ArrayList<Long> getLockedIds(int account) {
         ArrayList<Long> out = new ArrayList<>();
+        String key = keyForAccount(account);
+        if (key == null) {
+            return out;
+        }
         SharedPreferences p = prefs();
         if (p == null) {
             return out;
         }
         synchronized (LOCK) {
-            Set<String> set = p.getStringSet(keyForAccount(account), Collections.emptySet());
+            Set<String> set = p.getStringSet(key, Collections.emptySet());
             if (set != null) {
                 for (String s : set) {
                     try {
@@ -124,13 +142,17 @@ public final class NovagramChatVault {
         }
     }
 
-    /** Returns true if a prompt was shown and caller should wait for onSuccess. */
-    public static boolean authenticate(Activity activity, String title, String subtitle, Runnable onSuccess) {
-        if (activity == null || Build.VERSION.SDK_INT < 30) {
+    public static boolean canAuthenticate(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < 30) {
             return false;
         }
-        KeyguardManager km = (KeyguardManager) activity.getSystemService(Context.KEYGUARD_SERVICE);
-        if (km == null || !km.isDeviceSecure()) {
+        KeyguardManager km = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+        return km != null && km.isDeviceSecure();
+    }
+
+    /** Returns true if a prompt was shown and caller should wait for onSuccess. */
+    public static boolean authenticate(Activity activity, String title, String subtitle, Runnable onSuccess) {
+        if (!canAuthenticate(activity)) {
             return false;
         }
         BiometricPrompt prompt = new BiometricPrompt.Builder(activity)
