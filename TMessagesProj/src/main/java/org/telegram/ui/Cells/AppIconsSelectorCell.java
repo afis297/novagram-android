@@ -116,7 +116,7 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
                 return;
             }
 
-            if (LauncherIconController.isEnabled(icon)) {
+            if (LauncherIconController.isSelected(icon)) {
                 return;
             }
 
@@ -134,7 +134,8 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
             smoothScroller.setTargetPosition(position);
             linearLayoutManager.startSmoothScroll(smoothScroller);
 
-            LauncherIconController.setIcon(icon);
+            // Applied once the app leaves the screen (switching immediately closes the task).
+            LauncherIconController.requestIcon(icon);
             holderView.setSelected(true, true);
 
             for (int i = 0; i < getChildCount(); i++) {
@@ -166,7 +167,7 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
 
         for (int i = 0; i < availableIcons.size(); i++) {
             LauncherIconController.LauncherIcon icon = availableIcons.get(i);
-            if (LauncherIconController.isEnabled(icon)) {
+            if (LauncherIconController.isSelected(icon)) {
                 linearLayoutManager.scrollToPositionWithOffset(i, AndroidUtilities.dp(16));
                 break;
             }
@@ -303,7 +304,7 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
                 params.rightMargin = 0;
                 titleView.setText(LocaleController.getString(icon.title));
             }
-            setSelected(LauncherIconController.isEnabled(icon), false);
+            setSelected(LauncherIconController.isSelected(icon), false);
         }
     }
 

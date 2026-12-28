@@ -11,6 +11,9 @@
 ### Изменено
 - Обновлены `README.md`, `README-RU.md` и `FEATURES.md` (добавлены E2EE, Panic-коды, WSOLA-анонимайзер голоса, `TinyASR` + Groq/Whisper STT, перевод, сканер прокси, пользовательские серверы, менеджер загрузок).
 
+### Исправлено
+- Перенесены фиксы OwpenGram: отложенное переключение alias иконки лаунчера после ухода в фон (`LauncherIconController`, `AppIconsSelectorCell`), поиск аватаров уведомлений и звонков по server-scoped имени кэша (`FileLoader`, `ImageLoader`, `NotificationsController`, `VoIPService`), устранение бесконечного ретрай-цикла `BALANCE_TOO_LOW` и обработка `STARS_PAID_ONLY` (`StarsIntroActivity`, `StarsController`, `StarGiftSheet`, `AlertsCreator`, `PostsSearchContainer`, `LiveCommentsView`).
+
 ## [13.4.6.5t] — 2026-12-28 (prerelease)
 
 ### Добавлено

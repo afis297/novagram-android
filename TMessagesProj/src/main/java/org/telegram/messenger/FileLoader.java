@@ -1515,7 +1515,29 @@ public class FileLoader extends BaseController {
                 return new File(path);
             }
         }
+        if (attach instanceof TLRPC.FileLocation) {
+            File scoped = getScopedFileLocationFile(dir, (TLRPC.FileLocation) attach, ext);
+            if (scoped != null) {
+                return scoped;
+            }
+        }
         return new File(dir, getAttachFileName(attach, ext));
+    }
+
+    private File getScopedFileLocationFile(File dir, TLRPC.FileLocation location, String ext) {
+        String plainName = getAttachFileName(location, ext);
+        String scopedName = scopedFileLocationName(location, ext, currentAccount);
+        if (TextUtils.isEmpty(scopedName) || scopedName.equals(plainName)) {
+            return null;
+        }
+        File scoped = new File(dir, scopedName);
+        if (!scoped.exists()) {
+            File plain = new File(dir, plainName);
+            if (plain.exists()) {
+                return plain;
+            }
+        }
+        return scoped;
     }
 
     public FilePathDatabase getFileDatabase() {

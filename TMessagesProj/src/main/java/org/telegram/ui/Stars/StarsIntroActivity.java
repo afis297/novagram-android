@@ -2910,6 +2910,14 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         private Runnable whenPurchased;
         private final TLRPC.InputPeer purposePeer;
         private final boolean canBuy;
+        // Stop BALANCE_TOO_LOW retry loops when cached balance covers price but server refused.
+        private boolean novagramAfterRefusal;
+        private long novagramBalanceFloor = Long.MAX_VALUE;
+
+        public StarsNeededSheet novagramAfterRefusal() {
+            novagramAfterRefusal = true;
+            return this;
+        }
 
         @Override
         public void didReceivedNotification(int id, int account, Object... args) {
@@ -2918,11 +2926,13 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
                     adapter.update(true);
                 }
                 long balance = StarsController.getInstance(currentAccount).getBalance().amount;
-                headerView.titleView.setText(formatPluralStringComma("StarsNeededTitle", (int) (starsNeeded - balance)));
+                headerView.titleView.setText(formatPluralStringComma("StarsNeededTitle", (int) Math.max(1, starsNeeded - balance)));
                 if (actionBar != null) {
                     actionBar.setTitle(getTitle());
                 }
-                if (balance >= starsNeeded) {
+                final boolean novagramRaised = balance > novagramBalanceFloor;
+                novagramBalanceFloor = Math.min(novagramBalanceFloor, balance);
+                if (balance >= starsNeeded && novagramRaised) {
                     if (whenPurchased != null) {
                         whenPurchased.run();
                         whenPurchased = null;
@@ -2945,12 +2955,17 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
 
             long balance = StarsController.getInstance(currentAccount).getBalance().amount;
             if (balance >= starsNeeded) {
-                if (whenPurchased != null) {
-                    whenPurchased.run();
-                    whenPurchased = null;
+                if (novagramAfterRefusal) {
+                    StarsController.getInstance(currentAccount).invalidateBalance();
+                } else {
+                    if (whenPurchased != null) {
+                        whenPurchased.run();
+                        whenPurchased = null;
+                    }
+                    return;
                 }
-                return;
             }
+            novagramBalanceFloor = balance;
             BaseFragment lastFragment = LaunchActivity.getLastFragment();
             if (lastFragment instanceof ChatActivity) {
                 ChatActivity chatActivity = (ChatActivity) lastFragment;
@@ -3026,7 +3041,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
             headerView = new HeaderView(context, currentAccount, resourcesProvider);
 
             long balance = StarsController.getInstance(currentAccount).getBalance().amount;
-            headerView.titleView.setText(formatPluralString("StarsNeededTitle", (int) Math.max(0, starsNeeded - balance)));
+            headerView.titleView.setText(formatPluralString("StarsNeededTitle", (int) Math.max(1, starsNeeded - balance)));
             String stringRes;
             if (type == TYPE_SUBSCRIPTION_BUY) {
                 stringRes = "StarsNeededTextBuySubscription";
