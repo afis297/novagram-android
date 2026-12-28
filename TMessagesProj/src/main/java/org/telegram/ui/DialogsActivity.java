@@ -519,6 +519,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private boolean storyHintShown;
     private FragmentFloatingButton floatingButton3;
     private FragmentFloatingButton floatingButtonStories;
+    private TextView novagramUpdateButton;
+    private boolean novagramUpdateBusy;
+    private Runnable novagramUpdateListener;
     private ButtonWithCounterView addChatsToCommunityButton;
     private ChatActivityFadeView communityBottomFadeView;
     private ChatAvatarContainer avatarContainer;
@@ -3006,6 +3009,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             observersGroup.removeAllObservers();
             observersGroup = null;
         }
+        if (novagramUpdateListener != null) {
+            org.telegram.novagram.NovagramUpdater.removeListener(novagramUpdateListener);
+            novagramUpdateListener = null;
+        }
+        novagramUpdateButton = null;
 
         if (commentView != null) {
             commentView.onDestroy();
@@ -4741,6 +4749,59 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         });
 
         if (!isArchive() && initialDialogsType == DIALOGS_TYPE_DEFAULT) {
+            if (folderId == 0 && !onlySelect) {
+                novagramUpdateButton = new TextView(context);
+                novagramUpdateButton.setGravity(Gravity.CENTER);
+                novagramUpdateButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+                novagramUpdateButton.setTypeface(AndroidUtilities.bold());
+                novagramUpdateButton.setSingleLine(true);
+                novagramUpdateButton.setTextColor(getThemedColor(Theme.key_featuredStickers_buttonText));
+                novagramUpdateButton.setBackgroundColor(getThemedColor(Theme.key_featuredStickers_addButton));
+                novagramUpdateButton.setVisibility(View.GONE);
+                novagramUpdateButton.setOnClickListener(v -> {
+                    if (novagramUpdateBusy || getParentActivity() == null) {
+                        return;
+                    }
+                    final org.telegram.novagram.NovagramUpdater.UpdateInfo info =
+                            org.telegram.novagram.NovagramUpdater.getCachedUpdate();
+                    if (info == null || !info.updateAvailable) {
+                        return;
+                    }
+                    novagramUpdateBusy = true;
+                    novagramUpdateButton.setText("Обновление 0%…");
+                    org.telegram.novagram.NovagramUpdater.downloadAndInstall(
+                            getParentActivity(),
+                            info,
+                            (percent, stage) -> {
+                                if (novagramUpdateButton != null) {
+                                    novagramUpdateButton.setText(percent > 0 ? ("Обновление " + percent + "%…") : stage);
+                                }
+                            },
+                            error -> {
+                                novagramUpdateBusy = false;
+                                if (error != null && getContext() != null) {
+                                    BulletinFactory.of(DialogsActivity.this).createSimpleBulletin(R.raw.error, error).show();
+                                }
+                                updateNovagramUpdateButton();
+                            });
+                });
+                novagramUpdateButton.setOnLongClickListener(v -> {
+                    final org.telegram.novagram.NovagramUpdater.UpdateInfo info =
+                            org.telegram.novagram.NovagramUpdater.getCachedUpdate();
+                    if (info != null && !TextUtils.isEmpty(info.tagName)) {
+                        org.telegram.novagram.NovagramUpdater.setHiddenTag(info.tagName);
+                        BulletinFactory.of(DialogsActivity.this).createSimpleBulletin(
+                                R.raw.info, "Кнопка обновления скрыта до следующей версии").show();
+                    }
+                    return true;
+                });
+                contentView.addView(novagramUpdateButton, LayoutHelper.createFrame(
+                        LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
+                novagramUpdateListener = this::updateNovagramUpdateButton;
+                org.telegram.novagram.NovagramUpdater.addListener(novagramUpdateListener);
+                org.telegram.novagram.NovagramUpdater.ensureAutoCheck();
+                updateNovagramUpdateButton();
+            }
             if (MessagesController.getInstance(currentAccount).getMainSettings().getBoolean("storyhint", true)) {
                 storyHint = new HintView2(context, HintView2.DIRECTION_RIGHT)
                         .setRounding(8)
@@ -9046,6 +9107,36 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return false;
     }
 
+    private void updateNovagramUpdateButton() {
+        if (novagramUpdateButton == null) {
+            return;
+        }
+        final org.telegram.novagram.NovagramUpdater.UpdateInfo info =
+                org.telegram.novagram.NovagramUpdater.getCachedUpdate();
+        final boolean allowed = !isArchive() && folderId == 0 && !onlySelect && !inPreviewMode && !searching;
+        final boolean show = allowed && info != null && info.updateAvailable
+                && !org.telegram.novagram.NovagramUpdater.isUpdateHidden(info.tagName);
+        if (show) {
+            if (!novagramUpdateBusy) {
+                novagramUpdateButton.setText("Обновить до " + info.tagName);
+            }
+            novagramUpdateButton.setTextColor(getThemedColor(Theme.key_featuredStickers_buttonText));
+            novagramUpdateButton.setBackgroundColor(getThemedColor(Theme.key_featuredStickers_addButton));
+            if (novagramUpdateButton.getVisibility() != View.VISIBLE) {
+                novagramUpdateButton.setVisibility(View.VISIBLE);
+            }
+            final int bottomMargin = navigationBarHeight + additionNavigationBarHeight;
+            final ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) novagramUpdateButton.getLayoutParams();
+            if (lp != null && lp.bottomMargin != bottomMargin) {
+                lp.bottomMargin = bottomMargin;
+                novagramUpdateButton.setLayoutParams(lp);
+            }
+        } else if (novagramUpdateButton.getVisibility() != View.GONE) {
+            novagramUpdateButton.setVisibility(View.GONE);
+        }
+        updateFloatingButtonOffset();
+    }
+
     private void updateFloatingButtonVisibility(boolean animated) {
         final boolean isVisible = !(onlySelect && initialDialogsType != 10 || folderId != 0 || communityId != 0 || inPreviewMode || (searching && !onlySelect) || floatingButtonHidden);
 
@@ -9055,10 +9146,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (floatingButtonStories != null) {
             floatingButtonStories.setButtonVisible(isVisible, animated);
         }
+        if (novagramUpdateButton != null) {
+            updateNovagramUpdateButton();
+        }
     }
 
     private void updateFloatingButtonOffset() {
-        final float top = -navigationBarHeight - additionFloatingButtonOffset - additionalFloatingTranslation;
+        final int updateOffset = (novagramUpdateButton != null && novagramUpdateButton.getVisibility() == View.VISIBLE)
+                ? dp(48) : 0;
+        final float top = -navigationBarHeight - additionFloatingButtonOffset - additionalFloatingTranslation - updateOffset;
         final float baseTranslationY = top
             - floatingButtonPanOffset;
 
@@ -13990,6 +14086,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         dialogsActivityStatusLayout.setPadding(0, statusBarHeight, 0, 0);
 
         updateFloatingButtonOffset();
+        if (novagramUpdateButton != null) {
+            final int bottomMargin = navigationBarHeight + additionNavigationBarHeight;
+            final ViewGroup.MarginLayoutParams ulp = (ViewGroup.MarginLayoutParams) novagramUpdateButton.getLayoutParams();
+            if (ulp != null && ulp.bottomMargin != bottomMargin) {
+                ulp.bottomMargin = bottomMargin;
+                novagramUpdateButton.setLayoutParams(ulp);
+            }
+        }
 
         ViewGroup.MarginLayoutParams lp;
         for (UndoView undoView : undoView) {

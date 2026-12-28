@@ -33,6 +33,9 @@ public final class NovagramUpdater {
 
     private static final String PREFS_NAME = "novagram_updater";
     private static final String KEY_BETA_CHANNEL = "beta_channel";
+    private static final String KEY_HIDDEN_TAG = "hidden_tag";
+    private static final long AUTO_CHECK_DELAY_MS = 5_000L;
+    private static final long AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
     private static final String RELEASES_URL =
             "https://api.github.com/repos/afis297/novagram-android/releases?per_page=30";
     private static final String USER_AGENT = "NovaGram-Android";
@@ -45,6 +48,9 @@ public final class NovagramUpdater {
     private static final String UPDATE_APK_NAME = "novagram-update.apk";
 
     private static volatile UpdateInfo cachedUpdate;
+    private static volatile boolean autoCheckStarted;
+    private static final java.util.concurrent.CopyOnWriteArrayList<Runnable> listeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private NovagramUpdater() {
     }
@@ -92,8 +98,70 @@ public final class NovagramUpdater {
     }
 
     public static void setBetaChannel(boolean beta) {
-        prefs().edit().putBoolean(KEY_BETA_CHANNEL, beta).apply();
+        prefs().edit().putBoolean(KEY_BETA_CHANNEL, beta).remove(KEY_HIDDEN_TAG).apply();
         cachedUpdate = null;
+        notifyListeners();
+        if (autoCheckStarted) {
+            checkForUpdates(beta, null);
+        }
+    }
+
+    public static String getHiddenTag() {
+        return prefs().getString(KEY_HIDDEN_TAG, "");
+    }
+
+    public static boolean isUpdateHidden(String tag) {
+        if (tag == null || tag.trim().isEmpty()) {
+            return false;
+        }
+        return tag.trim().equals(getHiddenTag());
+    }
+
+    public static void setHiddenTag(String tag) {
+        String clean = tag == null ? "" : tag.trim();
+        SharedPreferences.Editor ed = prefs().edit();
+        if (clean.isEmpty()) {
+            ed.remove(KEY_HIDDEN_TAG);
+        } else {
+            ed.putString(KEY_HIDDEN_TAG, clean);
+        }
+        ed.apply();
+        notifyListeners();
+    }
+
+    public static void addListener(Runnable listener) {
+        if (listener != null && !listeners.contains(listener)) {
+            listeners.add(listener);
+        }
+    }
+
+    public static void removeListener(Runnable listener) {
+        if (listener != null) {
+            listeners.remove(listener);
+        }
+    }
+
+    private static void notifyListeners() {
+        AndroidUtilities.runOnUIThread(() -> {
+            for (Runnable r : listeners) {
+                r.run();
+            }
+        });
+    }
+
+    public static void ensureAutoCheck() {
+        if (autoCheckStarted) {
+            return;
+        }
+        autoCheckStarted = true;
+        final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                checkForUpdates(isBetaChannel(), null);
+                AndroidUtilities.runOnUIThread(this, AUTO_CHECK_INTERVAL_MS);
+            }
+        };
+        AndroidUtilities.runOnUIThread(tick, AUTO_CHECK_DELAY_MS);
     }
 
     public static UpdateInfo getCachedUpdate() {
@@ -162,6 +230,7 @@ public final class NovagramUpdater {
                     result = best;
                     cachedUpdate = result;
                 }
+                notifyListeners();
             } catch (Throwable e) {
                 error = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             }
