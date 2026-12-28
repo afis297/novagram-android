@@ -21,6 +21,7 @@
 
 ## Features
 
+- Client-side **E2EE** over regular chats (Curve25519 + ephemeral keys + AES-GCM, keys protected in Android Keystore; separate from MTProto Secret Chats)
 - `NovaGold` and `NovaAmber` themes (including dark/AMOLED variants) and 9 SVG launcher icon variants
 - NovaGram settings with a "Beyond Telegram ToS" section
 - Deleted and edited message retention with per-chat, profile, and topic rules plus quick exceptions in the chat list menu
@@ -28,7 +29,7 @@
 - Chat Vault with PIN/biometric lock, chat list and notification hiding, and offline cache exclusion
 - Offline chat cache and preloader (including topics) with readable stubs for uncached media
 - Increased local limits for saved GIFs and favorite stickers (up to 10,000) with a warning when exceeding Telegram limits
-- Local Telegram Premium, Zalgo filter, voice filter and transcription, and translator (including LLM)
+- Local Telegram Premium, Zalgo filter, WSOLA voice anonymizer/filter (9 modes), built-in `TinyASR` + optional Groq/Whisper STT, and translator (Google / DeepL / LLM)
 - Built-in `tg-ws-proxy`, Cloudflare proxy, and MTProto proxy manager
 - LAN sync for tags, history, and settings with [NovaGram Desktop](https://github.com/afis297/novagram-desktop) via QR / Wi-Fi (proxy secrets excluded)
 - Built-in GitHub Releases updater and "Trust & version" screen
