@@ -2,10 +2,12 @@ package org.telegram.novagram;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 /**
  * 48 kHz mono 16-bit PCM voice-changer DSP processor.
- * Modes: 0=Normal, 1=Anonymous (stable low pitch + formant warmth), 2=Chipmunk, 3=Bass, 4=Robot, 5=Echo, 6=Telephone.
+ * Modes: 0=Normal, 1=Anonymous, 2=Dirty Anonymous, 3=Chipmunk, 4=Bass,
+ * 5=Robot, 6=Echo, 7=Telephone, 8=Studio, 9=Radio.
  */
 public class NovagramVoiceFilter {
 
@@ -17,17 +19,22 @@ public class NovagramVoiceFilter {
     public static final int MODE_ROBOT = 5;
     public static final int MODE_ECHO = 6;
     public static final int MODE_TELEPHONE = 7;
-    public static final int MODE_COUNT = 8;
+    public static final int MODE_STUDIO = 8;
+    public static final int MODE_RADIO = 9;
+    public static final int MODE_COUNT = 10;
 
     public static volatile int activeMode = MODE_NORMAL;
 
     public static void setActiveMode(int mode) {
-        activeMode = (mode >= MODE_NORMAL && mode < MODE_COUNT) ? mode : MODE_NORMAL;
+        activeMode = clampMode(mode);
     }
 
     public static void resetActiveMode() {
-        activeMode = (NovagramConfig.voiceFilterMode >= MODE_NORMAL && NovagramConfig.voiceFilterMode < MODE_COUNT)
-                ? NovagramConfig.voiceFilterMode : MODE_NORMAL;
+        activeMode = clampMode(NovagramConfig.voiceFilterMode);
+    }
+
+    private static int clampMode(int mode) {
+        return (mode >= MODE_NORMAL && mode < MODE_COUNT) ? mode : MODE_NORMAL;
     }
 
     public static java.io.File getLastRawPcmFile() {
@@ -48,10 +55,10 @@ public class NovagramVoiceFilter {
 
     private static final int SAMPLE_RATE = 48000;
 
-    // Power-of-two ring buffer; read head stays strictly behind pitchWritePos
-    private static final int PITCH_BUF_SIZE = 4096;
+    // Power-of-two ring buffer; read head stays strictly behind pitchWritePos.
+    private static final int PITCH_BUF_SIZE = 8192;
     private static final int PITCH_MASK = PITCH_BUF_SIZE - 1;
-    private static final int WIN_LEN = 1280;
+    private static final int WIN_LEN = 2048;
     private static final int HALF_WIN = WIN_LEN / 2;
     private static final int SAFETY_LAG = 64;
     private static final float[] HANN_TABLE = new float[WIN_LEN];
@@ -66,36 +73,41 @@ public class NovagramVoiceFilter {
     private double phase1 = 0;
     private double phase2 = HALF_WIN;
 
-    // Robot ring-modulator phase
-    private double robotPhase = 0;
+    private double modPhase = 0;
 
-    // Echo delay buffer (180 ms @ 48 kHz)
-    private static final int ECHO_DELAY = 8640;
-    private final short[] echoBuf = new short[ECHO_DELAY];
+    // Echo delay buffer (185 ms @ 48 kHz)
+    private static final int ECHO_DELAY = 8880;
+    private final float[] echoBuf = new float[ECHO_DELAY];
     private int echoPos = 0;
+    private float echoLp = 0f;
 
-    // Warm / Telephone IIR filter states
+    // Robot metallic comb delay buffer (7.5 ms @ 48 kHz)
+    private static final int COMB_DELAY = 360;
+    private final float[] combBuf = new float[COMB_DELAY];
+    private int combPos = 0;
+
     private float hpPrevIn = 0f;
     private float hpPrevOut = 0f;
     private float lpPrevOut = 0f;
-    private float anonHpIn = 0f;
-    private float anonHpOut = 0f;
-    private float anonLpOut = 0f;
+    private float postLpOut = 0f;
+    private int lastMode = MODE_NORMAL;
 
     public synchronized void reset() {
-        java.util.Arrays.fill(pitchRing, (short) 0);
+        Arrays.fill(pitchRing, (short) 0);
         pitchWritePos = 0;
         phase1 = 0;
         phase2 = HALF_WIN;
-        robotPhase = 0;
-        java.util.Arrays.fill(echoBuf, (short) 0);
+        modPhase = 0;
+        Arrays.fill(echoBuf, 0f);
         echoPos = 0;
+        echoLp = 0f;
+        Arrays.fill(combBuf, 0f);
+        combPos = 0;
         hpPrevIn = 0f;
         hpPrevOut = 0f;
         lpPrevOut = 0f;
-        anonHpIn = 0f;
-        anonHpOut = 0f;
-        anonLpOut = 0f;
+        postLpOut = 0f;
+        lastMode = MODE_NORMAL;
     }
 
     public static String getModeName(int mode) {
@@ -107,6 +119,8 @@ public class NovagramVoiceFilter {
             case MODE_ROBOT: return "Робот";
             case MODE_ECHO: return "Эхо";
             case MODE_TELEPHONE: return "Телефон";
+            case MODE_STUDIO: return "Студийный";
+            case MODE_RADIO: return "Радио";
             default: return "Обычный";
         }
     }
@@ -120,6 +134,8 @@ public class NovagramVoiceFilter {
             case MODE_ROBOT: return "Робот";
             case MODE_ECHO: return "Эхо";
             case MODE_TELEPHONE: return "Телефон";
+            case MODE_STUDIO: return "Студия";
+            case MODE_RADIO: return "Радио";
             default: return "Фильтр";
         }
     }
@@ -131,6 +147,11 @@ public class NovagramVoiceFilter {
     public synchronized void process(ByteBuffer buffer, int byteCount, int mode) {
         if (mode == MODE_NORMAL || buffer == null || byteCount < 2) {
             return;
+        }
+        mode = clampMode(mode);
+        if (mode != lastMode) {
+            reset();
+            lastMode = mode;
         }
         buffer.order(ByteOrder.LITTLE_ENDIAN);
         int maxSamples = Math.min(byteCount / 2, buffer.capacity() / 2);
@@ -147,11 +168,14 @@ public class NovagramVoiceFilter {
                     out = processDirtyAnonymous(s);
                     break;
                 case MODE_CHIPMUNK:
-                    out = processPitch(s, 1.38);
+                    out = processPitch(clamp(applyHp(s, 0.984f)), 1.42);
                     break;
-                case MODE_BASS:
-                    out = processPitch(s, 0.72);
+                case MODE_BASS: {
+                    float pitched = processPitch(s, 0.74);
+                    postLpOut += 0.51f * (pitched - postLpOut);
+                    out = clamp(softLimit(postLpOut * 1.12f, 24000f, 29000f));
                     break;
+                }
                 case MODE_ROBOT:
                     out = processRobot(s);
                     break;
@@ -161,36 +185,41 @@ public class NovagramVoiceFilter {
                 case MODE_TELEPHONE:
                     out = processTelephone(s);
                     break;
+                case MODE_STUDIO:
+                    out = processStudio(s);
+                    break;
+                case MODE_RADIO:
+                    out = processRadio(s);
+                    break;
             }
             buffer.putShort(offset, out);
         }
     }
 
+    private float applyHp(float x, float coeff) {
+        float hp = coeff * (hpPrevOut + x - hpPrevIn);
+        hpPrevIn = x;
+        hpPrevOut = hp;
+        return hp;
+    }
+
     private short processAnonymous(short sample) {
-        // Stable deep pitch shift (0.68x) + warm 95 Hz..4.2 kHz voice shaping
-        float x = sample;
-        float hp = 0.988f * (anonHpOut + x - anonHpIn);
-        anonHpIn = x;
-        anonHpOut = hp;
-        float lp = anonLpOut + 0.38f * (hp - anonLpOut);
-        anonLpOut = lp;
-        return processPitch(clamp(lp * 1.15f), 0.68);
+        // High-pass before pitch shift, low-pass after so intelligibility stays high (~4.6 kHz).
+        float hp = applyHp(sample, 0.988f);
+        float pitched = processPitch(clamp(hp), 0.69);
+        postLpOut += 0.45f * (pitched - postLpOut);
+        return clamp(softLimit(postLpOut * 1.18f, 24000f, 29000f));
     }
 
     private short processDirtyAnonymous(short sample) {
-        // Gritty intelligible anonymizer: 0.64x pitch + 28 Hz growl + bandpass + warm soft-clip
-        float x = sample;
-        float hp = 0.980f * (anonHpOut + x - anonHpIn);
-        anonHpIn = x;
-        anonHpOut = hp;
-        float lp = anonLpOut + 0.34f * (hp - anonLpOut);
-        anonLpOut = lp;
-        short pitched = processPitch(clamp(lp * 1.25f), 0.64);
-        double growl = 0.80 + 0.20 * Math.sin(robotPhase);
-        robotPhase += 2.0 * Math.PI * 28.0 / SAMPLE_RATE;
-        if (robotPhase >= 2.0 * Math.PI) robotPhase -= 2.0 * Math.PI;
-        double driven = (pitched * growl) / 9000.0;
-        return clamp((float) (Math.tanh(driven) * 23000.0));
+        float hp = applyHp(sample, 0.986f);
+        float pitched = processPitch(clamp(hp), 0.63);
+        double growl = 0.84 + 0.16 * Math.sin(modPhase);
+        modPhase += 2.0 * Math.PI * 31.0 / SAMPLE_RATE;
+        if (modPhase >= 2.0 * Math.PI) modPhase -= 2.0 * Math.PI;
+        float driven = softLimit((float) (pitched * growl * 1.25), 13500f, 25500f);
+        postLpOut += 0.41f * (driven - postLpOut);
+        return clamp(postLpOut);
     }
 
     private short processPitch(short sample, double ratio) {
@@ -227,33 +256,57 @@ public class NovagramVoiceFilter {
     }
 
     private short processRobot(short sample) {
-        double mod = Math.sin(robotPhase);
-        robotPhase += 2.0 * Math.PI * 55.0 / SAMPLE_RATE;
-        if (robotPhase >= 2.0 * Math.PI) robotPhase -= 2.0 * Math.PI;
-        float val = (float) (sample * (0.35 + 0.65 * mod));
-        int q = ((int) val) & ~0xFF;
-        return clamp(q);
+        // Clean 110 Hz ring modulation + 7.5 ms metallic comb + symmetric quantization.
+        double mod = Math.sin(modPhase);
+        modPhase += 2.0 * Math.PI * 110.0 / SAMPLE_RATE;
+        if (modPhase >= 2.0 * Math.PI) modPhase -= 2.0 * Math.PI;
+        float ring = (float) (sample * (0.25 + 0.75 * mod));
+        float delayed = combBuf[combPos];
+        float comb = softLimit(ring + delayed * 0.42f, 24000f, 30000f);
+        combBuf[combPos] = comb;
+        combPos++;
+        if (combPos >= COMB_DELAY) combPos = 0;
+        float quantized = Math.round(comb / 128f) * 128f;
+        return clamp(quantized);
     }
 
     private short processEcho(short sample) {
-        short delayed = echoBuf[echoPos];
-        float mixed = sample + delayed * 0.45f;
-        short out = clamp(mixed);
-        echoBuf[echoPos] = out;
+        // Damped feedback (~3.4 kHz LPF) keeps repeats warm and prevents harsh clipping.
+        float delayed = echoBuf[echoPos];
+        echoLp += 0.36f * (delayed - echoLp);
+        float out = softLimit(sample + echoLp * 0.46f, 28000f, 31500f);
+        echoBuf[echoPos] = softLimit(sample + echoLp * 0.42f, 26000f, 30000f);
         echoPos++;
         if (echoPos >= ECHO_DELAY) echoPos = 0;
-        return out;
+        return clamp(out);
     }
 
     private short processTelephone(short sample) {
-        float x = sample;
-        float hp = 0.955f * (hpPrevOut + x - hpPrevIn);
-        hpPrevIn = x;
-        hpPrevOut = hp;
-        float lp = lpPrevOut + 0.30f * (hp - lpPrevOut);
-        lpPrevOut = lp;
-        float boosted = lp * 1.6f;
-        return clamp((float) (Math.tanh(boosted / 16000.0) * 24000.0));
+        // ~340 Hz .. ~3.2 kHz bandpass with gentle saturation.
+        float hp = applyHp(sample, 0.955f);
+        lpPrevOut += 0.34f * (hp - lpPrevOut);
+        return clamp(softLimit(lpPrevOut * 1.45f, 17000f, 25000f));
+    }
+
+    private short processStudio(short sample) {
+        // Gentle 85 Hz rumble cut, subtle upper-mid presence, and soft loudness leveling.
+        float hp = applyHp(sample, 0.989f);
+        lpPrevOut += 0.21f * (hp - lpPrevOut);
+        float presence = hp + 0.18f * (hp - lpPrevOut);
+        return clamp(softLimit(presence * 1.15f, 20000f, 28000f));
+    }
+
+    private short processRadio(short sample) {
+        // Tight ~480 Hz .. ~2.65 kHz walkie-talkie bandpass with crisp compression.
+        float hp = applyHp(sample, 0.939f);
+        lpPrevOut += 0.29f * (hp - lpPrevOut);
+        float driven = softLimit(lpPrevOut * 1.9f, 14000f, 24000f);
+        postLpOut += 0.38f * (driven - postLpOut);
+        return clamp(postLpOut);
+    }
+
+    private static float softLimit(float x, float drive, float ceiling) {
+        return (float) (Math.tanh((double) x / (double) drive) * (double) ceiling);
     }
 
     private static short clamp(float v) {
