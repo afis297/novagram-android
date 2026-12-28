@@ -23,6 +23,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -260,6 +261,7 @@ public final class NovagramUpdater {
         }
 
         final Context appCtx = activity.getApplicationContext();
+        final WeakReference<Activity> activityRef = new WeakReference<>(activity);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !appCtx.getPackageManager().canRequestPackageInstalls()) {
             try {
@@ -323,11 +325,17 @@ public final class NovagramUpdater {
                             return;
                         }
                         Uri uri = FileProvider.getUriForFile(
-                                appCtx, ApplicationLoader.getApplicationId() + ".provider", verifiedApk);
+                                appCtx, appCtx.getPackageName() + ".provider", verifiedApk);
                         Intent install = new Intent(Intent.ACTION_VIEW);
                         install.setDataAndType(uri, "application/vnd.android.package-archive");
-                        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                        appCtx.startActivity(install);
+                        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Activity host = activityRef.get();
+                        if (host != null && !host.isFinishing() && !host.isDestroyed()) {
+                            host.startActivityForResult(install, 500);
+                        } else {
+                            install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            appCtx.startActivity(install);
+                        }
                         if (done != null) done.onDone(null);
                     } catch (Throwable e) {
                         FileLog.e("NovagramUpdater install failed", e);

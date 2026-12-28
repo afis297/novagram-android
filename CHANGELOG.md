@@ -12,6 +12,7 @@
 - Обновлены `README.md`, `README-RU.md` и `FEATURES.md` (добавлены E2EE, Panic-коды, WSOLA-анонимайзер голоса, `TinyASR` + Groq/Whisper STT, перевод, сканер прокси, пользовательские серверы, менеджер загрузок).
 
 ### Исправлено
+- Исправлен краш встроенного обновления (`Couldn't find meta-data for provider with authority null.provider`): в `AndroidManifest_standalone.xml` возвращён `android:name="org.telegram.messenger.ApplicationLoaderImpl"` (R8 девиртуализировал `ApplicationLoader.getApplicationId()` в `null` для всех `FileProvider`-вызовов); `NovagramUpdater` переведён на `appCtx.getPackageName() + ".provider"` и запуск установщика через живую `Activity` (`startActivityForResult`).
 - Перенесены фиксы OwpenGram: отложенное переключение alias иконки лаунчера после ухода в фон (`LauncherIconController`, `AppIconsSelectorCell`), поиск аватаров уведомлений и звонков по server-scoped имени кэша (`FileLoader`, `ImageLoader`, `NotificationsController`, `VoIPService`), устранение бесконечного ретрай-цикла `BALANCE_TOO_LOW` и обработка `STARS_PAID_ONLY` (`StarsIntroActivity`, `StarsController`, `StarGiftSheet`, `AlertsCreator`, `PostsSearchContainer`, `LiveCommentsView`).
 
 ## [13.4.6.5t] — 2026-12-28 (prerelease)
