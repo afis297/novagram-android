@@ -405,6 +405,10 @@ public class SpeechSettingsActivity extends UniversalFragment {
                     bulletin.show();
                     return;
                 }
+                if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode != 0) {
+                    org.telegram.novagram.NovagramConfig.voiceTranscribeMode = 0;
+                    org.telegram.novagram.NovagramConfig.saveConfig();
+                }
                 if (local == DictationAsr.isLocalTranscription(currentAccount)) return;
                 DictationAsr.setLocalTranscription(currentAccount, local);
                 // open transcriptions made the other way close; opening one again makes it the new way

@@ -671,6 +671,25 @@ public class TranscribeButton {
         );
     }
 
+    private static boolean shouldUseOnlineStt(MessageObject messageObject) {
+        if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode != 2 || isSecret(messageObject)) {
+            return false;
+        }
+        final String endpoint = org.telegram.novagram.NovagramConfig.sttApiUrl != null
+                ? org.telegram.novagram.NovagramConfig.sttApiUrl.trim() : "";
+        if (TextUtils.isEmpty(endpoint)) {
+            return false;
+        }
+        final String apiKey = org.telegram.novagram.NovagramConfig.sttApiKey != null
+                ? org.telegram.novagram.NovagramConfig.sttApiKey.trim() : "";
+        final String lower = endpoint.toLowerCase(java.util.Locale.ROOT);
+        // Never hijack →A with Groq/OpenAI when no API key is configured.
+        if ((lower.contains("api.groq.com") || lower.contains("api.openai.com")) && TextUtils.isEmpty(apiKey)) {
+            return false;
+        }
+        return true;
+    }
+
     private static void transcribePressed(MessageObject messageObject, boolean open, ChatMessageCell.ChatMessageCellDelegate delegate) {
         if (messageObject == null || messageObject.messageOwner == null || !messageObject.isSent()) {
             return;
@@ -688,8 +707,7 @@ public class TranscribeButton {
                 AndroidUtilities.runOnUIThread(() -> {
                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject, null, null, (Boolean) true, (Boolean) true);
                 });
-            } else if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 2
-                    && !TextUtils.isEmpty(org.telegram.novagram.NovagramConfig.sttApiUrl)) {
+            } else if (shouldUseOnlineStt(messageObject)) {
                 transcribeOnline(messageObject);
             } else if (useLocal(messageObject)) {
                 // [DICTATION] the model isn't here and won't download by itself (auto-download off for this network):
@@ -1372,7 +1390,7 @@ public class TranscribeButton {
         if (messageObject == null || messageObject.messageOwner == null) {
             return false;
         }
-        if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 2) {
+        if (shouldUseOnlineStt(messageObject)) {
             return true;
         }
         ConnectionsManager cc = ConnectionsManager.getInstance(messageObject.currentAccount);
@@ -1411,7 +1429,7 @@ public class TranscribeButton {
             return false;
         }
         if (isFreeTranscribeInChat(messageObject) || useLocal(messageObject)
-                || org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 2) {
+                || shouldUseOnlineStt(messageObject)) {
             return false;
         }
         if (!TextUtils.isEmpty(messageObject.messageOwner.voiceTranscription)) {
