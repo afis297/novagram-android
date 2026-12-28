@@ -613,9 +613,9 @@ public class NovagramConfig {
             if (cfWorkerDomains == null) cfWorkerDomains = "";
             emergencyProxy = prefs.getString(KEY_EMERGENCY_PROXY, "");
             if (emergencyProxy == null) emergencyProxy = "";
-            voiceFilterMode = Math.max(0, Math.min(7, prefs.getInt(KEY_VOICE_FILTER_MODE, 0)));
+            voiceFilterMode = Math.max(0, Math.min(NovagramVoiceFilter.MODE_COUNT - 1, prefs.getInt(KEY_VOICE_FILTER_MODE, 0)));
             NovagramVoiceFilter.activeMode = voiceFilterMode;
-            voiceTranscribeMode = prefs.getInt(KEY_VOICE_TRANSCRIBE_MODE, 0);
+            voiceTranscribeMode = (prefs.getInt(KEY_VOICE_TRANSCRIBE_MODE, 0) == 2) ? 2 : 0;
             sttApiUrl = prefs.getString(KEY_STT_API_URL, "https://api.groq.com/openai/v1/audio/transcriptions");
             sttApiKey = prefs.getString(KEY_STT_API_KEY, "");
             sttModel = prefs.getString(KEY_STT_MODEL, "whisper-large-v3-turbo");
@@ -2686,9 +2686,9 @@ public class NovagramConfig {
         cfWorkerEnabled = s.optBoolean("cfWorkerEnabled", cfWorkerEnabled);
         cfWorkerDomains = optStr(s, "cfWorkerDomains", cfWorkerDomains);
         emergencyProxy = optStr(s, "emergencyProxy", emergencyProxy);
-        voiceFilterMode = Math.max(0, Math.min(7, s.optInt("voiceFilterMode", voiceFilterMode)));
+        voiceFilterMode = Math.max(0, Math.min(NovagramVoiceFilter.MODE_COUNT - 1, s.optInt("voiceFilterMode", voiceFilterMode)));
         NovagramVoiceFilter.activeMode = voiceFilterMode;
-        voiceTranscribeMode = Math.max(0, Math.min(2, s.optInt("voiceTranscribeMode", voiceTranscribeMode)));
+        voiceTranscribeMode = (s.optInt("voiceTranscribeMode", voiceTranscribeMode) == 2) ? 2 : 0;
         if (s.has("sttApiUrl")) sttApiUrl = optStr(s, "sttApiUrl", sttApiUrl);
         if (s.has("sttApiKey")) sttApiKey = optStr(s, "sttApiKey", sttApiKey);
         if (s.has("sttModel")) sttModel = optStr(s, "sttModel", sttModel);

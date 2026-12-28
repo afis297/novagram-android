@@ -238,6 +238,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     static final int BUTTON_UPDATE_CHECK = 198;
     static final int BUTTON_UPDATE_INSTALL = 199;
     static final int BUTTON_CHAT_VAULT = 9999;
+    static final int BUTTON_OPEN_DICTATION = 9998;
     static final int BUTTON_BOTTOM_TAB_BASE = 200;
     static final int BUTTON_FOLDER_TAB_BASE = 10000;
 
@@ -711,9 +712,10 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 .setChecked(NovagramConfig.skipOwnVoiceOnAutoplay));
         items.add(UItem.asButton(BUTTON_VOICE_FILTER, "Фильтр голоса",
                 org.telegram.novagram.NovagramVoiceFilter.getModeName(org.telegram.novagram.NovagramVoiceFilter.activeMode)));
-        String[] sttModeNames = {"Авто (Telegram)", "Оффлайн (на устройстве)", "Онлайн (Whisper)"};
-        int sttModeIdx = Math.max(0, Math.min(2, NovagramConfig.voiceTranscribeMode));
-        items.add(UItem.asButton(BUTTON_VOICE_TRANSCRIBE_MODE, "Расшифровка голосовых", sttModeNames[sttModeIdx]));
+        items.add(UItem.asButton(BUTTON_OPEN_DICTATION, "Встроенная расшифровка (TinyASR)", "Модели и режим «На устройстве»"));
+        String sttModeName = (NovagramConfig.voiceTranscribeMode == 2)
+                ? "Онлайн API (Groq / Whisper)" : "Встроенная (Telegram)";
+        items.add(UItem.asButton(BUTTON_VOICE_TRANSCRIBE_MODE, "Расшифровка голосовых", sttModeName));
         items.add(UItem.asButton(BUTTON_STT_API_URL, "STT: URL API", NovagramConfig.sttApiUrl));
         items.add(UItem.asButton(BUTTON_STT_API_KEY, "STT: ключ API",
                 android.text.TextUtils.isEmpty(NovagramConfig.sttApiKey) ? "Не задан" : "••••••••"));
@@ -1615,8 +1617,12 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                         org.telegram.messenger.MessagesController.UPDATE_MASK_ALL);
                 break;
 
+            case BUTTON_OPEN_DICTATION:
+                presentFragment(new org.telegram.ui.Dictation.SpeechSettingsActivity());
+                break;
+
             case BUTTON_VOICE_TRANSCRIBE_MODE:
-                NovagramConfig.voiceTranscribeMode = (NovagramConfig.voiceTranscribeMode + 1) % 3;
+                NovagramConfig.voiceTranscribeMode = (NovagramConfig.voiceTranscribeMode == 2) ? 0 : 2;
                 NovagramConfig.saveConfig();
                 updateList();
                 break;

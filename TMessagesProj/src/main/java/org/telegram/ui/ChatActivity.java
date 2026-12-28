@@ -1309,7 +1309,6 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_REPEAT = 121;
     public final static int OPTION_COPY_PHOTO = 122;
     public final static int OPTION_MESSAGE_SHOT = 123;
-    public final static int OPTION_TRANSCRIBE_OFFLINE = 124;
     public final static int OPTION_TRANSCRIBE_ONLINE = 125;
     public final static int OPTION_NOVAGRAM_TRANSLATE = 126;
     public final static int OPTION_NOVAGRAM_EDIT_HISTORY = 127;
@@ -35501,12 +35500,6 @@ public class ChatActivity extends BaseFragment implements
                 }
                 break;
             }
-            case OPTION_TRANSCRIBE_OFFLINE: {
-                if (selectedObject != null) {
-                    TranscribeButton.transcribeOffline(selectedObject);
-                }
-                break;
-            }
             case OPTION_TRANSCRIBE_ONLINE: {
                 if (selectedObject != null) {
                     TranscribeButton.transcribeOnline(selectedObject);
@@ -48439,10 +48432,7 @@ public class ChatActivity extends BaseFragment implements
             options.add(OPTION_MESSAGE_SHOT);
             icons.add(R.drawable.msg_copy);
             if (selectedObject.isVoice() || selectedObject.isRoundVideo()) {
-                items.add("Расшифровать (оффлайн)");
-                options.add(OPTION_TRANSCRIBE_OFFLINE);
-                icons.add(R.drawable.msg_translate);
-                items.add("Расшифровать (онлайн)");
+                items.add("Расшифровать (онлайн API)");
                 options.add(OPTION_TRANSCRIBE_ONLINE);
                 icons.add(R.drawable.msg_translate);
             }

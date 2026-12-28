@@ -688,8 +688,6 @@ public class TranscribeButton {
                 AndroidUtilities.runOnUIThread(() -> {
                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject, null, null, (Boolean) true, (Boolean) true);
                 });
-            } else if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 1) {
-                transcribeOffline(messageObject);
             } else if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 2
                     && !TextUtils.isEmpty(org.telegram.novagram.NovagramConfig.sttApiUrl)) {
                 transcribeOnline(messageObject);
@@ -1180,13 +1178,6 @@ public class TranscribeButton {
         NotificationCenter.getInstance(messageObject.currentAccount).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject);
     }
 
-    public static void transcribeOffline(MessageObject messageObject) {
-        if (messageObject == null || messageObject.messageOwner == null || !messageObject.isSent()) {
-            return;
-        }
-        transcribeLocally(messageObject, null);
-    }
-
     public static void transcribeOnline(MessageObject messageObject) {
         if (messageObject == null || messageObject.messageOwner == null || !messageObject.isSent()) {
             return;
@@ -1381,7 +1372,7 @@ public class TranscribeButton {
         if (messageObject == null || messageObject.messageOwner == null) {
             return false;
         }
-        if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode != 0) {
+        if (org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 2) {
             return true;
         }
         ConnectionsManager cc = ConnectionsManager.getInstance(messageObject.currentAccount);
@@ -1420,7 +1411,7 @@ public class TranscribeButton {
             return false;
         }
         if (isFreeTranscribeInChat(messageObject) || useLocal(messageObject)
-                || org.telegram.novagram.NovagramConfig.voiceTranscribeMode != 0) {
+                || org.telegram.novagram.NovagramConfig.voiceTranscribeMode == 2) {
             return false;
         }
         if (!TextUtils.isEmpty(messageObject.messageOwner.voiceTranscription)) {
