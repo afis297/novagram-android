@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+## [13.4.6.6] — 2026-12-29
+
+### Изменено
+- Стабильный релиз на базе Telegram for Android `v13.4.6`, объединяющий тестовые сборки `13.4.6.3t`–`13.4.6.6t`: исправлен `null.provider` (`ApplicationLoaderImpl` в `AndroidManifest_standalone.xml` и `NovagramUpdater`), добавлена большая нижняя кнопка обновления, устранён двойной AB-BA дедлок, переработан WSOLA-фильтр голоса, исправлены `TinyASR`/Groq STT, QR-разрешение камеры и перенесены фиксы OwpenGram.
+
 ## [13.4.6.6t] — 2026-12-28 (prerelease)
 
 ### Добавлено
