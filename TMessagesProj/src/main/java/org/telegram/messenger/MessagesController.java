@@ -533,7 +533,9 @@ public class MessagesController extends BaseController implements NotificationCe
     public String mapKey;
     public int maxMessageLength;
     public int getMaxMessageLength() {
-        return getUserConfig().isPremium() ? config.messageLengthLimitPremium.get() : config.messageLengthLimitDefault.get();
+        // Server enforces real Premium status; localPremium would break splitting at 4096.
+        TLRPC.User user = getUserConfig().getCurrentUser();
+        return (user != null && user.premium) ? config.messageLengthLimitPremium.get() : config.messageLengthLimitDefault.get();
     }
     public int maxCaptionLength;
     public boolean blockedCountry;
@@ -777,7 +779,8 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public int getCaptionMaxLengthLimit() {
-        return getUserConfig().isPremium() ? config.captionLengthLimitPremium.get() : config.captionLengthLimitDefault.get();
+        TLRPC.User user = getUserConfig().getCurrentUser();
+        return (user != null && user.premium) ? config.captionLengthLimitPremium.get() : config.captionLengthLimitDefault.get();
     }
 
     public int getAboutLimit() {

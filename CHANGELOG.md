@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Исправлено
+- `MessagesController.getMaxMessageLength()` и `getCaptionMaxLengthLimit()` проверяют реальный серверный флаг `user.premium` вместо `getUserConfig().isPremium()`, чтобы при включённом «Локальном Premium» длинные сообщения снова нарезались по 4096 символов вместо отказа сервера (`MESSAGE_TOO_LONG`).
+
 ## [13.4.6.6] — 2026-12-29
 
 ### Изменено
