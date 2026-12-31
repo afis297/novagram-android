@@ -1764,8 +1764,9 @@ public class NovagramOfflineCache {
         int readKept = 0;
         for (int i = 0; i < list.size(); i++) {
             CachedMessage cm = list.get(i);
-            if (cm.deleted || cm.messageId > readInboxMaxId) {
-                // Deleted messages kept by the archive and unread messages are always kept.
+            if (cm.deleted || cm.topicId > 0 || cm.messageId > readInboxMaxId) {
+                // Deleted messages kept by the archive, unread messages and forum-topic messages
+                // (which have their own per-topic read marker, not the dialog-level one) are kept.
                 kept.add(cm);
                 continue;
             }

@@ -643,24 +643,31 @@ public class NovagramTags {
             obj.put("adblockWhitelist", wlArr);
         }
         if (NovagramConfig.syncSettings || NovagramConfig.syncAppearance) {
-            JSONObject settings = NovagramConfig.exportSettingsJson();
-            stripSensitiveSyncKeys(settings);
-            if (!NovagramConfig.syncSettings) {
-                JSONObject appOnly = new JSONObject();
-                String[] appKeys = {"avatarCorners", "bubbleRadius", "activeTheme", "localEmojiStatus", "flatDesign"};
-                for (String k : appKeys) {
-                    if (settings.has(k)) appOnly.put(k, settings.opt(k));
+            // Export the JSON and read the timestamp under the same monitor as saveConfig(),
+            // otherwise a UI change between the two reads would ship old settings with a newer ts.
+            JSONObject settings;
+            long settingsTs;
+            synchronized (NovagramConfig.class) {
+                settings = NovagramConfig.exportSettingsJson();
+                stripSensitiveSyncKeys(settings);
+                if (!NovagramConfig.syncSettings) {
+                    JSONObject appOnly = new JSONObject();
+                    String[] appKeys = {"avatarCorners", "bubbleRadius", "activeTheme", "localEmojiStatus", "flatDesign"};
+                    for (String k : appKeys) {
+                        if (settings.has(k)) appOnly.put(k, settings.opt(k));
+                    }
+                    settings = appOnly;
+                } else if (!NovagramConfig.syncAppearance) {
+                    settings.remove("avatarCorners");
+                    settings.remove("bubbleRadius");
+                    settings.remove("activeTheme");
+                    settings.remove("localEmojiStatus");
+                    settings.remove("flatDesign");
                 }
-                settings = appOnly;
-            } else if (!NovagramConfig.syncAppearance) {
-                settings.remove("avatarCorners");
-                settings.remove("bubbleRadius");
-                settings.remove("activeTheme");
-                settings.remove("localEmojiStatus");
-                settings.remove("flatDesign");
+                settingsTs = NovagramConfig.settingsUpdatedAt;
             }
             obj.put("settings", settings);
-            obj.put("settingsTs", NovagramConfig.settingsUpdatedAt);
+            obj.put("settingsTs", settingsTs);
         }
         return obj;
     }

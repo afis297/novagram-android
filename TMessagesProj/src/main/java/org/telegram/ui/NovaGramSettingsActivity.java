@@ -463,7 +463,18 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             }
             CharSequence[] titles = new CharSequence[ids.size()];
             for (int i = 0; i < ids.size(); i++) {
-                titles[i] = org.telegram.messenger.DialogObject.getName(currentAccount, ids.get(i));
+                final long did = ids.get(i);
+                if (org.telegram.novagram.NovagramConfig.isScreenshotMode) {
+                    boolean isUser = org.telegram.messenger.DialogObject.isUserDialog(did);
+                    boolean isChannel = false;
+                    if (!isUser && !org.telegram.messenger.DialogObject.isEncryptedDialog(did)) {
+                        org.telegram.tgnet.TLRPC.Chat chat = getMessagesController().getChat(-did);
+                        isChannel = chat != null && org.telegram.messenger.ChatObject.isChannel(chat);
+                    }
+                    titles[i] = org.telegram.novagram.NovagramConfig.getMaskedName(did, isUser, isChannel);
+                } else {
+                    titles[i] = org.telegram.messenger.DialogObject.getName(currentAccount, did);
+                }
             }
             AlertDialog.Builder b = new AlertDialog.Builder(getParentActivity());
             b.setTitle("Сейф чатов (" + ids.size() + ")");
@@ -981,6 +992,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             MessagesController.DialogFilter f = filters.get(i);
             if (f == null || f.isDefault()) continue;
             String name = f.name != null ? f.name : "";
+            name = org.telegram.novagram.NovagramConfig.maskText(name);
             if (f.localOnly) {
                 name = name + " · " + LocaleController.getString(R.string.NovagramLocalFolder);
             }
@@ -1525,6 +1537,12 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 break;
 
             case BUTTON_LOCK_ARCHIVE:
+                if (!NovagramConfig.lockArchive
+                        && !NovagramChatVault.canAuthenticate(getParentActivity())) {
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.info,
+                            "Задайте PIN-код или блокировку экрана (требуется Android 11+)").show();
+                    break;
+                }
                 NovagramConfig.lockArchive = !NovagramConfig.lockArchive;
                 NovagramConfig.saveConfig();
                 updateList();
@@ -1708,36 +1726,59 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
                         .setTitle("Пресет настроек чата")
                         .setItems(presets, (d, which) -> {
-                            if (which == 0) {
-                                NovagramConfig.tabStyle = 1;
-                                NovagramConfig.setAvatarCorners(30);
-                                NovagramConfig.setSimpleQuotes(true);
-                                NovagramConfig.setRemoveMessageTail(true);
-                                NovagramConfig.setHideShareButton(true);
-                                org.telegram.messenger.SharedConfig.bubbleRadius = 10;
-                            } else if (which == 1) {
-                                NovagramConfig.setSaveDeletedMessages(true);
-                                NovagramConfig.setSaveEditedMessages(true);
-                                NovagramConfig.ghostReadMessages = true;
-                                NovagramConfig.ghostOnline = true;
-                                NovagramConfig.ghostTyping = true;
-                                NovagramConfig.stripExifOnSend = true;
-                                NovagramConfig.anonymizeFilenames = true;
-                                NovagramConfig.hidePhoneNumber = true;
+                            final Runnable applyPreset = () -> {
+                                if (which == 0) {
+                                    NovagramConfig.tabStyle = 1;
+                                    NovagramConfig.setAvatarCorners(30);
+                                    NovagramConfig.setSimpleQuotes(true);
+                                    NovagramConfig.setRemoveMessageTail(true);
+                                    NovagramConfig.setHideShareButton(true);
+                                    org.telegram.messenger.SharedConfig.bubbleRadius = 10;
+                                } else if (which == 1) {
+                                    NovagramConfig.setSaveDeletedMessages(true);
+                                    NovagramConfig.setSaveEditedMessages(true);
+                                    NovagramConfig.ghostReadMessages = true;
+                                    NovagramConfig.ghostOnline = true;
+                                    NovagramConfig.ghostTyping = true;
+                                    NovagramConfig.setStripExifOnSend(true);
+                                    NovagramConfig.setAnonymizeFilenames(true);
+                                    NovagramConfig.setHidePhoneNumber(true);
+                                } else {
+                                    NovagramConfig.tabStyle = 0;
+                                    NovagramConfig.setAvatarCorners(100);
+                                    NovagramConfig.setSimpleQuotes(false);
+                                    NovagramConfig.setRemoveMessageTail(false);
+                                    NovagramConfig.setHideShareButton(false);
+                                    NovagramConfig.setSaveDeletedMessages(false);
+                                    NovagramConfig.setSaveEditedMessages(false);
+                                    NovagramConfig.ghostReadMessages = false;
+                                    NovagramConfig.ghostOnline = false;
+                                    NovagramConfig.ghostTyping = false;
+                                    NovagramConfig.setStripExifOnSend(false);
+                                    NovagramConfig.setAnonymizeFilenames(false);
+                                    NovagramConfig.setHidePhoneNumber(false);
+                                    org.telegram.messenger.SharedConfig.bubbleRadius = 17;
+                                }
+                                org.telegram.messenger.MessagesController.getGlobalMainSettings().edit()
+                                        .putInt("bubbleRadius", org.telegram.messenger.SharedConfig.bubbleRadius).apply();
+                                NovagramConfig.saveConfig();
+                                updateList();
+                                org.telegram.ui.Components.BulletinFactory.of(this)
+                                        .createSimpleBulletin(R.raw.done, "Применён пресет: " + presets[which]).show();
+                            };
+                            if (which == 1 && !NovagramConfig.tosWarningAcknowledged) {
+                                new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
+                                        .setTitle("Вне правил Telegram")
+                                        .setMessage("Пресет «Приватный» включает режим призрака, сохранение удалённых/изменённых сообщений, скрытие номера и обезличивание файлов. Эти функции могут нарушать правила и API Terms Telegram.\n\nПродолжить?")
+                                        .setPositiveButton("Я понимаю риск", (dd, ww) -> {
+                                            NovagramConfig.setTosWarningAcknowledged(true);
+                                            applyPreset.run();
+                                        })
+                                        .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                                        .show();
                             } else {
-                                NovagramConfig.tabStyle = 0;
-                                NovagramConfig.setAvatarCorners(100);
-                                NovagramConfig.setSimpleQuotes(false);
-                                NovagramConfig.setRemoveMessageTail(false);
-                                NovagramConfig.setHideShareButton(false);
-                                org.telegram.messenger.SharedConfig.bubbleRadius = 17;
+                                applyPreset.run();
                             }
-                            org.telegram.messenger.MessagesController.getGlobalMainSettings().edit()
-                                    .putInt("bubbleRadius", org.telegram.messenger.SharedConfig.bubbleRadius).apply();
-                            NovagramConfig.saveConfig();
-                            updateList();
-                            org.telegram.ui.Components.BulletinFactory.of(this)
-                                    .createSimpleBulletin(R.raw.done, "Применён пресет: " + presets[which]).show();
                         })
                         .setNegativeButton("Отмена", null)
                         .show();
@@ -2004,9 +2045,13 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 break;
 
             case BUTTON_CF_PROXY_TEST: {
-                String domain = NovagramConfig.cfProxyCustomDomain
-                        && !android.text.TextUtils.isEmpty(NovagramConfig.cfProxyDomain.trim())
-                        ? NovagramConfig.cfProxyDomain.trim() : "kws2.web.telegram.org";
+                String custom = NovagramConfig.cfProxyDomain != null
+                        ? NovagramConfig.cfProxyDomain.trim() : "";
+                if (NovagramConfig.cfProxyCustomDomain && custom.isEmpty()) {
+                    BulletinFactory.of(this).createErrorBulletin("Укажите домен CF-прокси").show();
+                    break;
+                }
+                String domain = NovagramConfig.cfProxyCustomDomain ? custom : "kws2.web.telegram.org";
                 org.telegram.novagram.NovagramTgWsProxy.testDomain(domain, (ok, msg) -> {
                     if (getParentActivity() == null) return;
                     if (ok) {
@@ -3196,28 +3241,46 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         builder.setView(container);
         builder.setPositiveButton("Сохранить и включить", (d, w) -> {
             String raw = editText.getText().toString().trim();
-            NovagramConfig.setEmergencyProxy(raw);
             String[] parts = raw.split(":");
-            if (parts.length >= 2) {
+            boolean valid = parts.length >= 2 && parts.length <= 4;
+            String host = valid ? parts[0].trim() : "";
+            int port = 0;
+            if (valid) {
                 try {
-                    String host = parts[0].trim();
-                    int port = Integer.parseInt(parts[1].trim());
-                    String user = parts.length == 4 ? parts[2].trim() : "";
-                    String pass = parts.length == 4 ? parts[3].trim() : "";
-                    String secret = parts.length == 3 ? parts[2].trim() : "";
-                    org.telegram.messenger.SharedConfig.ProxyInfo info =
-                            new org.telegram.messenger.SharedConfig.ProxyInfo(host, port, user, pass, secret);
-                    org.telegram.messenger.SharedConfig.addProxy(info);
-                    org.telegram.messenger.SharedConfig.currentProxy = info;
-                    org.telegram.messenger.MessagesController.getGlobalMainSettings().edit()
-                            .putBoolean("proxy_enabled", true).apply();
-                    org.telegram.messenger.SharedConfig.saveProxyList();
-                    org.telegram.tgnet.ConnectionsManager.setProxySettings(true, info.settings);
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
-                    BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Экстренный прокси включён").show();
-                } catch (Exception e) {
-                    BulletinFactory.of(this).createErrorBulletin("Неверный формат прокси").show();
+                    port = Integer.parseInt(parts[1].trim());
+                } catch (NumberFormatException e) {
+                    valid = false;
                 }
+            }
+            if (valid) {
+                valid = !host.isEmpty()
+                        && org.telegram.novagram.NovagramProxyHelper.isValidPort(port);
+            }
+            String user = parts.length == 4 ? parts[2].trim() : "";
+            String pass = parts.length == 4 ? parts[3].trim() : "";
+            String secret = parts.length == 3 ? parts[2].trim() : "";
+            if (valid && parts.length == 3
+                    && !org.telegram.novagram.NovagramProxyHelper.isValidMtprotoSecret(secret)) {
+                valid = false;
+            }
+            if (!valid) {
+                BulletinFactory.of(this).createErrorBulletin("Неверный формат прокси").show();
+                return;
+            }
+            NovagramConfig.setEmergencyProxy(raw);
+            try {
+                org.telegram.messenger.SharedConfig.ProxyInfo info =
+                        new org.telegram.messenger.SharedConfig.ProxyInfo(host, port, user, pass, secret);
+                org.telegram.messenger.SharedConfig.addProxy(info);
+                org.telegram.messenger.SharedConfig.currentProxy = info;
+                org.telegram.messenger.MessagesController.getGlobalMainSettings().edit()
+                        .putBoolean("proxy_enabled", true).apply();
+                org.telegram.messenger.SharedConfig.saveProxyList();
+                org.telegram.tgnet.ConnectionsManager.setProxySettings(true, info.settings);
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Экстренный прокси включён").show();
+            } catch (Exception e) {
+                BulletinFactory.of(this).createErrorBulletin("Неверный формат прокси").show();
             }
             updateList();
         });

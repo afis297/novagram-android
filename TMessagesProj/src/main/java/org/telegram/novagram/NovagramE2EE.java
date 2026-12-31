@@ -168,7 +168,18 @@ public class NovagramE2EE {
             String rawRec = prefs.getString(KEY_RECORDS, null);
             boolean needsReencrypt = rawRec != null && !rawRec.startsWith(ENC_PREFIX);
             String recJson = decryptStore(rawRec);
-            if (rawRec != null && recJson == null) {
+            String rawSent = prefs.getString(KEY_SENT_KEYS, null);
+            needsReencrypt = needsReencrypt || (rawSent != null && !rawSent.startsWith(ENC_PREFIX));
+            String sentJson = decryptStore(rawSent);
+            if ((rawRec != null && recJson == null) || (rawSent != null && sentJson == null)) {
+                // Keystore key was lost/reset or the file is corrupt: start from an empty store
+                // so new pairings and sent keys can be saved again instead of being ignored.
+                FileLog.e("NovagramE2EE: unreadable encrypted store, resetting it");
+                prefs.edit().remove(KEY_RECORDS).remove(KEY_SENT_KEYS).apply();
+                records.clear();
+                sentKeys.clear();
+                loaded = true;
+                storeWritable = true;
                 return;
             }
             if (recJson != null) {
@@ -193,12 +204,6 @@ public class NovagramE2EE {
                 }
             }
 
-            String rawSent = prefs.getString(KEY_SENT_KEYS, null);
-            needsReencrypt = needsReencrypt || (rawSent != null && !rawSent.startsWith(ENC_PREFIX));
-            String sentJson = decryptStore(rawSent);
-            if (rawSent != null && sentJson == null) {
-                return;
-            }
             if (sentJson != null) {
                 JSONArray arr = new JSONArray(sentJson);
                 for (int i = 0; i < arr.length(); i++) {
@@ -479,7 +484,7 @@ public class NovagramE2EE {
         return null;
     }
 
-    public static String acceptCode(long ownerId, long peerId, String code) {
+    public static synchronized String acceptCode(long ownerId, long peerId, String code) {
         ensureLoaded();
         if (!isSupported() || code == null) return null;
         code = code.trim();
@@ -487,7 +492,9 @@ public class NovagramE2EE {
         byte[] invitePayload = decodePayload(code, INVITE_PREFIXES, 64);
         if (invitePayload != null) {
             PairRecord existing = records.get(pairKey(ownerId, peerId));
-            if (existing != null && existing.ready) {
+            // Refuse to overwrite an existing pending invite: mutual invites would otherwise
+            // both replace their own keys and leave the pair mismatched forever.
+            if (existing != null) {
                 return null;
             }
             byte[] peerPub = Arrays.copyOfRange(invitePayload, 0, 32);

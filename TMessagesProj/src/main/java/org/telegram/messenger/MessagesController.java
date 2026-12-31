@@ -9837,7 +9837,9 @@ public class MessagesController extends BaseController implements NotificationCe
             readMax = Math.max(readMax, org.telegram.novagram.NovagramOfflineCache.getInstance().getPendingReadMax(currentAccount, dialogId));
             if (isTopic && threadMessageId > 0 && dialogId < 0) {
                 TLRPC.TL_forumTopic topic = getTopicsController().findTopic(-dialogId, threadMessageId);
-                if (topic != null && topic.read_inbox_max_id > readMax) {
+                if (topic != null) {
+                    // Topic has its own read marker; dialog-level marker belongs to other topics
+                    // and must not mark this topic's messages as read.
                     readMax = topic.read_inbox_max_id;
                 }
             }
