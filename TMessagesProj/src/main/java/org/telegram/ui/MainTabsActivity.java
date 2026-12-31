@@ -595,7 +595,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         anchor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS, android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
         for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
             final BaseFragment fragment = fragmentsArr.valueAt(a).fragment;
-            if (fragment instanceof NewsActivity) {
+            if (fragment instanceof NewsActivity
+                    && fragment.getFragmentView() != null
+                    && fragment.getParentLayout() != null) {
                 ((NewsActivity) fragment).openNewsSettings();
                 return true;
             }
@@ -1380,8 +1382,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
         tabsViewWrapper.setVisibility(hideBar ? View.GONE : View.VISIBLE);
         tabsViewWrapper.setTranslationY(lerp(hiddenY, normalY, factor));
-        tabsView.setClickable(!hideBar && factor > 1);
-        tabsView.setEnabled(!hideBar && factor > 1);
+        tabsView.setClickable(!hideBar && factor >= 1f);
+        tabsView.setEnabled(!hideBar && factor >= 1f);
         tabsView.setAlpha(hideBar ? 0f : factor);
         tabsView.setVisibility(!hideBar && factor > 0 ? View.VISIBLE : View.GONE);
     }

@@ -224,14 +224,25 @@ public final class NovagramUpdater {
                         best = new UpdateInfo(tag, normRemote, prerelease, apkUrl, apkName, sumsUrl, available);
                     }
                 }
+                boolean stillCurrent;
+                try {
+                    stillCurrent = (beta == isBetaChannel());
+                } catch (Throwable e) {
+                    stillCurrent = true;
+                }
                 if (best == null) {
-                    cachedUpdate = null;
+                    if (stillCurrent) {
+                        cachedUpdate = null;
+                        notifyListeners();
+                    }
                     error = beta ? "Релизы не найдены" : "Стабильные релизы не найдены";
                 } else {
                     result = best;
-                    cachedUpdate = result;
+                    if (stillCurrent) {
+                        cachedUpdate = result;
+                        notifyListeners();
+                    }
                 }
-                notifyListeners();
             } catch (Throwable e) {
                 error = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             }

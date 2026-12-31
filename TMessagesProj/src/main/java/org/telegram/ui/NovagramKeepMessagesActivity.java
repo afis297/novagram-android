@@ -180,6 +180,12 @@ public class NovagramKeepMessagesActivity extends UniversalFragment {
                 return;
             } else if (which == 2) {
                 NovagramKeepConfig.setMode(dialogId, 0);
+                NovagramKeepConfig.setGhostMode(dialogId, 0);
+                for (Long topicId : NovagramKeepConfig.getTopicOverrideIds(dialogId)) {
+                    if (topicId != null) {
+                        NovagramKeepConfig.clearTopicOverrides(dialogId, topicId);
+                    }
+                }
             } else {
                 NovagramKeepConfig.setGhostMode(dialogId, which - 3);
             }

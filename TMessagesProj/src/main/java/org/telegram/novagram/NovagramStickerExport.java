@@ -57,6 +57,7 @@ public class NovagramStickerExport {
         DialogsActivity dialogsActivity = new DialogsActivity(args);
         dialogsActivity.setDelegate((f, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
             if (dids != null && !dids.isEmpty() && onPicked != null) {
+                f.finishFragment();
                 onPicked.accept(dids.get(0).dialogId);
             }
             return true;

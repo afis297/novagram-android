@@ -667,12 +667,6 @@ public class NovagramConfig {
             hideBottomTabProfile = prefs.getBoolean(KEY_HIDE_BOTTOM_TAB_PROFILE, false);
             hiddenFolderTabIds = prefs.getString(KEY_HIDDEN_FOLDER_TAB_IDS, "");
             if (hiddenFolderTabIds == null) hiddenFolderTabIds = "";
-            if (disableAnimations) {
-                disableGooeyAvatarAnimation = true;
-                disableLaunchAnimation = true;
-                disablePremiumStickersAnimation = true;
-                disableReactionsAnimation = true;
-            }
             if (editedMark == null) editedMark = "";
             if (deletedMark == null) deletedMark = "";
 
@@ -2154,17 +2148,6 @@ public class NovagramConfig {
     public static void setDisableAnimations(boolean enabled) {
         if (disableAnimations != enabled) {
             disableAnimations = enabled;
-            if (enabled) {
-                disableGooeyAvatarAnimation = true;
-                disableLaunchAnimation = true;
-                disablePremiumStickersAnimation = true;
-                disableReactionsAnimation = true;
-            } else {
-                disableGooeyAvatarAnimation = false;
-                disableLaunchAnimation = false;
-                disablePremiumStickersAnimation = false;
-                disableReactionsAnimation = false;
-            }
             saveConfig();
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.dialogsNeedReload);
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.updateInterfaces, 0);
@@ -2331,6 +2314,8 @@ public class NovagramConfig {
             s.put("sendWithoutFormatting", sendWithoutFormatting);
             s.put("panguOnSend", panguOnSend);
             s.put("panguOnReceive", panguOnReceive);
+            s.put("showSecondsInMessages", showSecondsInMessages);
+            s.put("hideStickerTime", hideStickerTime);
             s.put("zalgoFilter", zalgoFilter);
             s.put("blockBotWebApps", blockBotWebApps);
             s.put("blockBotHtmlWidgets", blockBotHtmlWidgets);
@@ -2521,6 +2506,8 @@ public class NovagramConfig {
         sendWithoutFormatting = s.optBoolean("sendWithoutFormatting", sendWithoutFormatting);
         panguOnSend = s.optBoolean("panguOnSend", panguOnSend);
         panguOnReceive = s.optBoolean("panguOnReceive", panguOnReceive);
+        showSecondsInMessages = s.optBoolean("showSecondsInMessages", showSecondsInMessages);
+        hideStickerTime = s.optBoolean("hideStickerTime", hideStickerTime);
         zalgoFilter = s.optBoolean("zalgoFilter", zalgoFilter);
         blockBotWebApps = s.optBoolean("blockBotWebApps", blockBotWebApps);
         blockBotHtmlWidgets = s.optBoolean("blockBotHtmlWidgets", blockBotHtmlWidgets);
@@ -2536,12 +2523,6 @@ public class NovagramConfig {
         hideBottomTabProfile = s.optBoolean("hideBottomTabProfile", hideBottomTabProfile);
         hiddenFolderTabIds = optStr(s, "hiddenFolderTabIds", hiddenFolderTabIds);
         if (hiddenFolderTabIds == null) hiddenFolderTabIds = "";
-        if (disableAnimations) {
-            disableGooeyAvatarAnimation = true;
-            disableLaunchAnimation = true;
-            disablePremiumStickersAnimation = true;
-            disableReactionsAnimation = true;
-        }
         adblockEnabled = s.optBoolean("adblockEnabled", adblockEnabled);
         isScreenshotMode = s.optBoolean("screenshotMode", isScreenshotMode);
         localPremium = s.optBoolean("localPremium", localPremium);
@@ -2714,12 +2695,6 @@ public class NovagramConfig {
                             .putInt("bubbleRadius", br).apply();
                 }
             }
-        }
-        if (disableAnimations) {
-            disableGooeyAvatarAnimation = true;
-            disableLaunchAnimation = true;
-            disablePremiumStickersAnimation = true;
-            disableReactionsAnimation = true;
         }
         org.telegram.utils.glass.GlassEngine.getCurrentGlassSettings();
         final String incomingTheme = optStr(s, "activeTheme", "");

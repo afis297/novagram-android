@@ -79,7 +79,8 @@ public class NovagramScanner {
         sources.clear();
         boolean changed = false;
         String json = getPrefs().getString(KEY_SOURCES, null);
-        if (!TextUtils.isEmpty(json)) {
+        boolean hadSavedSources = !TextUtils.isEmpty(json);
+        if (hadSavedSources) {
             try {
                 JSONArray arr = new JSONArray(json);
                 for (int i = 0; i < arr.length(); i++) {
@@ -102,10 +103,12 @@ public class NovagramScanner {
                 FileLog.e(e);
             }
         }
-        for (String def : DEFAULT_SOURCES) {
-            if (!sources.contains(def)) {
-                sources.add(def);
-                changed = true;
+        if (!hadSavedSources) {
+            for (String def : DEFAULT_SOURCES) {
+                if (!sources.contains(def)) {
+                    sources.add(def);
+                    changed = true;
+                }
             }
         }
         if (changed) {

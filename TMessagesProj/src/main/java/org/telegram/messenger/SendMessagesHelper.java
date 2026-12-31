@@ -4526,16 +4526,19 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         boolean notify = sendMessageParams.notify;
         int scheduleDate = sendMessageParams.scheduleDate;
 
-        if (org.telegram.novagram.NovagramConfig.panguOnSend) {
+        if (org.telegram.novagram.NovagramConfig.sendWithoutFormatting) {
+            entities = null;
+        }
+        if (org.telegram.novagram.NovagramConfig.panguOnSend
+                && (entities == null || entities.isEmpty())) {
+            // Spacing inserts characters; applying it to text with formatting entities
+            // would leave every entity offset/length pointing at the wrong substring.
             if (message != null) {
                 message = org.telegram.novagram.NovagramPangu.spacing(message);
             }
             if (caption != null) {
                 caption = org.telegram.novagram.NovagramPangu.spacing(caption);
             }
-        }
-        if (org.telegram.novagram.NovagramConfig.sendWithoutFormatting) {
-            entities = null;
         }
 
         if (scheduleDate == 0 && org.telegram.novagram.NovagramConfig.ghostReadOnReply

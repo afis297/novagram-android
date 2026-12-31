@@ -552,25 +552,29 @@ public class NovagramTags {
             if (snapshot == null || snapshot.isEmpty()) {
                 return;
             }
-            ensureTagsLoaded();
-            boolean modified = false;
-            for (Map.Entry<Long, List<String>> e : snapshot.entrySet()) {
-                List<String> cur = reactionTagCache.get(e.getKey());
-                List<String> next = cur != null ? new ArrayList<>(cur) : new ArrayList<>();
-                boolean entryChanged = false;
-                for (String k : e.getValue()) {
-                    if (!TextUtils.isEmpty(k) && !next.contains(k)) {
-                        next.add(k);
-                        entryChanged = true;
+            // Merge under the class lock so a concurrent setReactionTags()/sync apply
+            // cannot be overwritten by the stale snapshot taken before the wait.
+            synchronized (NovagramTags.class) {
+                ensureTagsLoaded();
+                boolean modified = false;
+                for (Map.Entry<Long, List<String>> e : snapshot.entrySet()) {
+                    List<String> cur = reactionTagCache.get(e.getKey());
+                    List<String> next = cur != null ? new ArrayList<>(cur) : new ArrayList<>();
+                    boolean entryChanged = false;
+                    for (String k : e.getValue()) {
+                        if (!TextUtils.isEmpty(k) && !next.contains(k)) {
+                            next.add(k);
+                            entryChanged = true;
+                        }
+                    }
+                    if (entryChanged && !next.isEmpty()) {
+                        reactionTagCache.put(e.getKey(), next);
+                        modified = true;
                     }
                 }
-                if (entryChanged && !next.isEmpty()) {
-                    reactionTagCache.put(e.getKey(), next);
-                    modified = true;
+                if (modified) {
+                    persistMapToPrefs(KEY_REACTION_TAGS, reactionTagCache);
                 }
-            }
-            if (modified) {
-                persistMapToPrefs(KEY_REACTION_TAGS, reactionTagCache);
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -585,6 +589,9 @@ public class NovagramTags {
         for (int i = 0; i < missingIds.size() && batch.size() < 50; i++) {
             batch.add(missingIds.get(i));
         }
+        final ArrayList<Integer> remaining = missingIds.size() > batch.size()
+                ? new ArrayList<>(missingIds.subList(batch.size(), missingIds.size()))
+                : null;
         TLRPC.TL_messages_getMessages req = new TLRPC.TL_messages_getMessages();
         req.id.addAll(batch);
         ConnectionsManager.getInstance(account).sendRequest(req, (res, err) -> {
@@ -603,6 +610,9 @@ public class NovagramTags {
                 }
                 if (!subset.isEmpty()) {
                     MessagesStorage.getInstance(account).applySyncedReactionTags(subset, null);
+                }
+                if (remaining != null) {
+                    fetchMissingSavedMessagesAndApply(account, remaining, reactionMap);
                 }
             }
         });

@@ -296,7 +296,7 @@ public class NovagramDownloadManager {
             Item item = finished.get(i);
             items.remove(item.key);
             if (item.fileKey != null) {
-                trackedFileKeys.remove(item.fileKey);
+                trackedFileKeys.remove(downloadKey(item.account, item.fileKey));
             }
             retries.remove(item.key);
         }
@@ -376,7 +376,7 @@ public class NovagramDownloadManager {
             long peerId = peerIdOf(parentObject);
             long now = System.currentTimeMillis();
             String key = downloadKey(account, fileKey);
-            trackedFileKeys.put(fileKey, Boolean.TRUE);
+            trackedFileKeys.put(key, Boolean.TRUE);
             synchronized (lock) {
                 ensureHistoryLocked();
                 Item item = items.get(key);
@@ -463,7 +463,7 @@ public class NovagramDownloadManager {
             }
 
             String key = downloadKey(account, fileKey);
-            trackedFileKeys.put(fileKey, Boolean.TRUE);
+            trackedFileKeys.put(key, Boolean.TRUE);
             synchronized (lock) {
                 ensureHistoryLocked();
                 long now = System.currentTimeMillis();
@@ -558,7 +558,7 @@ public class NovagramDownloadManager {
     }
 
     public void onDownloadProgress(int account, String fileKey, long loaded, long total, boolean active) {
-        if (fileKey == null || !trackedFileKeys.containsKey(fileKey)) {
+        if (fileKey == null || !trackedFileKeys.containsKey(downloadKey(account, fileKey))) {
             return;
         }
         try {
@@ -608,7 +608,7 @@ public class NovagramDownloadManager {
     }
 
     public void onDownloadCompleted(int account, String fileKey, File finalFile) {
-        if (fileKey == null || !trackedFileKeys.containsKey(fileKey)) {
+        if (fileKey == null || !trackedFileKeys.containsKey(downloadKey(account, fileKey))) {
             return;
         }
         try {
@@ -617,14 +617,14 @@ public class NovagramDownloadManager {
             synchronized (lock) {
                 Item item = items.get(key);
                 if (item == null || item.status == STATUS_DONE) {
-                    trackedFileKeys.remove(fileKey);
+                    trackedFileKeys.remove(key);
                     return;
                 }
                 item.status = STATUS_DONE;
                 item.speed = 0;
                 item.completedAt = now;
                 item.updatedAt = now;
-                trackedFileKeys.remove(fileKey);
+                trackedFileKeys.remove(key);
                 if (finalFile != null) {
                     long length = finalFile.length();
                     if (length > 0) {
@@ -648,7 +648,7 @@ public class NovagramDownloadManager {
     }
 
     public void onDownloadFailed(int account, String fileKey, int reason) {
-        if (fileKey == null || !trackedFileKeys.containsKey(fileKey)) {
+        if (fileKey == null || !trackedFileKeys.containsKey(downloadKey(account, fileKey))) {
             return;
         }
         try {
@@ -656,7 +656,7 @@ public class NovagramDownloadManager {
             long now = System.currentTimeMillis();
             synchronized (lock) {
                 Item item = items.get(key);
-                trackedFileKeys.remove(fileKey);
+                trackedFileKeys.remove(key);
                 if (item == null || item.status == STATUS_DONE) {
                     return;
                 }
@@ -691,10 +691,10 @@ public class NovagramDownloadManager {
             synchronized (lock) {
                 Item item = items.get(key);
                 if (item == null || item.status == STATUS_DONE) {
-                    trackedFileKeys.remove(fileKey);
+                    trackedFileKeys.remove(key);
                     return;
                 }
-                trackedFileKeys.remove(fileKey);
+                trackedFileKeys.remove(key);
                 item.status = STATUS_DONE;
                 item.speed = 0;
                 item.completedAt = now;
@@ -734,10 +734,10 @@ public class NovagramDownloadManager {
             synchronized (lock) {
                 Item item = items.get(key);
                 if (item == null || item.status == STATUS_DONE || item.status == STATUS_FAILED || item.status == STATUS_CANCELED) {
-                    trackedFileKeys.remove(fileKey);
+                    trackedFileKeys.remove(key);
                     return;
                 }
-                trackedFileKeys.remove(fileKey);
+                trackedFileKeys.remove(key);
                 item.status = STATUS_FAILED;
                 item.speed = 0;
                 item.completedAt = now;
@@ -1082,7 +1082,7 @@ public class NovagramDownloadManager {
                 String key = keys.get(i);
                 Item item = items.remove(key);
                 if (item != null && item.fileKey != null) {
-                    trackedFileKeys.remove(item.fileKey);
+                    trackedFileKeys.remove(downloadKey(item.account, item.fileKey));
                 }
                 retries.remove(key);
             }
@@ -1104,7 +1104,7 @@ public class NovagramDownloadManager {
                 String key = keys.get(i);
                 Item item = items.remove(key);
                 if (item != null && item.fileKey != null) {
-                    trackedFileKeys.remove(item.fileKey);
+                    trackedFileKeys.remove(downloadKey(item.account, item.fileKey));
                 }
                 retries.remove(key);
             }
@@ -1122,7 +1122,7 @@ public class NovagramDownloadManager {
             }
             Item removed = items.remove(key);
             if (removed != null && removed.fileKey != null) {
-                trackedFileKeys.remove(removed.fileKey);
+                trackedFileKeys.remove(downloadKey(removed.account, removed.fileKey));
             }
             retries.remove(key);
             saveHistoryLocked();

@@ -109,11 +109,11 @@ public class NovaGramSearchActivity extends UniversalFragment {
             {"Блокировать мини-приложения ботов", NovaGramSettingsActivity.SECTION_CHAT, NovaGramSettingsActivity.BUTTON_BLOCK_BOT_WEBAPPS},
             {"Блокировать HTML-виджеты ботов", NovaGramSettingsActivity.SECTION_CHAT, NovaGramSettingsActivity.BUTTON_BLOCK_BOT_WIDGETS},
             {"Значок призрака у удалённых аккаунтов", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_DELETED_GHOST_ICON},
-            {"Неограниченные локальные папки", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_UNLIMITED_LOCAL_FOLDERS},
+            {"Неограниченные локальные папки", NovaGramSettingsActivity.SECTION_TABS, NovaGramSettingsActivity.BUTTON_UNLIMITED_LOCAL_FOLDERS},
             {"Liquid Glass / размытие", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_DISABLE_LIQUID_GLASS},
             {"Отключить новые анимации", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_DISABLE_ANIMATIONS},
             {"Нижняя панель вкладок", NovaGramSettingsActivity.SECTION_TABS, NovaGramSettingsActivity.BUTTON_HIDE_BOTTOM_TAB_BAR},
-            {"Вкладки и папки", NovaGramSettingsActivity.SECTION_TABS, NovaGramSettingsActivity.BUTTON_CREATE_LOCAL_FOLDER},
+            {"Вкладки и папки", NovaGramSettingsActivity.SECTION_TABS, -1},
             {"Создать локальную папку", NovaGramSettingsActivity.SECTION_TABS, NovaGramSettingsActivity.BUTTON_CREATE_LOCAL_FOLDER},
             {"Управление папками", NovaGramSettingsActivity.SECTION_TABS, NovaGramSettingsActivity.BUTTON_MANAGE_FOLDERS},
             {"Скрыть нижнюю панель вкладок", NovaGramSettingsActivity.SECTION_TABS, NovaGramSettingsActivity.BUTTON_HIDE_BOTTOM_TAB_BAR},
@@ -127,7 +127,6 @@ public class NovaGramSearchActivity extends UniversalFragment {
             {"Скрыть звёздочку Premium", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_HIDE_PREMIUM_STAR},
             {"Скрыть рекламу Premium", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_HIDE_PREMIUM},
             {"Показывать ID и DC в профиле", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_SHOW_ID_AND_DC_IN_PROFILE},
-            {"Скрыть вкладку «Все чаты»", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_HIDE_ALL_CHATS_TAB},
             {"Стиль вкладок папок", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_TAB_STYLE},
             {"Скрыть строку поиска чатов", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_HIDE_DIALOGS_SEARCH_FIELD},
             {"Скрыть контакты под чатами", NovaGramSettingsActivity.SECTION_GENERAL, NovaGramSettingsActivity.BUTTON_HIDE_CONTACTS_IN_DIALOGS},
@@ -268,11 +267,11 @@ public class NovaGramSearchActivity extends UniversalFragment {
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asHeader("Настройки"));
-        final String q = query.trim().toLowerCase();
+        final String q = query.trim().toLowerCase(java.util.Locale.ROOT);
         int shown = 0;
         for (int i = 0; i < ENTRIES.length; i++) {
             final String title = String.valueOf(ENTRIES[i][0]);
-            if (!q.isEmpty() && !title.toLowerCase().contains(q)) {
+            if (!q.isEmpty() && !title.toLowerCase(java.util.Locale.ROOT).contains(q)) {
                 continue;
             }
             final UItem result = UItem.asButton(i, title);

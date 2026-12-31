@@ -6,6 +6,17 @@
 ## [Unreleased]
 
 ### Изменено
+- Дополнительные фиксы аудита Android:
+  - `NovagramTags`: догрузка отсутствующих сообщений для reaction-тегов батчами по 50 (раньше обрабатывались только первые 50), слияние локальных reaction-тегов под общим lock (гонка с `setReactionTags`).
+  - `SendMessagesHelper`: Pangu on send не применяется к тексту с entities (не сдвигает форматирование/ссылки).
+  - `NovagramUpdater`: результат устаревшей проверки канала (stable/test) больше не перезаписывает `cachedUpdate`.
+  - `NovagramScanner`: встроенные источники прокси добавляются только при первом запуске, удалённые пользователем не возвращаются.
+  - `NovagramDownloadManager`: `trackedFileKeys` ключуется по аккаунту (одинаковый файл в двух аккаунтах больше не зависает).
+  - `NovaGramSearchActivity`: исправлены разделы/дубли и локаль поиска настроек.
+  - `MainTabsActivity`, `ViewPagerActivity`: long-press News после смены темы, порог `factor >= 1f` для клика/доступности вкладок, очистка view при удалении фрагмента.
+  - `NovagramStickerExport`: выбор чата закрывает `DialogsActivity`.
+  - `NovagramKeepMessagesActivity`: «Сбросить» сбрасывает ghost и правила топиков.
+  - `NovagramConfig`: синхронизация `showSecondsInMessages`/`hideStickerTime`; мастер `disableAnimations` больше не затирает дочерние флаги.
 - Тесты и оптимизации Android:
   - Добавлены юнит-тесты `NovagramRegressionTest` (строгий E2EE-префикс, Pangu/CJK+URL, `stripZalgo`, маскирование имён, порядок вкладок, wire-PeerId, проверка и replay HMAC sync-auth, валидация прокси-секрета).
   - `NovagramPangu`: URL рядом с CJK больше не захватывает иероглифы и отделяется пробелом.

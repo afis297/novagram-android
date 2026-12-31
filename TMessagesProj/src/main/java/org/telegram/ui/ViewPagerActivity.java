@@ -380,6 +380,7 @@ public abstract class ViewPagerActivity extends BaseFragment {
             }
             state.fragment.onFragmentDestroy();
             state.fragment.setParentLayout(null);
+            state.fragment.clearViews();
         }
         fragmentsArr.remove(position);
     }
