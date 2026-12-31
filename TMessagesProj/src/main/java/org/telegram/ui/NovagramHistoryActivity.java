@@ -93,6 +93,7 @@ public class NovagramHistoryActivity extends BaseFragment {
 
     private LinearLayout listContainer;
     private EditText searchField;
+    private TextView searchClearView;
     private String query = "";
     private int limit = PAGE_SIZE;
     private String mediaFilter = "";
@@ -176,10 +177,32 @@ public class NovagramHistoryActivity extends BaseFragment {
         searchField.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
         searchField.setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteHintText));
         searchField.setTextSize(16);
-        searchField.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
-        searchField.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8),
-                AndroidUtilities.dp(12), AndroidUtilities.dp(8));
-        top.addView(searchField, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        GradientDrawable searchBg = new GradientDrawable();
+        searchBg.setCornerRadius(AndroidUtilities.dp(12));
+        searchBg.setColor(getThemedColor(Theme.key_windowBackgroundGray));
+        searchField.setBackground(searchBg);
+        searchField.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9),
+                AndroidUtilities.dp(12), AndroidUtilities.dp(9));
+
+        LinearLayout searchRow = new LinearLayout(context);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.addView(searchField, LayoutHelper.createLinear(
+                0, LayoutHelper.WRAP_CONTENT, 1f));
+
+        searchClearView = new TextView(context);
+        searchClearView.setText("✕");
+        searchClearView.setTextSize(16);
+        searchClearView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        searchClearView.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8),
+                AndroidUtilities.dp(10), AndroidUtilities.dp(8));
+        searchClearView.setVisibility(View.GONE);
+        searchClearView.setOnClickListener(v -> searchField.setText(""));
+        searchRow.addView(searchClearView, LayoutHelper.createLinear(
+                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        top.addView(searchRow, LayoutHelper.createLinear(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
         searchField.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -192,6 +215,9 @@ public class NovagramHistoryActivity extends BaseFragment {
             @Override
             public void afterTextChanged(Editable s) {
                 query = s != null ? s.toString().trim() : "";
+                if (searchClearView != null) {
+                    searchClearView.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+                }
                 limit = PAGE_SIZE;
                 reload();
             }
@@ -478,7 +504,12 @@ public class NovagramHistoryActivity extends BaseFragment {
             boolean hasMore = rows.size() > limit;
             int count = Math.min(rows.size(), limit);
             if (count == 0) {
-                addEmpty("Сохранённых сообщений нет.");
+                if (!TextUtils.isEmpty(query) || !TextUtils.isEmpty(mediaFilter)) {
+                    addEmpty("Ничего не найдено", "Попробуйте изменить запрос или фильтр.");
+                } else {
+                    addEmpty("Сохранённых удалённых сообщений нет",
+                            "Включите «Сохранять удалённые сообщения» в настройках NovaGram.");
+                }
             }
             for (int i = 0; i < count; i++) {
                 NovagramHistoryStore.DeletedRow row = rows.get(i);
@@ -486,7 +517,7 @@ public class NovagramHistoryActivity extends BaseFragment {
                 String header = formatDeletedHeader(row, snapshot);
                 String body = NovagramHistoryStore.displayText(snapshot, null);
                 View mediaView = buildDeletedMediaView(row, snapshot);
-                addEntryCard(header, body, mediaView, () -> {
+                addEntryCard("УДАЛЕНО", Theme.key_text_RedRegular, header, body, mediaView, () -> {
                     copyEntry(snapshot, row.blob);
                 }, () -> {
                     // Record a tombstone so LAN sync does not resurrect the removed message.
@@ -499,22 +530,25 @@ public class NovagramHistoryActivity extends BaseFragment {
             }
         } else {
             if (!currentText.isEmpty()) {
-                addEntryCard("Текущая версия", currentText, null, () -> copyText(currentText), null, null);
+                addEntryCard("ТЕКУЩАЯ", Theme.key_windowBackgroundWhiteBlueHeader,
+                        "Сейчас в чате", currentText, null, () -> copyText(currentText), null, null);
             }
             ArrayList<NovagramHistoryStore.EditRow> rows =
                     NovagramEditHistory.queryRevisions(dialogId, messageId, effectiveSearch(), 0, limit + 1);
             boolean hasMore = rows.size() > limit;
             int count = Math.min(rows.size(), limit);
             if (count == 0 && currentText.isEmpty()) {
-                addEmpty("Правок нет.");
+                addEmpty("Правок пока нет",
+                        "Изменённые версии этого сообщения будут появляться здесь.");
             }
             for (int i = 0; i < count; i++) {
                 NovagramHistoryStore.EditRow row = rows.get(i);
                 JSONObject snapshot = parse(row.snapshot);
-                String header = formatEditHeader(row, snapshot);
+                String header = formatEditHeader(row, snapshot).replace("Версия ", "");
                 String body = NovagramHistoryStore.displayText(snapshot, null);
                 final long revisionId = row.id;
-                addEntryCard(header, body, null, () -> {
+                addEntryCard("ВЕРСИЯ", Theme.key_windowBackgroundWhiteBlueHeader,
+                        header, body, null, () -> {
                     copyEntry(snapshot, row.blob);
                 }, () -> {
                     NovagramEditHistory.deleteRevision(revisionId);
@@ -1739,31 +1773,83 @@ public class NovagramHistoryActivity extends BaseFragment {
         return sb.length() == 0 ? "media" : sb.toString();
     }
 
-    private void addEntryCard(String header, String body, View mediaView,
-                              Runnable onCopy, Runnable onDelete, String deleteLabel) {
+    private TextView makeBadge(String text, int textColorKey) {
+        TextView badge = new TextView(getContext());
+        badge.setText(text);
+        badge.setTextSize(10);
+        badge.setLetterSpacing(0.04f);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setTextColor(getThemedColor(textColorKey));
+        badge.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3),
+                AndroidUtilities.dp(8), AndroidUtilities.dp(3));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(AndroidUtilities.dp(8));
+        bg.setColor(getThemedColor(Theme.key_windowBackgroundGray));
+        badge.setBackground(bg);
+        return badge;
+    }
+
+    private TextView makeCardAction(String text, int textColorKey, Runnable action) {
+        TextView button = new TextView(getContext());
+        button.setText(text);
+        button.setTextSize(13);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setTextColor(getThemedColor(textColorKey));
+        button.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(7),
+                AndroidUtilities.dp(12), AndroidUtilities.dp(7));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(AndroidUtilities.dp(10));
+        bg.setColor(getThemedColor(Theme.key_windowBackgroundGray));
+        button.setBackground(bg);
+        button.setOnClickListener(v -> action.run());
+        return button;
+    }
+
+    private void addEntryCard(String badge, int badgeColorKey, String header, String body,
+                              View mediaView, Runnable onCopy, Runnable onDelete, String deleteLabel) {
         LinearLayout card = new LinearLayout(getContext());
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
-        card.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10),
-                AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(AndroidUtilities.dp(14));
+        cardBg.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        card.setBackground(cardBg);
+        card.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(11),
+                AndroidUtilities.dp(13), AndroidUtilities.dp(11));
         LinearLayout.LayoutParams cardParams = LayoutHelper.createLinear(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
-        cardParams.bottomMargin = AndroidUtilities.dp(8);
+        cardParams.bottomMargin = AndroidUtilities.dp(10);
 
-        TextView headerView = new TextView(getContext());
-        headerView.setText(header);
-        headerView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
-        headerView.setTextSize(12);
-        card.addView(headerView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        LinearLayout headerRow = new LinearLayout(getContext());
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        if (badge != null && !badge.isEmpty()) {
+            headerRow.addView(makeBadge(badge, badgeColorKey),
+                    LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        }
+        if (header != null && !header.isEmpty()) {
+            TextView headerView = new TextView(getContext());
+            headerView.setText(header);
+            headerView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            headerView.setTextSize(12);
+            headerView.setMaxLines(2);
+            headerView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams headerParams = LayoutHelper.createLinear(
+                    0, LayoutHelper.WRAP_CONTENT, 1f);
+            headerParams.leftMargin = (badge != null && !badge.isEmpty()) ? AndroidUtilities.dp(8) : 0;
+            headerRow.addView(headerView, headerParams);
+        }
+        card.addView(headerRow, LayoutHelper.createLinear(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         TextView bodyView = new TextView(getContext());
         bodyView.setText(body);
         bodyView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
         bodyView.setTextSize(15);
-        bodyView.setLineSpacing(AndroidUtilities.dp(2), 1f);
+        bodyView.setLineSpacing(AndroidUtilities.dp(3), 1f);
         bodyView.setTextIsSelectable(true);
-        bodyView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(6));
-        card.addView(bodyView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        bodyView.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8));
+        card.addView(bodyView, LayoutHelper.createLinear(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         if (mediaView != null) {
             card.addView(mediaView);
@@ -1771,45 +1857,58 @@ public class NovagramHistoryActivity extends BaseFragment {
 
         LinearLayout actions = new LinearLayout(getContext());
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        card.addView(actions, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        actions.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(2));
+        card.addView(actions, LayoutHelper.createLinear(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         if (onCopy != null) {
-            TextView copyView = new TextView(getContext());
-            copyView.setText("Копировать");
-            copyView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader));
-            copyView.setTextSize(14);
-            copyView.setTypeface(Typeface.DEFAULT_BOLD);
-            copyView.setPadding(0, AndroidUtilities.dp(4), AndroidUtilities.dp(16), AndroidUtilities.dp(4));
-            copyView.setOnClickListener(v -> onCopy.run());
-            actions.addView(copyView, LayoutHelper.createLinear(
-                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+            TextView copyView = makeCardAction("Копировать",
+                    Theme.key_windowBackgroundWhiteBlueHeader, onCopy);
+            LinearLayout.LayoutParams copyParams = LayoutHelper.createLinear(
+                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
+            copyParams.rightMargin = AndroidUtilities.dp(8);
+            actions.addView(copyView, copyParams);
         }
         if (onDelete != null && deleteLabel != null) {
-            TextView deleteView = new TextView(getContext());
-            deleteView.setText(deleteLabel);
-            deleteView.setTextColor(getThemedColor(Theme.key_text_RedRegular));
-            deleteView.setTextSize(14);
-            deleteView.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4));
-            deleteView.setOnClickListener(v -> onDelete.run());
+            TextView deleteView = makeCardAction(deleteLabel,
+                    Theme.key_text_RedRegular, onDelete);
             actions.addView(deleteView, LayoutHelper.createLinear(
                     LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
         }
-
-        View divider = new View(getContext());
-        divider.setBackgroundColor(getThemedColor(Theme.key_divider));
-        card.addView(divider, LayoutHelper.createLinear(
-                LayoutHelper.MATCH_PARENT, 1, Gravity.BOTTOM));
+        if (onCopy != null) {
+            card.setOnLongClickListener(v -> {
+                onCopy.run();
+                return true;
+            });
+        }
         listContainer.addView(card, cardParams);
     }
 
-    private void addEmpty(String text) {
-        TextView empty = new TextView(getContext());
-        empty.setText(text);
-        empty.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
-        empty.setTextSize(15);
-        empty.setGravity(Gravity.CENTER);
-        empty.setPadding(0, AndroidUtilities.dp(32), 0, AndroidUtilities.dp(32));
-        listContainer.addView(empty, LayoutHelper.createLinear(
+    private void addEmpty(String title, String detail) {
+        LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(48),
+                AndroidUtilities.dp(16), AndroidUtilities.dp(48));
+        TextView titleView = new TextView(getContext());
+        titleView.setText(title);
+        titleView.setTextSize(16);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        box.addView(titleView, LayoutHelper.createLinear(
+                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        TextView detailView = new TextView(getContext());
+        detailView.setText(detail);
+        detailView.setTextSize(14);
+        detailView.setGravity(Gravity.CENTER);
+        detailView.setLineSpacing(AndroidUtilities.dp(2), 1f);
+        detailView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        LinearLayout.LayoutParams detailParams = LayoutHelper.createLinear(
+                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
+        detailParams.topMargin = AndroidUtilities.dp(6);
+        box.addView(detailView, detailParams);
+        listContainer.addView(box, LayoutHelper.createLinear(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
     }
 
@@ -1817,16 +1916,24 @@ public class NovagramHistoryActivity extends BaseFragment {
         TextView more = new TextView(getContext());
         more.setText("Показать ещё");
         more.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader));
-        more.setTextSize(15);
+        more.setTextSize(14);
         more.setTypeface(Typeface.DEFAULT_BOLD);
         more.setGravity(Gravity.CENTER);
-        more.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12));
+        more.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12),
+                AndroidUtilities.dp(16), AndroidUtilities.dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(AndroidUtilities.dp(12));
+        bg.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        more.setBackground(bg);
         more.setOnClickListener(v -> {
             limit += PAGE_SIZE;
             reload();
         });
-        listContainer.addView(more, LayoutHelper.createLinear(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        LinearLayout.LayoutParams params = LayoutHelper.createLinear(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
+        params.topMargin = AndroidUtilities.dp(2);
+        params.bottomMargin = AndroidUtilities.dp(12);
+        listContainer.addView(more, params);
     }
 
     private void copyEntry(JSONObject snapshot, byte[] blob) {
