@@ -20,8 +20,16 @@ import org.telegram.tgnet.ConnectionsManager;
  */
 public final class NovagramVpn {
 
+    private static final String KEY_VPN_DISABLED_PROXY = "novagram_vpn_disabled_proxy";
     private static ConnectivityManager.NetworkCallback registeredCallback;
-    private static volatile boolean vpnDisabledProxy = false;
+
+    private static boolean isVpnDisabledProxy() {
+        return MessagesController.getGlobalMainSettings().getBoolean(KEY_VPN_DISABLED_PROXY, false);
+    }
+
+    private static void setVpnDisabledProxy(boolean disabled) {
+        MessagesController.getGlobalMainSettings().edit().putBoolean(KEY_VPN_DISABLED_PROXY, disabled).apply();
+    }
 
     private NovagramVpn() {
     }
@@ -71,10 +79,10 @@ public final class NovagramVpn {
                             return;
                         }
                         if (vpn && SharedConfig.isProxyEnabled()) {
-                            vpnDisabledProxy = true;
+                            setVpnDisabledProxy(true);
                             setProxyEnabled(false);
-                        } else if (!vpn && vpnDisabledProxy && !SharedConfig.isProxyEnabled()) {
-                            vpnDisabledProxy = false;
+                        } else if (!vpn && isVpnDisabledProxy() && !SharedConfig.isProxyEnabled()) {
+                            setVpnDisabledProxy(false);
                             setProxyEnabled(true);
                         }
                     });
@@ -100,19 +108,19 @@ public final class NovagramVpn {
     public static void applyNow() {
         org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
             if (!NovagramConfig.disableProxyWhenVpn) {
-                if (vpnDisabledProxy && !SharedConfig.isProxyEnabled()) {
-                    vpnDisabledProxy = false;
+                if (isVpnDisabledProxy() && !SharedConfig.isProxyEnabled()) {
+                    setVpnDisabledProxy(false);
                     setProxyEnabled(true);
                 }
                 return;
             }
             if (isVpnEnabled()) {
                 if (SharedConfig.isProxyEnabled()) {
-                    vpnDisabledProxy = true;
+                    setVpnDisabledProxy(true);
                     setProxyEnabled(false);
                 }
-            } else if (vpnDisabledProxy && !SharedConfig.isProxyEnabled()) {
-                vpnDisabledProxy = false;
+            } else if (isVpnDisabledProxy() && !SharedConfig.isProxyEnabled()) {
+                setVpnDisabledProxy(false);
                 setProxyEnabled(true);
             }
             registerNetworkCallback();

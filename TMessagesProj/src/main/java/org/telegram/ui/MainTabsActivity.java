@@ -1305,7 +1305,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             .add(NotificationCenter.fileLoadProgressChanged)
             .add(NotificationCenter.fileLoadFailed)
             .add(NotificationCenter.notificationsCountUpdated)
-            .add(NotificationCenter.dialogsNeedReload)
+            .addGlobal(NotificationCenter.dialogsNeedReload)
             .add(NotificationCenter.updateInterfaces)
             .add(NotificationCenter.mainUserInfoChanged)
             .add(NotificationCenter.contactsPermissionBadgeCheck)

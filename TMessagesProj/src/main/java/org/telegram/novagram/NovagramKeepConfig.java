@@ -176,6 +176,21 @@ public class NovagramKeepConfig {
         }
     }
 
+    private static Long topicFromTopicKey(String key) {
+        if (key == null) {
+            return null;
+        }
+        int colon = key.indexOf(':');
+        if (colon <= 0 || colon + 1 >= key.length()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(key.substring(colon + 1));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private static boolean isTopicKeyForChat(String key, long dialogId) {
         Long id = dialogFromTopicKey(key);
         return id != null && id == dialogId;
@@ -565,8 +580,8 @@ public class NovagramKeepConfig {
         ensureLoaded();
         org.json.JSONObject json = new org.json.JSONObject();
         try {
-            json.put("always", toJsonArray(ghostAlways));
-            json.put("never", toJsonArray(ghostNever));
+            json.put("always", toWireIdArray(ghostAlways));
+            json.put("never", toWireIdArray(ghostNever));
         } catch (org.json.JSONException e) {
             FileLog.e(e);
         }
@@ -594,7 +609,8 @@ public class NovagramKeepConfig {
         }
         int merged = 0;
         for (int i = 0; i < arr.length(); i++) {
-            long dialogId = arr.optLong(i, 0);
+            long wireId = arr.optLong(i, 0);
+            long dialogId = NovagramHistoryStore.fromWirePeerId(wireId);
             if (dialogId == 0 || opposite.contains(dialogId)) {
                 continue;
             }
@@ -615,25 +631,39 @@ public class NovagramKeepConfig {
         try {
             Set<Long> both = new HashSet<>(deletedAlways);
             both.retainAll(editedAlways);
-            json.put("always", toJsonArray(both));
-            json.put("deleted_always", toJsonArray(deletedAlways));
-            json.put("edited_always", toJsonArray(editedAlways));
-            json.put("deleted_off", toJsonArray(deletedOff));
-            json.put("edited_off", toJsonArray(editedOff));
-            json.put("topic_deleted_always", toJsonArray(topicDeletedAlways));
-            json.put("topic_edited_always", toJsonArray(topicEditedAlways));
-            json.put("topic_deleted_off", toJsonArray(topicDeletedOff));
-            json.put("topic_edited_off", toJsonArray(topicEditedOff));
+            json.put("always", toWireIdArray(both));
+            json.put("deleted_always", toWireIdArray(deletedAlways));
+            json.put("edited_always", toWireIdArray(editedAlways));
+            json.put("deleted_off", toWireIdArray(deletedOff));
+            json.put("edited_off", toWireIdArray(editedOff));
+            json.put("topic_deleted_always", toWireTopicArray(topicDeletedAlways));
+            json.put("topic_edited_always", toWireTopicArray(topicEditedAlways));
+            json.put("topic_deleted_off", toWireTopicArray(topicDeletedOff));
+            json.put("topic_edited_off", toWireTopicArray(topicEditedOff));
         } catch (org.json.JSONException e) {
             FileLog.e(e);
         }
         return json;
     }
 
-    private static org.json.JSONArray toJsonArray(Set<?> source) {
+    private static org.json.JSONArray toWireIdArray(Set<Long> source) {
         org.json.JSONArray arr = new org.json.JSONArray();
-        for (Object id : source) {
-            arr.put(String.valueOf(id));
+        for (Long id : source) {
+            if (id != null && id != 0) {
+                arr.put(String.valueOf(NovagramHistoryStore.toWirePeerId(id)));
+            }
+        }
+        return arr;
+    }
+
+    private static org.json.JSONArray toWireTopicArray(Set<String> source) {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (String key : source) {
+            Long dialogId = dialogFromTopicKey(key);
+            Long topicId = topicFromTopicKey(key);
+            if (dialogId != null && topicId != null) {
+                arr.put(NovagramHistoryStore.toWirePeerId(dialogId) + ":" + topicId);
+            }
         }
         return arr;
     }
@@ -667,12 +697,13 @@ public class NovagramKeepConfig {
         }
         int merged = 0;
         for (int i = 0; i < arr.length(); i++) {
-            long dialogId;
+            long wireId;
             try {
-                dialogId = Long.parseLong(arr.optString(i, "0"));
+                wireId = Long.parseLong(arr.optString(i, "0"));
             } catch (NumberFormatException e) {
-                dialogId = arr.optLong(i, 0);
+                wireId = arr.optLong(i, 0);
             }
+            long dialogId = NovagramHistoryStore.fromWirePeerId(wireId);
             if (dialogId == 0 || opposite.contains(dialogId)) {
                 continue;
             }
@@ -689,10 +720,17 @@ public class NovagramKeepConfig {
         }
         int merged = 0;
         for (int i = 0; i < arr.length(); i++) {
-            String key = arr.optString(i, "");
-            if (dialogFromTopicKey(key) == null) {
+            String rawKey = arr.optString(i, "");
+            Long wireDialog = dialogFromTopicKey(rawKey);
+            Long topicId = topicFromTopicKey(rawKey);
+            if (wireDialog == null || topicId == null) {
                 continue;
             }
+            long dialogId = NovagramHistoryStore.fromWirePeerId(wireDialog);
+            if (dialogId == 0) {
+                continue;
+            }
+            String key = topicKey(dialogId, topicId);
             if (opposite.contains(key)) {
                 continue;
             }

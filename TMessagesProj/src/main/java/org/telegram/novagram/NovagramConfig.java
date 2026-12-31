@@ -1846,7 +1846,7 @@ public class NovagramConfig {
         } else if (!isUser) {
             return "Group #" + num;
         }
-        String name = MASKED_NAMES[Math.abs(hash) % MASKED_NAMES.length];
+        String name = MASKED_NAMES[(hash & 0x7fffffff) % MASKED_NAMES.length];
         return name + " #" + num;
     }
 

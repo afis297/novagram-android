@@ -1147,6 +1147,12 @@ public class NovagramOfflinePreloader {
                     // localized fallbacks like "Фотография" for captionless media.
                     cm.text = msg.message != null ? msg.message : "";
                     cm.out = msg.out;
+                    if (msg.reply_to != null && msg.reply_to.reply_to_msg_id != 0) {
+                        cm.replyToMsgId = msg.reply_to.reply_to_msg_id;
+                    }
+                    if (msg.edit_date > 0) {
+                        cm.editDate = msg.edit_date;
+                    }
                     cm.fromId = msg.from_id != null ? MessageObject.getPeerId(msg.from_id) : (msg.out ? UserConfig.getInstance(account).getClientUserId() : (dialogId > 0 ? dialogId : 0));
                     if (dialogId < 0 && org.telegram.messenger.ChatObject.isForum(MessagesController.getInstance(account).getChat(-dialogId))) {
                         cm.topicId = (int) MessageObject.getTopicId(account, msg, true);
@@ -1451,6 +1457,12 @@ public class NovagramOfflinePreloader {
                 cm.date = msg.date;
                 cm.text = msg.message != null ? msg.message : "";
                 cm.out = msg.out;
+                if (msg.reply_to != null && msg.reply_to.reply_to_msg_id != 0) {
+                    cm.replyToMsgId = msg.reply_to.reply_to_msg_id;
+                }
+                if (msg.edit_date > 0) {
+                    cm.editDate = msg.edit_date;
+                }
                 cm.topicId = topic.id;
                 cm.fromId = msg.from_id != null ? MessageObject.getPeerId(msg.from_id) : (msg.out ? myUid : 0);
                 cm.postAuthor = msg.post_author;

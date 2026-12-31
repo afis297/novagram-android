@@ -1403,9 +1403,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
             case BUTTON_DISABLE_PROXY_WHEN_VPN:
                 NovagramConfig.setDisableProxyWhenVpn(!NovagramConfig.disableProxyWhenVpn);
                 updateList();
-                if (NovagramConfig.disableProxyWhenVpn) {
-                    org.telegram.novagram.NovagramVpn.applyNow();
-                }
+                org.telegram.novagram.NovagramVpn.applyNow();
                 break;
 
 

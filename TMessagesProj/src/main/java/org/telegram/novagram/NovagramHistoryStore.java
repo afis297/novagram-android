@@ -896,10 +896,9 @@ public final class NovagramHistoryStore {
         if (database == null) {
             return 0;
         }
-        // Skip an identical latest revision (the same edit can be observed by both the
-        // storage thread and the chat UI).
-        EditRow latest = latestEditLocked(database, account, dialogId, mid);
-        if (latest != null && sameRevision(latest.snapshot, snapshot, latest.editDate, editDate)) {
+        // Skip any duplicate revision already stored for this message (guards against
+        // both double-observation on storage/UI threads and repeated LAN imports).
+        if (hasMatchingEditLocked(database, account, dialogId, mid, snapshot, editDate)) {
             return 0;
         }
         ContentValues values = new ContentValues();
@@ -935,6 +934,62 @@ public final class NovagramHistoryStore {
             FileLog.e(e);
             return 0;
         }
+    }
+
+    private static boolean hasMatchingEditLocked(
+            SQLiteDatabase database, int account, long dialogId, int mid,
+            String snapshot, int editDate) {
+        Cursor cursor = null;
+        try {
+            cursor = database.query("edited_messages",
+                    new String[]{"edit_date", "snapshot"},
+                    "account_id=? AND dialog_id=? AND mid=?",
+                    new String[]{String.valueOf(account), String.valueOf(dialogId), String.valueOf(mid)},
+                    null, null, "id DESC", "200");
+            while (cursor != null && cursor.moveToNext()) {
+                int existingDate = cursor.getInt(0);
+                String existingSnapshot = cursor.getString(1);
+                if (sameRevision(existingSnapshot, snapshot, existingDate, editDate)) {
+                    return true;
+                }
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return false;
+    }
+
+    /** Returns archived media paths/basenames still referenced by live DB rows. */
+    public static java.util.HashSet<String> referencedMediaPaths() {
+        java.util.HashSet<String> refs = new java.util.HashSet<>();
+        SQLiteDatabase database = db();
+        if (database == null) {
+            return refs;
+        }
+        Cursor cursor = null;
+        try {
+            cursor = database.rawQuery(
+                    "SELECT DISTINCT media_path FROM deleted_messages WHERE media_path != '' "
+                            + "UNION SELECT DISTINCT media_path FROM edited_messages WHERE media_path != ''",
+                    null);
+            while (cursor != null && cursor.moveToNext()) {
+                String path = cursor.getString(0);
+                if (path != null && !path.isEmpty()) {
+                    refs.add(path);
+                    int slash = path.lastIndexOf('/');
+                    if (slash >= 0 && slash + 1 < path.length()) {
+                        refs.add(path.substring(slash + 1));
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return refs;
     }
 
     private static EditRow latestEditLocked(SQLiteDatabase database, int account, long dialogId, int mid) {
@@ -1060,6 +1115,12 @@ public final class NovagramHistoryStore {
             return false;
         }
         if (!jsonField(oldSnapshot, "mt").equals(jsonField(newSnapshot, "mt"))) {
+            return false;
+        }
+        if (!jsonField(oldSnapshot, "mname").equals(jsonField(newSnapshot, "mname"))) {
+            return false;
+        }
+        if (!jsonField(oldSnapshot, "mime").equals(jsonField(newSnapshot, "mime"))) {
             return false;
         }
         if (newEdit != 0 && oldEdit != 0 && newEdit != oldEdit) {

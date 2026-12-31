@@ -549,16 +549,25 @@ public class NovagramDeletedMessages {
                 return;
             }
             String keepName = keepFile != null ? keepFile.getName() : null;
+            java.util.HashSet<String> referenced = NovagramHistoryStore.referencedMediaPaths();
             java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
             for (File f : files) {
                 if (total <= maxBytes) {
                     break;
                 }
-                if (f.isFile() && !f.getName().equals(keepName)) {
-                    long len = f.length();
-                    if (f.delete()) {
-                        total -= len;
-                    }
+                if (!f.isFile()) {
+                    continue;
+                }
+                String name = f.getName();
+                if (name.equals(keepName)
+                        || name.startsWith("tmp_")
+                        || referenced.contains(name)
+                        || referenced.contains(f.getAbsolutePath())) {
+                    continue;
+                }
+                long len = f.length();
+                if (f.delete()) {
+                    total -= len;
                 }
             }
         } catch (Throwable e) {
