@@ -33,10 +33,13 @@ public class NovagramProxyHelper {
     }
 
     public static boolean isValidMtprotoSecret(String secret) {
-        if (TextUtils.isEmpty(secret)) {
+        if (secret == null) {
             return false;
         }
         secret = secret.trim();
+        if (secret.isEmpty()) {
+            return false;
+        }
         // 32+ hex characters (typical MTProto secret, dd+secret, or ee+secret+domain)
         if (secret.matches("^[0-9a-fA-F]{32,}$")) {
             return true;
@@ -54,19 +57,6 @@ public class NovagramProxyHelper {
 
     public static boolean isMtproto(ProxyInfo info) {
         return info != null && !TextUtils.isEmpty(info.settings.getAddress()) && isValidPort(info.settings.getPort()) && !TextUtils.isEmpty(info.settings.getSecret()) && isValidMtprotoSecret(info.settings.getSecret());
-    }
-
-    private static String proxyDedupeKey(ProxyInfo p) {
-        if (p == null || p.settings == null) {
-            return "";
-        }
-        String host = p.settings.getAddress() != null ? p.settings.getAddress().trim().toLowerCase(java.util.Locale.ROOT) : "";
-        while (host.endsWith(".")) {
-            host = host.substring(0, host.length() - 1);
-        }
-        String secret = p.settings.getSecret() != null ? p.settings.getSecret().trim() : "";
-        String type = p.settings.getType() != null ? p.settings.getType().name() : "";
-        return host + ":" + p.settings.getPort() + ":" + type + ":" + secret;
     }
 
     public static List<ProxyInfo> parseMtprotoProxies(String text) {
@@ -147,7 +137,7 @@ public class NovagramProxyHelper {
         if (info == null) {
             return;
         }
-        String key = proxyDedupeKey(info);
+        String key = getProxyKey(info);
         if (key.isEmpty() || seen.contains(key)) {
             return;
         }
@@ -294,8 +284,18 @@ public class NovagramProxyHelper {
         while (addr.endsWith(".")) {
             addr = addr.substring(0, addr.length() - 1);
         }
-        String type = p.settings.getType() != null ? p.settings.getType().name() : "";
-        return addr + ":" + p.settings.getPort() + ":" + type;
+        ProxySettings.Type type = p.settings.getType();
+        String key = addr + ":" + p.settings.getPort() + ":" + (type != null ? type.name() : "");
+        if (type == ProxySettings.Type.MTPROTO) {
+            String secret = p.settings.getSecret() != null ? p.settings.getSecret().trim() : "";
+            return key + ":" + secret;
+        }
+        if (type == ProxySettings.Type.SOCKS5) {
+            String user = p.settings.getUser() != null ? p.settings.getUser() : "";
+            String pass = p.settings.getPassword() != null ? p.settings.getPassword() : "";
+            return key + ":" + user + ":" + pass;
+        }
+        return key;
     }
 
     public static int deduplicateProxies() {
@@ -369,7 +369,7 @@ public class NovagramProxyHelper {
             if (SharedConfig.currentProxy != null && newCurrent != null) {
                 SharedConfig.currentProxy = newCurrent;
             }
-            SharedConfig.saveConfig();
+            SharedConfig.saveProxyList();
         }
         return removed;
     }
@@ -401,7 +401,7 @@ public class NovagramProxyHelper {
             }
             return 0;
         });
-        SharedConfig.saveConfig();
+        SharedConfig.saveProxyList();
     }
 
     public static int deleteUnavailableProxies(int mode) {

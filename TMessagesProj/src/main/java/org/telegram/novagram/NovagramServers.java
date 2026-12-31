@@ -155,6 +155,11 @@ public class NovagramServers {
 
     private static final Object customServersLock = new Object();
     private static volatile List<NovagramServer> cachedCustomServers;
+    // Hot path: ImageLocation/FileLoader/ImageLoader call serverScopeKeyForAccount for every
+    // image/file key on bind. Without this cache each call rebuilt the server list and parsed
+    // the builtin identity JSON from SharedPreferences.
+    private static final java.util.Map<Integer, String> serverScopeKeyCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     public static List<NovagramServer> loadCustomServers() {
         synchronized (customServersLock) {
@@ -189,6 +194,7 @@ public class NovagramServers {
                     array.put(s.toJson());
                 }
                 cachedCustomServers = new ArrayList<>(customs);
+                serverScopeKeyCache.clear();
                 getPrefs().edit().putString(KEY_CUSTOM_SERVERS, array.toString()).apply();
             } catch (Exception e) {
                 FileLog.e(e);
@@ -251,6 +257,7 @@ public class NovagramServers {
     }
 
     public static void setServerForAccount(String serverId, int accountNum) {
+        serverScopeKeyCache.remove(accountNum);
         getPrefs().edit().putString(KEY_ACCOUNT_SERVER + accountNum, serverId).apply();
     }
 
@@ -273,6 +280,7 @@ public class NovagramServers {
      * key applied) until the user happens to pick a server again.
      */
     public static void clearServerForAccount(int accountNum) {
+        serverScopeKeyCache.remove(accountNum);
         getPrefs().edit().remove(KEY_ACCOUNT_SERVER + accountNum).apply();
     }
 
@@ -290,11 +298,16 @@ public class NovagramServers {
      * still share one scope.
      */
     public static String serverScopeKeyForAccount(int accountNum) {
-        NovagramServer s = getServerForAccount(accountNum);
-        if (s == null || s.isTelegram || TextUtils.isEmpty(s.host)) {
-            return "";
+        String cached = serverScopeKeyCache.get(accountNum);
+        if (cached != null) {
+            return cached;
         }
-        return s.host.toLowerCase(java.util.Locale.US);
+        NovagramServer s = getServerForAccount(accountNum);
+        String key = (s == null || s.isTelegram || TextUtils.isEmpty(s.host))
+                ? ""
+                : s.host.toLowerCase(java.util.Locale.US);
+        serverScopeKeyCache.put(accountNum, key);
+        return key;
     }
 
     /**

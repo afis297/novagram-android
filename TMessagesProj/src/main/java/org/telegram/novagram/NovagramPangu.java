@@ -59,6 +59,17 @@ public final class NovagramPangu {
                 || type == Character.ENCLOSING_MARK;
     }
 
+    private static boolean isCjkChar(char ch) {
+        return (ch >= '\u3040' && ch <= '\u309F')
+                || (ch >= '\u30A0' && ch <= '\u30FF')
+                || (ch >= '\u31F0' && ch <= '\u31FF')
+                || (ch >= '\u3100' && ch <= '\u312F')
+                || (ch >= '\u31A0' && ch <= '\u31BF')
+                || (ch >= '\u3400' && ch <= '\u4DBF')
+                || (ch >= '\u4E00' && ch <= '\u9FFF')
+                || (ch >= '\uF900' && ch <= '\uFAFF');
+    }
+
     public static String stripZalgo(String text) {
         if (text == null || text.isEmpty()) {
             return text;
@@ -107,11 +118,19 @@ public final class NovagramPangu {
         int from = 0;
         while ((offset = text.indexOf("://", from)) >= 0) {
             int start = offset;
-            while (start > 0 && !Character.isWhitespace(text.charAt(start - 1))) {
+            while (start > 0) {
+                char prev = text.charAt(start - 1);
+                if (Character.isWhitespace(prev) || isCjkChar(prev)) {
+                    break;
+                }
                 start--;
             }
             int end = offset + 3;
-            while (end < text.length() && !Character.isWhitespace(text.charAt(end))) {
+            while (end < text.length()) {
+                char next = text.charAt(end);
+                if (Character.isWhitespace(next) || isCjkChar(next)) {
+                    break;
+                }
                 end++;
             }
             if (start > from) {
@@ -129,14 +148,24 @@ public final class NovagramPangu {
         }
         StringBuilder result = new StringBuilder();
         boolean nextIsUrl = false;
+        boolean afterUrl = false;
         for (String part : parts) {
             if (nextIsUrl) {
+                if (result.length() > 0 && isCjkChar(result.charAt(result.length() - 1))) {
+                    result.append(' ');
+                }
                 result.append(part);
                 nextIsUrl = false;
+                afterUrl = true;
             } else if (part.isEmpty()) {
                 nextIsUrl = true;
             } else {
-                result.append(cook(part));
+                String cooked = cook(part);
+                if (afterUrl && cooked.length() > 0 && isCjkChar(cooked.charAt(0))) {
+                    result.append(' ');
+                }
+                result.append(cooked);
+                afterUrl = false;
             }
         }
         return result.toString();

@@ -95,7 +95,7 @@ final class NovagramSyncCrypto {
     }
 
     static boolean verifySyncAuth(String secret, String method, String path, byte[] body, String header) {
-        if (TextUtils.isEmpty(secret) || TextUtils.isEmpty(header)) {
+        if (secret == null || secret.isEmpty() || header == null || header.isEmpty()) {
             return false;
         }
         int colon = header.indexOf(':');

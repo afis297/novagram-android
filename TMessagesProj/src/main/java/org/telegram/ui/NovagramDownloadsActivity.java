@@ -333,6 +333,7 @@ public class NovagramDownloadsActivity extends BaseFragment {
             }
         }
         System.arraycopy(counts, 0, tabCounts, 0, counts.length);
+        final boolean hasActive = counts[TAB_DOWNLOADING] > 0 || counts[TAB_UPLOADING] > 0;
         updateChipLabels();
         updateFilterChips();
 

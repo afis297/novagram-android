@@ -3519,8 +3519,9 @@ public class NovagramOfflineCache {
                             // couple of seconds while the settings screen is open. Parsing 28 JSON
                             // files under that lock starved saveMessages during preloading (observed
                             // as 370ms "Long monitor contention" in logcat), so preloading appeared
-                            // to stall. Read the snapshot directly instead.
-                            info.messageCount = countMessagesInFile(file);
+                            // to stall. Read the snapshot directly instead, reusing the stamp cache
+                            // (updated under the same file-length/mtime check as getCachedMessageCount).
+                            info.messageCount = countMessagesInFile(file, account + "_" + dialogId);
                             result.add(info);
 
                             stats.chatCount++;
@@ -3560,10 +3561,19 @@ public class NovagramOfflineCache {
      * size guard is shared with readFileUtf8(); the scan deliberately avoids synchronized helpers
      * so it cannot starve live message caching.
      */
-    private int countMessagesInFile(File file) {
+    private int countMessagesInFile(File file, String cacheKey) {
         try {
-            if (file.length() <= 2) {
+            long length = file.length();
+            if (length <= 2) {
                 return 0;
+            }
+            String stamp = length + ":" + file.lastModified();
+            String cached = cachedMessageCounts.get(cacheKey);
+            if (cached != null && cached.startsWith(stamp + ":")) {
+                try {
+                    return Integer.parseInt(cached.substring(stamp.length() + 1));
+                } catch (NumberFormatException ignore) {
+                }
             }
             String jsonStr = readFileUtf8(file);
             if (jsonStr == null || jsonStr.isEmpty()) {
@@ -3577,6 +3587,7 @@ public class NovagramOfflineCache {
                     count++;
                 }
             }
+            cachedMessageCounts.put(cacheKey, stamp + ":" + count);
             return count;
         } catch (Throwable e) {
             return 0;
