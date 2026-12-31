@@ -1285,7 +1285,7 @@ public class NovagramConfig {
     }
 
     public static synchronized void setVoiceFilterMode(int mode) {
-        int clamped = Math.max(0, Math.min(7, mode));
+        int clamped = Math.max(0, Math.min(NovagramVoiceFilter.MODE_COUNT - 1, mode));
         NovagramVoiceFilter.activeMode = clamped;
         if (voiceFilterMode != clamped) {
             voiceFilterMode = clamped;
@@ -1360,6 +1360,8 @@ public class NovagramConfig {
         }
         adblockWhitelist.clear();
         loadConfig();
+        settingsUpdatedAt = System.currentTimeMillis();
+        saveConfig();
         NovagramVoiceFilter.activeMode = voiceFilterMode;
         org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.dialogsNeedReload);

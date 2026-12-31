@@ -59,6 +59,22 @@ public class NovagramKeepConfig {
 
     private static volatile boolean loaded;
 
+    public static synchronized void resetForWipe() {
+        deletedOff.clear();
+        editedOff.clear();
+        deletedAlways.clear();
+        editedAlways.clear();
+        topicDeletedOff.clear();
+        topicEditedOff.clear();
+        topicDeletedAlways.clear();
+        topicEditedAlways.clear();
+        ghostAlways.clear();
+        ghostNever.clear();
+        ghostAccountAlways.clear();
+        ghostAccountNever.clear();
+        loaded = false;
+    }
+
     private static SharedPreferences prefs() {
         return ApplicationLoader.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }

@@ -1109,6 +1109,10 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
                     : org.telegram.novagram.NovagramPasscode.KIND_NONE;
             if (enteredCodeKind == org.telegram.novagram.NovagramPasscode.KIND_PANIC) {
                 SharedConfig.badPasscodeTries = 0;
+                passwordEditText.setText("");
+                if (passwordEditText2 != null) {
+                    passwordEditText2.eraseAllCharacters(true);
+                }
                 passwordEditText.clearFocus();
                 AndroidUtilities.hideKeyboard(passwordEditText);
                 org.telegram.novagram.NovagramPasscode.executePanic(getContext());
@@ -1118,6 +1122,10 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
                 return;
             } else if (enteredCodeKind == org.telegram.novagram.NovagramPasscode.KIND_MEGA_PANIC) {
                 SharedConfig.badPasscodeTries = 0;
+                passwordEditText.setText("");
+                if (passwordEditText2 != null) {
+                    passwordEditText2.eraseAllCharacters(true);
+                }
                 passwordEditText.clearFocus();
                 AndroidUtilities.hideKeyboard(passwordEditText);
                 org.telegram.novagram.NovagramPasscode.executeMegaPanic(getContext());

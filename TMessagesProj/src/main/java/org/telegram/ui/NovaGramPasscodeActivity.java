@@ -40,7 +40,7 @@ public class NovaGramPasscodeActivity extends UniversalFragment {
 
     private CharSequence autoLockText(int seconds) {
         if (seconds <= 0) {
-            return "Сразу";
+            return "Выключено";
         }
         if (seconds < 60) {
             return seconds + " сек";
@@ -70,6 +70,7 @@ public class NovaGramPasscodeActivity extends UniversalFragment {
                     SharedConfig.passcodeSalt = new byte[0];
                     SharedConfig.passcodeRetryInMs = 0;
                     SharedConfig.saveConfig();
+                    org.telegram.novagram.NovagramPasscode.clearAll();
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didSetPasscode);
                     if (listView != null && listView.adapter != null) {
                         listView.adapter.update(true);

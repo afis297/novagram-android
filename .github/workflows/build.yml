@@ -43,6 +43,15 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
+
+      - name: Verify tag matches Android version
+        if: env.IS_RELEASE == 'true'
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          FILE_VER="$(awk -F= '/^APP_VERSION_NAME=/ {print $2; exit}' gradle.properties)"
+          echo "Tag version: $TAG_VER, gradle.properties: $FILE_VER"
+          test "$TAG_VER" = "$FILE_VER" || { echo "Version mismatch!"; exit 1; }
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4

@@ -497,15 +497,19 @@ public class NovaGramOfflineSettingsActivity extends UniversalFragment {
                 builder.setTitle(LocaleController.getString(R.string.NovagramOffClearTitle));
                 builder.setMessage(LocaleController.getString(R.string.NovagramOffClearMessage2));
                 builder.setPositiveButton(LocaleController.getString(R.string.NovagramOffClear), (dialog, which) -> {
-                    cache.clearCache();
-                    chats.clear();
-                    stats = null;
-                    statsLoaded = false;
-                    updateList();
-                    BulletinFactory.of(this).createSimpleBulletin(
-                            R.drawable.msg_delete,
-                            LocaleController.getString(R.string.NovagramOffCleared)).show();
-                    AndroidUtilities.runOnUIThread(this::refreshStats, 500);
+                    cache.clearCacheAsync(() -> {
+                        if (getParentActivity() == null) {
+                            return;
+                        }
+                        chats.clear();
+                        stats = null;
+                        statsLoaded = false;
+                        updateList();
+                        BulletinFactory.of(this).createSimpleBulletin(
+                                R.drawable.msg_delete,
+                                LocaleController.getString(R.string.NovagramOffCleared)).show();
+                        refreshStats();
+                    });
                 });
                 builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                 showDialog(builder.create());

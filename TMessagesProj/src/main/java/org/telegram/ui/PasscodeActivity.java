@@ -1023,6 +1023,17 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
                 return;
             }
 
+            if (org.telegram.novagram.NovagramPasscode.checkPanicCode(firstPassword)
+                    || org.telegram.novagram.NovagramPasscode.checkMegaPanicCode(firstPassword)) {
+                firstPassword = null;
+                passcodeSetStep = 0;
+                if (getParentActivity() != null) {
+                    Toast.makeText(getParentActivity(),
+                            "Обычный код не может совпадать с кодом паники",
+                            Toast.LENGTH_LONG).show();
+                }
+                return;
+            }
             boolean isFirst = SharedConfig.passcodeHash.isEmpty();
             try {
                 SharedConfig.passcodeSalt = new byte[16];

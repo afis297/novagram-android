@@ -855,10 +855,34 @@ public class NovagramTags {
                                 sock.getOutputStream().write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
                                 continue;
                             }
-                            applySyncPayload(incoming);
+                            final JSONObject incomingFinal = incoming;
+                            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                try {
+                                    applySyncPayload(incomingFinal);
+                                } catch (Throwable e) {
+                                    FileLog.e(e);
+                                } finally {
+                                    latch.countDown();
+                                }
+                            });
+                            try {
+                                latch.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                            } catch (InterruptedException ignored) {
+                                Thread.currentThread().interrupt();
+                            }
                         }
                         byte[] respAad = NovagramSyncCrypto.buildSyncAad("res", method, path, requestNonce);
                         byte[] resp = sealSyncPayload(buildSyncPayload(), curSecret, respAad).toString().getBytes(StandardCharsets.UTF_8);
+                        if (resp.length > MAX_SYNC_BYTES) {
+                            JSONObject slim = buildSyncPayload();
+                            slim.remove("editHistory");
+                            resp = sealSyncPayload(slim, curSecret, respAad).toString().getBytes(StandardCharsets.UTF_8);
+                            if (resp.length > MAX_SYNC_BYTES) {
+                                slim.remove("deleted");
+                                resp = sealSyncPayload(slim, curSecret, respAad).toString().getBytes(StandardCharsets.UTF_8);
+                            }
+                        }
                         String respAuth = buildSyncAuth(curSecret, method, path, resp);
                         String hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nX-Novagram-Auth: " + respAuth + "\r\nContent-Length: " + resp.length + "\r\nConnection: close\r\n\r\n";
                         OutputStream out = sock.getOutputStream();

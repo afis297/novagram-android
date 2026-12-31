@@ -181,33 +181,39 @@ public final class NovagramMessageDetails {
             int titleH = (int) Math.ceil(titlePaint.descent() - titlePaint.ascent());
             int metaH = (int) Math.ceil(metaPaint.descent() - metaPaint.ascent());
             int cardH = innerPad + titleH + 18 + bodyLayout.getHeight() + 24 + metaH + innerPad;
-            int height = cardH + 2 * outerPad;
+            final int maxHeight = 4096;
+            int height = Math.min(cardH + 2 * outerPad, maxHeight);
+            int maxBodyHeight = Math.max(0, height - 2 * outerPad - innerPad * 2 - titleH - 18 - 24 - metaH);
 
             Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(bmp);
-            canvas.drawColor(bgColor);
+            File outFile = new File(fragment.getParentActivity().getCacheDir(), "novagram_shot_latest.png");
+            try {
+                Canvas canvas = new Canvas(bmp);
+                canvas.drawColor(bgColor);
 
-            Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            cardPaint.setColor(cardColor);
-            canvas.drawRoundRect(new RectF(outerPad, outerPad, width - outerPad, height - outerPad), 28f, 28f, cardPaint);
+                Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                cardPaint.setColor(cardColor);
+                canvas.drawRoundRect(new RectF(outerPad, outerPad, width - outerPad, height - outerPad), 28f, 28f, cardPaint);
 
-            float x = outerPad + innerPad;
-            float y = outerPad + innerPad - titlePaint.ascent();
-            canvas.drawText(sender, x, y, titlePaint);
+                float x = outerPad + innerPad;
+                float y = outerPad + innerPad - titlePaint.ascent();
+                canvas.drawText(sender, x, y, titlePaint);
 
-            canvas.save();
-            canvas.translate(x, outerPad + innerPad + titleH + 18);
-            bodyLayout.draw(canvas);
-            canvas.restore();
+                canvas.save();
+                canvas.translate(x, outerPad + innerPad + titleH + 18);
+                canvas.clipRect(0, 0, textWidth, maxBodyHeight);
+                bodyLayout.draw(canvas);
+                canvas.restore();
 
-            float metaY = outerPad + innerPad + titleH + 18 + bodyLayout.getHeight() + 24 - metaPaint.ascent();
-            canvas.drawText((TextUtils.isEmpty(time) ? "" : time + "  •  ") + "NovaGram", x, metaY, metaPaint);
+                float metaY = height - outerPad - innerPad - metaPaint.descent();
+                canvas.drawText((TextUtils.isEmpty(time) ? "" : time + "  •  ") + "NovaGram", x, metaY, metaPaint);
 
-            File outFile = new File(fragment.getParentActivity().getCacheDir(), "novagram_shot_" + message.getId() + ".png");
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                }
+            } finally {
+                bmp.recycle();
             }
-            bmp.recycle();
 
             if (AndroidUtilities.copyImageToClipboard(outFile, null)) {
                 BulletinFactory.of(fragment).createCopyBulletin("Снимок сообщения скопирован").show();

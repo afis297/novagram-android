@@ -6,6 +6,17 @@
 ## [Unreleased]
 
 ### Исправлено
+- Аудит безопасности и стабильности (Android):
+  - `NovagramE2EE`, `SendMessagesHelper`: добавлен строгий `hasEncryptedPrefix` для guard'ов отправки/редактирования (обычный base64/hex ≥80 символов больше не уходит открытым текстом).
+  - `novagram_backup_rules.xml`, `novagram_data_extraction_rules.xml`, `NovaGramSettingsActivity`: исключены все `novagram_*.xml` и `novagram_history.db*` из cloud-backup/device-transfer; вырезаны API-ключи и прокси-секреты из JSON-экспорта; добавлено подтверждение импорта из буфера и применение/остановка прокси после импорта/сброса.
+  - `NovagramPasscode`, `NovaGramPasscodeActivity`, `PasscodeActivity`, `PasscodeView`: fallback `PBKDF2WithHmacSHA1` (`pbkdf2sha1:`) для API < 26, запрет совпадения обычного PIN с panic/mega-panic, `clearAll()` при удалении кода, подпись «Выключено» для `autoLockIn=0`, `performLogout(1)` (отзыв сессии на сервере), сброс `NovagramKeepConfig.resetForWipe()`, очистка обоих полей ввода, вынос дискового wipe в фоновый поток с буфером 64 КБ и одним `sync()`.
+  - `NovagramChatVault`, `MessagesController`, `DialogsActivity`, `ChatActivity`, `NovagramOfflinePreloader`, `NovaGramSettingsActivity`: единая проверка сейфа в `checkCanOpenChat` с одноразовым grant (закрывает обходы через уведомления/контакты/профиль), отмена уведомлений и кэша при блокировке, биометрия при снятии защиты, подтверждение «Открыть все», проверка `isLocked` в preloader.
+  - `NovagramOfflineCache`, `NovagramOfflinePreloader`, `NovaGramOfflineSettingsActivity`: удаление `.tmp`/`.corrupt` в `deleteChatCache`, очистка prefs при срабатывании лимита размера, `clearCacheAsync` с отменой preload, `cancelAccountPreloads`/`cancelAll`, проверка `isClientActivated()` и `backgroundSyncAccounts` в фоновом цикле, исправлен обратный порядок `LOAD_FORWARD`.
+  - `NovagramHistoryActivity`, `NovagramMessageDetails`: диалог подтверждения перед очисткой архива, вынос «Копировать всё» и очистки в фон, `markLocalDeleted` вместо `forgetKept` при удалении записи, лимит высоты снимка (`4096`), `bmp.recycle()` в `finally`, перезапись одного `novagram_shot_latest.png`.
+  - `NovagramTags`: применение LAN sync payload на UI-потоке с ожиданием `CountDownLatch`, fallback-обрезка `editHistory`/`deleted` при превышении `MAX_SYNC_BYTES`.
+  - `MediaController`, `NovagramConfig`, `ThemeActivity`: проверка результата `reencodePcmToOgg` и `writeFrame != 0` (отмена отправки при сбое фильтра вместо отправки оригинала), сохранение `rawPcm` до отправки (`send == 1`), чётное выравнивание PCM, расширен clamp `setVoiceFilterMode` до `MODE_COUNT - 1`, обновление `settingsUpdatedAt` при сбросе и изменении `bubbleRadius`.
+  - `HttpGetTask`, `HttpGetBitmapTask`, `NovagramServers`: лимиты размера ответов (1 МБ текст / 2 МБ изображение), `inJustDecodeBounds` + `inSampleSize` (макс. 1024 px), запрет SVG по HTTP; исправлен бренд «NovaGram (тест)».
+  - `.github/workflows/build.yml`: добавлены `persist-credentials: false` и проверка совпадения тега с `APP_VERSION_NAME`.
 - `MessagesController.getMaxMessageLength()` и `getCaptionMaxLengthLimit()` проверяют реальный серверный флаг `user.premium` вместо `getUserConfig().isPremium()`, чтобы при включённом «Локальном Premium» длинные сообщения снова нарезались по 4096 символов вместо отказа сервера (`MESSAGE_TOO_LONG`).
 
 ## [13.4.6.6] — 2026-12-29

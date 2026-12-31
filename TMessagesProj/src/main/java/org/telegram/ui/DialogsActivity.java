@@ -8294,6 +8294,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
                 final Bundle vaultArgs = new Bundle(args);
+                final long vaultDialogId = dialogId;
                 final boolean globalSearchCopy = isGlobalSearch;
                 final int msgIdCopy = message_id;
                 final long sDialogIdCopy = searchDialogId;
@@ -8311,6 +8312,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                     searchViewPager.dialogsSearchAdapter.putRecentSearch(sDialogIdCopy, sObjCopy);
                                 }
                             }
+                            org.telegram.novagram.NovagramChatVault.grantOnce(currentAccount, vaultDialogId);
                             presentFragment(new ChatActivity(vaultArgs));
                         });
                 return;

@@ -19,6 +19,7 @@ public class HttpGetTask extends AsyncTask<String, Void, String> {
     // would otherwise hang far longer than any UI flow should ever wait.
     private static final int CONNECT_TIMEOUT_MS = 4000;
     private static final int READ_TIMEOUT_MS = 6000;
+    private static final int MAX_RESPONSE_CHARS = 1024 * 1024;
 
     private final HashMap<String, String> headers = new HashMap<>();
     private final Utilities.Callback<String> callback;
@@ -50,21 +51,26 @@ public class HttpGetTask extends AsyncTask<String, Void, String> {
             urlConnection.setDoInput(true);
 
             int statusCode = urlConnection.getResponseCode();
-            BufferedReader in;
-            if (statusCode >= 200 && statusCode < 300) {
-                in = new BufferedReader(new InputStreamReader(urlConnection.getInputStream()));
-            } else {
-                in = new BufferedReader(new InputStreamReader(urlConnection.getErrorStream()));
+            java.io.InputStream stream = (statusCode >= 200 && statusCode < 300)
+                    ? urlConnection.getInputStream()
+                    : urlConnection.getErrorStream();
+            if (stream == null) {
+                return null;
             }
-
-            StringBuilder response = new StringBuilder();
-            String line;
-            while ((line = in.readLine()) != null) {
-                response.append(line);
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(stream))) {
+                StringBuilder response = new StringBuilder();
+                char[] buf = new char[4096];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (response.length() + n > MAX_RESPONSE_CHARS) {
+                        throw new java.io.IOException("Response too large");
+                    }
+                    response.append(buf, 0, n);
+                }
+                return response.toString();
+            } finally {
+                urlConnection.disconnect();
             }
-            in.close();
-
-            return response.toString();
 
         } catch (Exception e) {
             this.exception = e;

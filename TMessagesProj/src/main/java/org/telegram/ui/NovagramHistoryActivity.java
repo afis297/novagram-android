@@ -44,11 +44,13 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.Utilities;
 import org.telegram.novagram.NovagramDeletedMessages;
 import org.telegram.novagram.NovagramEditHistory;
 import org.telegram.novagram.NovagramHistoryStore;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BulletinFactory;
@@ -368,58 +370,99 @@ public class NovagramHistoryActivity extends BaseFragment {
     }
 
     private void copyAll() {
-        StringBuilder out = new StringBuilder();
-        if (mode == MODE_DELETED) {
-            ArrayList<NovagramHistoryStore.DeletedRow> rows = queryDeletedRows(0, 0);
-            for (NovagramHistoryStore.DeletedRow row : rows) {
-                JSONObject snapshot = parse(row.snapshot);
-                String header = formatDeletedHeader(row, snapshot);
-                String body = NovagramHistoryStore.displayText(snapshot, null);
-                if (out.length() > 0) out.append("\n\n");
-                out.append(header).append('\n').append(body);
+        final int currentMode = mode;
+        final long currentDialogId = dialogId;
+        final int currentMessageId = messageId;
+        final String currentQuery = effectiveSearch();
+        final String currentMediaFilter = mediaFilter;
+        final String currentSearchKind = TextUtils.isEmpty(currentQuery) ? null : searchKindForQuery();
+        final String currentBodyText = currentText;
+        Utilities.globalQueue.postRunnable(() -> {
+            StringBuilder out = new StringBuilder();
+            if (currentMode == MODE_DELETED) {
+                String kind = TextUtils.isEmpty(currentMediaFilter) ? null : currentMediaFilter;
+                ArrayList<NovagramHistoryStore.DeletedRow> rows =
+                        NovagramDeletedMessages.queryDeleted(currentDialogId, currentQuery, kind, currentSearchKind, 0, 0);
+                for (NovagramHistoryStore.DeletedRow row : rows) {
+                    JSONObject snapshot = parse(row.snapshot);
+                    String header = formatDeletedHeader(row, snapshot);
+                    String body = NovagramHistoryStore.displayText(snapshot, null);
+                    if (out.length() > 0) out.append("\n\n");
+                    out.append(header).append('\n').append(body);
+                }
+            } else {
+                if (!currentBodyText.isEmpty()) {
+                    out.append("Текущая версия\n").append(currentBodyText);
+                }
+                ArrayList<NovagramHistoryStore.EditRow> rows =
+                        NovagramEditHistory.queryRevisions(currentDialogId, currentMessageId, currentQuery, 0, 0);
+                for (NovagramHistoryStore.EditRow row : rows) {
+                    JSONObject snapshot = parse(row.snapshot);
+                    String header = formatEditHeader(row, snapshot);
+                    String body = NovagramHistoryStore.displayText(snapshot, null);
+                    if (out.length() > 0) out.append("\n\n");
+                    out.append(header).append('\n').append(body);
+                }
             }
-        } else {
-            if (!currentText.isEmpty()) {
-                out.append("Текущая версия\n").append(currentText);
-            }
-            ArrayList<NovagramHistoryStore.EditRow> rows =
-                    NovagramEditHistory.queryRevisions(dialogId, messageId, effectiveSearch(), 0, 0);
-            for (NovagramHistoryStore.EditRow row : rows) {
-                JSONObject snapshot = parse(row.snapshot);
-                String header = formatEditHeader(row, snapshot);
-                String body = NovagramHistoryStore.displayText(snapshot, null);
-                if (out.length() > 0) out.append("\n\n");
-                out.append(header).append('\n').append(body);
-            }
-        }
-        if (out.length() == 0) {
-            if (BulletinFactory.canShowBulletin(this)) {
-                BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Нечего копировать").show();
-            }
-            return;
-        }
-        copyText(out.toString());
+            final String result = out.toString();
+            AndroidUtilities.runOnUIThread(() -> {
+                if (getParentActivity() == null) {
+                    return;
+                }
+                if (result.isEmpty()) {
+                    if (BulletinFactory.canShowBulletin(this)) {
+                        BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Нечего копировать").show();
+                    }
+                    return;
+                }
+                copyText(result);
+            });
+        });
     }
 
     private void confirmClear() {
-        if (mode == MODE_DELETED) {
-            int count = NovagramDeletedMessages.clearDeleted(dialogId);
-            if (limit < PAGE_SIZE) limit = PAGE_SIZE;
-            reload();
-            if (count > 0 && BulletinFactory.canShowBulletin(this)) {
-                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check,
-                        "Удалено из сохранённых: " + count).show();
-            }
-        } else {
-            ArrayList<NovagramHistoryStore.EditRow> rows =
-                    NovagramHistoryStore.queryEdits(NovagramHistoryStore.currentAccount(),
-                            dialogId, messageId, null, 0, 0);
-            for (NovagramHistoryStore.EditRow row : rows) {
-                NovagramEditHistory.deleteRevision(row.id);
-            }
-            limit = PAGE_SIZE;
-            reload();
+        if (getParentActivity() == null) {
+            return;
         }
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(mode == MODE_DELETED ? "Очистить сохранённые?" : "Очистить историю правок?");
+        builder.setMessage(mode == MODE_DELETED
+                ? "Все сохранённые удалённые сообщения будут удалены без возможности восстановления."
+                : "Все сохранённые версии этого сообщения будут удалены без возможности восстановления.");
+        builder.setPositiveButton("Очистить", (dialog, which) -> {
+            final int currentMode = mode;
+            final long currentDialogId = dialogId;
+            final int currentMessageId = messageId;
+            final int account = NovagramHistoryStore.currentAccount();
+            Utilities.globalQueue.postRunnable(() -> {
+                final int count;
+                if (currentMode == MODE_DELETED) {
+                    count = NovagramDeletedMessages.clearDeleted(currentDialogId);
+                } else {
+                    ArrayList<NovagramHistoryStore.EditRow> rows =
+                            NovagramHistoryStore.queryEdits(account, currentDialogId, currentMessageId, null, 0, 0);
+                    for (NovagramHistoryStore.EditRow row : rows) {
+                        NovagramEditHistory.deleteRevision(row.id);
+                    }
+                    count = rows.size();
+                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (getParentActivity() == null) {
+                        return;
+                    }
+                    limit = PAGE_SIZE;
+                    reload();
+                    if (count > 0 && BulletinFactory.canShowBulletin(this)) {
+                        BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check,
+                                currentMode == MODE_DELETED
+                                        ? "Удалено из сохранённых: " + count
+                                        : "Удалено версий: " + count).show();
+                    }
+                });
+            });
+        });
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        showDialog(builder.create());
     }
 
     private void reload() {
@@ -446,7 +489,8 @@ public class NovagramHistoryActivity extends BaseFragment {
                 addEntryCard(header, body, mediaView, () -> {
                     copyEntry(snapshot, row.blob);
                 }, () -> {
-                    NovagramDeletedMessages.forgetKept(row.dialogId, row.mid);
+                    // Record a tombstone so LAN sync does not resurrect the removed message.
+                    NovagramDeletedMessages.markLocalDeleted(row.dialogId, row.mid);
                     reload();
                 }, "Удалить из сохранённых");
             }

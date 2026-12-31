@@ -3533,7 +3533,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                 && org.telegram.novagram.NovagramE2EE.isE2EEActive(editOwnerId, peer)
                                 && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(editOwnerId, peer)
                                 && !editText.isEmpty()
-                                && !org.telegram.novagram.NovagramE2EE.isEncrypted(editText)) {
+                                && !org.telegram.novagram.NovagramE2EE.hasEncryptedPrefix(editText)) {
                             String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(editOwnerId, peer, editText);
                             if (enc == null) {
                                 AndroidUtilities.runOnUIThread(() -> Toast.makeText(
@@ -3633,7 +3633,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     && org.telegram.novagram.NovagramE2EE.isE2EEActive(ownerId, editPeerView)
                     && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(ownerId, editPeerView)
                     && !message.isEmpty()
-                    && !org.telegram.novagram.NovagramE2EE.isEncrypted(message)) {
+                    && !org.telegram.novagram.NovagramE2EE.hasEncryptedPrefix(message)) {
                 String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(ownerId, editPeerView, message);
                 if (enc == null) {
                     AndroidUtilities.runOnUIThread(() -> Toast.makeText(
@@ -4550,7 +4550,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
             boolean e2ee = org.telegram.novagram.NovagramE2EE.isE2EEActive(ownerId, peer)
                     && org.telegram.novagram.NovagramE2EE.isE2EEEnabled(ownerId, peer);
-            if (e2ee && message != null && !message.isEmpty() && !org.telegram.novagram.NovagramE2EE.isEncrypted(message)) {
+            if (e2ee && message != null && !message.isEmpty() && !org.telegram.novagram.NovagramE2EE.hasEncryptedPrefix(message)) {
                 String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(ownerId, peer, message);
                 if (enc == null) {
                     AndroidUtilities.runOnUIThread(() -> Toast.makeText(
@@ -4562,7 +4562,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 sendMessageParams.message = enc;
                 entities = null;
             }
-            if (e2ee && caption != null && !caption.isEmpty() && !org.telegram.novagram.NovagramE2EE.isEncrypted(caption)) {
+            if (e2ee && caption != null && !caption.isEmpty() && !org.telegram.novagram.NovagramE2EE.hasEncryptedPrefix(caption)) {
                 String enc = org.telegram.novagram.NovagramE2EE.encryptMessage(ownerId, peer, caption);
                 if (enc == null) {
                     AndroidUtilities.runOnUIThread(() -> Toast.makeText(

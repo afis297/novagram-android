@@ -477,15 +477,23 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 } else {
                     args.putLong("chat_id", -did);
                 }
+                NovagramChatVault.grantOnce(currentAccount, did);
                 presentFragment(new ChatActivity(args));
             });
             b.setNeutralButton("Открыть все", (d, w) -> {
-                for (long did : ids) {
-                    NovagramChatVault.setLocked(currentAccount, did, false);
-                }
-                org.telegram.messenger.NotificationCenter.getInstance(currentAccount)
-                        .postNotificationName(org.telegram.messenger.NotificationCenter.dialogsNeedReload);
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                AlertDialog.Builder confirm = new AlertDialog.Builder(getParentActivity());
+                confirm.setTitle("Снять защиту со всех чатов?");
+                confirm.setMessage("Все скрытые чаты снова появятся в общем списке и уведомлениях.");
+                confirm.setPositiveButton("Открыть все", (cd, cw) -> {
+                    for (long did : ids) {
+                        NovagramChatVault.setLocked(currentAccount, did, false);
+                    }
+                    org.telegram.messenger.NotificationCenter.getInstance(currentAccount)
+                            .postNotificationName(org.telegram.messenger.NotificationCenter.dialogsNeedReload);
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                });
+                confirm.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+                showDialog(confirm.create());
             });
             b.setNegativeButton(LocaleController.getString(R.string.Close), null);
             showDialog(b.create());
@@ -2904,7 +2912,13 @@ public class NovaGramSettingsActivity extends UniversalFragment {
     private void exportSettings() {
         if (getParentActivity() == null) return;
         try {
-            String json = NovagramConfig.exportSettingsJson().toString(2);
+            org.json.JSONObject export = NovagramConfig.exportSettingsJson();
+            export.remove("sttApiKey");
+            export.remove("translateApiKey");
+            export.remove("emergencyProxy");
+            export.remove("cfProxyCustomDomain");
+            export.remove("cfWorkerDomains");
+            String json = export.toString(2);
             org.telegram.messenger.AndroidUtilities.addToClipboard(json);
             java.io.File outFile = new java.io.File(org.telegram.messenger.AndroidUtilities.getCacheDir(), "novagram_settings.json");
             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
@@ -2933,10 +2947,18 @@ public class NovaGramSettingsActivity extends UniversalFragment {
                 return;
             }
             CharSequence text = cm.getPrimaryClip().getItemAt(0).coerceToText(getParentActivity());
-            org.json.JSONObject obj = new org.json.JSONObject(text.toString().trim());
-            NovagramConfig.applySettingsJson(obj, System.currentTimeMillis());
-            updateList();
-            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Настройки импортированы").show();
+            final org.json.JSONObject obj = new org.json.JSONObject(text.toString().trim());
+            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+            builder.setTitle("Импортировать настройки?");
+            builder.setMessage("Настройки NovaGram будут заменены данными из буфера обмена.");
+            builder.setPositiveButton("Импортировать", (d, w) -> {
+                NovagramConfig.applySettingsJson(obj, System.currentTimeMillis());
+                org.telegram.novagram.NovagramTgWsProxy.applyProxyToTelegram(NovagramConfig.tgWsProxyEnabled);
+                updateList();
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Настройки импортированы").show();
+            });
+            builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+            showDialog(builder.create());
         } catch (Exception e) {
             BulletinFactory.of(this).createErrorBulletin("В буфере некорректный JSON настроек").show();
         }
@@ -2949,6 +2971,7 @@ public class NovaGramSettingsActivity extends UniversalFragment {
         builder.setMessage("Все настройки NovaGram вернутся к значениям по умолчанию.");
         builder.setPositiveButton("Сбросить", (d, w) -> {
             NovagramConfig.resetConfig();
+            org.telegram.novagram.NovagramTgWsProxy.applyProxyToTelegram(NovagramConfig.tgWsProxyEnabled);
             updateList();
             BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Настройки сброшены").show();
         });

@@ -11,12 +11,14 @@ import android.os.CancellationSignal;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.UserConfig;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Per-account chat lock vault: hides notifications and gates opening locked
@@ -27,6 +29,8 @@ public final class NovagramChatVault {
     private static final String PREFS_NAME = "novagram_chat_vault";
     private static final String KEY_LOCKED_PREFIX = "locked_";
     private static final Object LOCK = new Object();
+    private static final long GRANT_TTL_MS = 10_000L;
+    private static final ConcurrentHashMap<String, Long> ONE_TIME_GRANTS = new ConcurrentHashMap<>();
 
     private NovagramChatVault() {
     }
@@ -60,6 +64,17 @@ public final class NovagramChatVault {
         }
     }
 
+    public static void grantOnce(int account, long dialogId) {
+        if (dialogId != 0) {
+            ONE_TIME_GRANTS.put(account + "_" + dialogId, System.currentTimeMillis() + GRANT_TTL_MS);
+        }
+    }
+
+    public static boolean consumeGrant(int account, long dialogId) {
+        Long expiresAt = ONE_TIME_GRANTS.remove(account + "_" + dialogId);
+        return expiresAt != null && expiresAt >= System.currentTimeMillis();
+    }
+
     public static void setLocked(int account, long dialogId, boolean locked) {
         if (dialogId == 0) {
             return;
@@ -82,6 +97,17 @@ public final class NovagramChatVault {
                 next.remove(target);
             }
             p.edit().putStringSet(key, next).apply();
+        }
+        if (locked) {
+            ONE_TIME_GRANTS.remove(account + "_" + dialogId);
+            try {
+                NotificationsController.getInstance(account).removeNotificationsForDialog(dialogId);
+            } catch (Throwable ignored) {
+            }
+            try {
+                NovagramOfflineCache.getInstance().deleteChatCache(account, dialogId);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -134,6 +160,7 @@ public final class NovagramChatVault {
     }
 
     public static void clearAll() {
+        ONE_TIME_GRANTS.clear();
         SharedPreferences p = prefs();
         if (p != null) {
             synchronized (LOCK) {

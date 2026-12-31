@@ -1076,7 +1076,8 @@ public class NovagramOfflineCache {
         // A preload/delete race must not recreate a snapshot after the user disabled offline
         // access or for a secret chat.
         if (dialogId == 0 || !isChatOptedIn(dialogId) || DialogObject.isEncryptedDialog(dialogId)
-                || NovagramChatVault.isLocked(account, dialogId)) {
+                || NovagramChatVault.isLocked(account, dialogId)
+                || !UserConfig.getInstance(account).isClientActivated()) {
             return;
         }
         final String chatKey = account + "_" + dialogId;
@@ -2613,10 +2614,7 @@ public class NovagramOfflineCache {
             if (count > 0 && page.size() >= count) break;
             page.add(cm);
         }
-        if (loadType == 1) {
-            // page was collected oldest-first for forward pagination; TL results are newest-first.
-            Collections.reverse(page);
-        }
+        // For LOAD_FORWARD, page is already oldest-first, matching MessagesStorage SQL order.
         list = page;
 
         // Sender names as stored in the snapshot, keyed by user id. Filled lazily below and used to
@@ -3327,15 +3325,26 @@ public class NovagramOfflineCache {
         deleteChatCache(UserConfig.selectedAccount, dialogId);
     }
 
-    public synchronized void deleteChatCache(int account, long dialogId) {
-        File file = getChatFile(account, dialogId);
+    private void deleteSnapshotBundle(File file) {
+        if (file == null) {
+            return;
+        }
         if (file.exists()) {
-            file.delete();
+            safeDelete(file);
         }
-        File legacy = getLegacyChatFile(dialogId);
-        if (legacy.exists()) {
-            legacy.delete();
+        File tmp = tempFileFor(file);
+        if (tmp != null && tmp.exists()) {
+            safeDelete(tmp);
         }
+        File corrupt = new File(file.getParentFile(), file.getName() + ".corrupt");
+        if (corrupt.exists()) {
+            safeDelete(corrupt);
+        }
+    }
+
+    public synchronized void deleteChatCache(int account, long dialogId) {
+        deleteSnapshotBundle(getChatFile(account, dialogId));
+        deleteSnapshotBundle(getLegacyChatFile(dialogId));
         cachedSizeBytes = -1;
         String chatKey = account + "_" + dialogId;
         mediaRegisteredChats.remove(chatKey);
@@ -3394,9 +3403,21 @@ public class NovagramOfflineCache {
 
     /** Runs {@link #clearAccountCache} off the caller's (logout/UI) thread. */
     public void clearAccountCacheAsync(int account) {
+        NovagramOfflinePreloader.getInstance().cancelAccountPreloads(account);
         cacheExecutor.execute(() -> {
             clearAccountCache(account);
             scheduleCacheSizeUpdate();
+        });
+    }
+
+    /** Cancels active preloads and clears the entire offline cache off the UI thread. */
+    public void clearCacheAsync(Runnable onComplete) {
+        NovagramOfflinePreloader.getInstance().cancelAll();
+        cacheExecutor.execute(() -> {
+            clearCache();
+            if (onComplete != null) {
+                AndroidUtilities.runOnUIThread(onComplete);
+            }
         });
     }
 
@@ -3688,15 +3709,46 @@ public class NovagramOfflineCache {
             }
             Collections.sort(allFiles, (f1, f2) -> Long.compare(f1.lastModified(), f2.lastModified()));
             long target = (long) (totalLimit * 0.8);
+            SharedPreferences.Editor prefsEditor = getPrefs().edit();
+            boolean prefsChanged = false;
             for (File f : allFiles) {
                 long length = f.length();
                 if (!f.delete()) {
                     continue;
                 }
+                String name = f.getName();
+                if (name.startsWith("chat_") && name.endsWith(".json")) {
+                    deleteSnapshotBundle(f);
+                    try {
+                        long dialogId = Long.parseLong(name.substring(5, name.length() - 5));
+                        File parent = f.getParentFile();
+                        String parentName = parent != null ? parent.getName() : "";
+                        if (parentName.startsWith("acc_")) {
+                            int account = Integer.parseInt(parentName.substring(4));
+                            String chatKey = account + "_" + dialogId;
+                            mediaRegisteredChats.remove(chatKey);
+                            pendingPhotoPaths.remove(chatKey);
+                            pendingSaveMessages.remove(chatKey);
+                            cachedMessageCounts.remove(chatKey);
+                            lastTrimmedReadMax.remove(chatKey);
+                            prefsEditor
+                                    .remove(KEY_SYNC_PREFIX + chatKey)
+                                    .remove(KEY_SYNCED_TOP_PREFIX + chatKey)
+                                    .remove(KEY_PENDING_READ_PREFIX + chatKey)
+                                    .remove(KEY_PENDING_UNREAD_PREFIX + chatKey);
+                            prefsChanged = true;
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
                 size -= length;
                 if (size < target) {
                     break;
                 }
+            }
+            if (prefsChanged) {
+                invalidateSnapshotCache();
+                prefsEditor.apply();
             }
         } finally {
             sizeCheckPending = false;

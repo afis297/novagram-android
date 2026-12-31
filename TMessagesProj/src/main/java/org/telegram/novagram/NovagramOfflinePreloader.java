@@ -317,6 +317,81 @@ public class NovagramOfflinePreloader {
         }
     }
 
+    /** Stops all active preloads (manual and background) and cancels queued media downloads. */
+    public void cancelAll() {
+        final List<String> keys = new ArrayList<>(activeTasks.keySet());
+        for (String key : keys) {
+            PreloadTask task = activeTasks.remove(key);
+            if (task == null) {
+                continue;
+            }
+            task.cancelled.set(true);
+            int token = task.requestToken;
+            if (token != 0) {
+                try {
+                    ConnectionsManager.getInstance(task.account).cancelRequest(token, true);
+                } catch (Throwable ignored) {
+                }
+            }
+            Thread worker = task.workerThread;
+            if (worker != null) {
+                worker.interrupt();
+            }
+        }
+        backgroundSyncAccounts.clear();
+        cancelPendingMediaDownloads(false);
+    }
+
+    /** Stops all active preloads belonging to a single account (e.g. after logout). */
+    public void cancelAccountPreloads(int account) {
+        final String prefix = account + "_";
+        final List<String> keys = new ArrayList<>(activeTasks.keySet());
+        for (String key : keys) {
+            if (!key.startsWith(prefix)) {
+                continue;
+            }
+            PreloadTask task = activeTasks.remove(key);
+            if (task == null) {
+                continue;
+            }
+            task.cancelled.set(true);
+            int token = task.requestToken;
+            if (token != 0) {
+                try {
+                    ConnectionsManager.getInstance(task.account).cancelRequest(token, true);
+                } catch (Throwable ignored) {
+                }
+            }
+            Thread worker = task.workerThread;
+            if (worker != null) {
+                worker.interrupt();
+            }
+        }
+        backgroundSyncAccounts.remove(account);
+        if (!pendingPhotos.isEmpty()) {
+            final List<PendingPhoto> unique = new ArrayList<>(new HashSet<>(pendingPhotos.values()));
+            for (PendingPhoto pending : unique) {
+                if (pending.account != account) {
+                    continue;
+                }
+                if (pending.primaryKey != null) {
+                    pendingPhotos.remove(pending.primaryKey, pending);
+                }
+                if (pending.altKey != null) {
+                    pendingPhotos.remove(pending.altKey, pending);
+                }
+                try {
+                    final FileLoader loader = FileLoader.getInstance(pending.account);
+                    if (pending.document != null) loader.cancelLoadFile(pending.document);
+                    if (pending.photoSize != null) loader.cancelLoadFile(pending.photoSize);
+                    if (pending.primaryKey != null) loader.cancelLoadFile(pending.primaryKey);
+                    if (pending.altKey != null) loader.cancelLoadFile(pending.altKey);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     /**
      * Cancels automatic background preloads when the app leaves the foreground (the local proxy
      * is stopped at the same time), so no requests stay queued while the app is not in use.
@@ -532,6 +607,7 @@ public class NovagramOfflinePreloader {
     public void startPreload(long dialogId, int account) {
         NovagramOfflineCache cache = NovagramOfflineCache.getInstance();
         if (dialogId == 0 || !cache.isChatOptedIn(dialogId)
+                || NovagramChatVault.isLocked(account, dialogId)
                 || isPreloading(account, dialogId) || isE2eeDialog(account, dialogId)
                 || !ApplicationLoader.isNetworkOnline()
                 || ConnectionsManager.getInstance(account).getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
@@ -717,6 +793,7 @@ public class NovagramOfflinePreloader {
             List<TLRPC.Dialog> prioritized = new ArrayList<>();
             for (TLRPC.Dialog d : dialogs) {
                 if (d == null || d.id == 0 || DialogObject.isEncryptedDialog(d.id)
+                        || NovagramChatVault.isLocked(account, d.id)
                         || isE2eeDialog(account, d.id) || !cache.isChatOptedIn(d.id)) {
                     continue;
                 }
@@ -726,6 +803,7 @@ public class NovagramOfflinePreloader {
             }
             for (TLRPC.Dialog d : dialogs) {
                 if (d == null || d.id == 0 || DialogObject.isEncryptedDialog(d.id)
+                        || NovagramChatVault.isLocked(account, d.id)
                         || isE2eeDialog(account, d.id) || !cache.isChatOptedIn(d.id)) {
                     continue;
                 }
@@ -736,6 +814,10 @@ public class NovagramOfflinePreloader {
 
             int syncedCount = 0;
             for (TLRPC.Dialog dialog : prioritized) {
+                if (!backgroundSyncAccounts.contains(account)
+                        || !UserConfig.getInstance(account).isClientActivated()) {
+                    break;
+                }
                 if (syncedCount >= MAX_BACKGROUND_DIALOGS) {
                     break;
                 }

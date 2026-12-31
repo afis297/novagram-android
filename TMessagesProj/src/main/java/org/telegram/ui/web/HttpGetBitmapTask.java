@@ -22,6 +22,8 @@ public class HttpGetBitmapTask extends AsyncTask<String, Void, Bitmap> {
     // otherwise.
     private static final int CONNECT_TIMEOUT_MS = 4000;
     private static final int READ_TIMEOUT_MS = 6000;
+    private static final int MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_DIMENSION = 1024;
 
     private final HashMap<String, String> headers = new HashMap<>();
     private final Utilities.Callback<Bitmap> callback;
@@ -53,14 +55,42 @@ public class HttpGetBitmapTask extends AsyncTask<String, Void, Bitmap> {
             urlConnection.setDoInput(true);
 
             int statusCode = urlConnection.getResponseCode();
-            if (statusCode >= 200 && statusCode < 300) {
-                if (urlConnection.getContentType() != null && urlConnection.getContentType().contains("svg")) {
-                    return SvgHelper.getBitmap(new BufferedInputStream(urlConnection.getInputStream()), 64, 64, false);
+            try {
+                if (statusCode < 200 || statusCode >= 300) {
+                    return null;
                 }
-                return BitmapFactory.decodeStream(new BufferedInputStream(urlConnection.getInputStream()));
-            } else {
+                String contentType = urlConnection.getContentType();
+                if (contentType != null && contentType.toLowerCase(java.util.Locale.ROOT).contains("svg")) {
+                    // Reject untrusted SVG payloads over HTTP to avoid parser abuse/OOM.
+                    return null;
+                }
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                try (BufferedInputStream in = new BufferedInputStream(urlConnection.getInputStream())) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        if (out.size() + n > MAX_IMAGE_BYTES) {
+                            return null;
+                        }
+                        out.write(buf, 0, n);
+                    }
+                }
+                byte[] bytes = out.toByteArray();
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    return null;
+                }
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                int sample = 1;
+                while (bounds.outWidth / sample > MAX_DIMENSION || bounds.outHeight / sample > MAX_DIMENSION) {
+                    sample *= 2;
+                }
+                opts.inSampleSize = sample;
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            } finally {
                 urlConnection.disconnect();
-                return null;
             }
         } catch (Exception e) {
             this.exception = e;

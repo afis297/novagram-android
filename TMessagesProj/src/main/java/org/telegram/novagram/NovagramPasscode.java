@@ -38,6 +38,7 @@ public class NovagramPasscode {
     private static final String KEY_MEGA_PANIC_SALT = "mega_panic_salt";
 
     private static final String PBKDF2_PREFIX = "pbkdf2:";
+    private static final String PBKDF2_SHA1_PREFIX = "pbkdf2sha1:";
     private static final int PBKDF2_ITERATIONS = 100_000;
 
     private static SharedPreferences getPrefs() {
@@ -64,7 +65,9 @@ public class NovagramPasscode {
         }
         byte[] salt = Utilities.hexToBytes(saltHex);
         String computed = hash.startsWith(PBKDF2_PREFIX)
-                ? hashPasscode(passcode, salt)
+                ? hashPasscodeAlgo(passcode, salt, "PBKDF2WithHmacSHA256", PBKDF2_PREFIX)
+                : hash.startsWith(PBKDF2_SHA1_PREFIX)
+                ? hashPasscodeAlgo(passcode, salt, "PBKDF2WithHmacSHA1", PBKDF2_SHA1_PREFIX)
                 : hashPasscodeLegacy(passcode, salt);
         return MessageDigest.isEqual(
                 hash.getBytes(StandardCharsets.UTF_8),
@@ -141,12 +144,20 @@ public class NovagramPasscode {
     }
 
     private static String hashPasscode(String passcode, byte[] salt) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return hashPasscodeAlgo(passcode, salt, "PBKDF2WithHmacSHA256", PBKDF2_PREFIX);
+        }
+        // PBKDF2WithHmacSHA256 was added in API 26; fall back to SHA-1 on API 23-25.
+        return hashPasscodeAlgo(passcode, salt, "PBKDF2WithHmacSHA1", PBKDF2_SHA1_PREFIX);
+    }
+
+    private static String hashPasscodeAlgo(String passcode, byte[] salt, String algorithm, String prefix) {
         try {
             PBEKeySpec spec = new PBEKeySpec(passcode.toCharArray(), salt, PBKDF2_ITERATIONS, 256);
-            SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            SecretKeyFactory skf = SecretKeyFactory.getInstance(algorithm);
             byte[] derived = skf.generateSecret(spec).getEncoded();
             spec.clearPassword();
-            return PBKDF2_PREFIX + Utilities.bytesToHex(derived);
+            return prefix + Utilities.bytesToHex(derived);
         } catch (Exception e) {
             FileLog.e(e);
             throw new IllegalStateException("PBKDF2 unavailable", e);
@@ -168,11 +179,21 @@ public class NovagramPasscode {
     }
 
     private static void wipeNovagramStores(Context context) {
+        wipeNovagramMemory();
+        final Context ctx = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext : context;
+        new Thread(() -> wipeNovagramDisk(ctx), "novagram-panic-wipe").start();
+    }
+
+    private static void wipeNovagramMemory() {
         NovagramE2EE.wipeAllKeys();
         NovagramChatVault.clearAll();
-        NovagramOfflineCache.getInstance().clearCache();
-        Context ctx = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext : context;
         NovagramDeletedMessages.clearMemoryCache();
+        NovagramKeepConfig.resetForWipe();
+    }
+
+    private static void wipeNovagramDisk(Context ctx) {
+        NovagramOfflinePreloader.getInstance().cancelAll();
+        NovagramOfflineCache.getInstance().clearCache();
         NovagramHistoryStore.closeAndDelete(ctx);
         if (ctx != null) {
             wipeDirectorySecure(new File(ctx.getFilesDir(), "owp_deleted_media"));
@@ -180,6 +201,11 @@ public class NovagramPasscode {
             ctx.getSharedPreferences("novagram_keep_messages", Context.MODE_PRIVATE).edit().clear().commit();
             ctx.getSharedPreferences("novagram_deleted_messages", Context.MODE_PRIVATE).edit().clear().commit();
             ctx.getSharedPreferences("novagram_sync_peer", Context.MODE_PRIVATE).edit().clear().commit();
+            ctx.getSharedPreferences("novagram_config", Context.MODE_PRIVATE).edit()
+                    .remove("stt_api_key")
+                    .remove("translate_api_key")
+                    .remove("emergency_proxy")
+                    .commit();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 try {
                     JobScheduler scheduler = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
@@ -206,14 +232,14 @@ public class NovagramPasscode {
 
     public static void executePanic(Context context) {
         try {
-            // 1. Secure wipe of all E2EE keys, offline cache, tags, sync peer, and keep overrides
+            // 1. Clear in-memory keys/stores immediately, then wipe disk off the UI thread.
             wipeNovagramStores(context);
 
-            // 2. Perform logout for all accounts
+            // 2. Revoke sessions on server for all accounts.
             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
                 try {
                     if (UserConfig.getInstance(a).isClientActivated()) {
-                        MessagesController.getInstance(a).performLogout(0);
+                        MessagesController.getInstance(a).performLogout(1);
                     }
                 } catch (Throwable e) {
                     FileLog.e(e);
@@ -232,12 +258,12 @@ public class NovagramPasscode {
 
     public static void executeMegaPanic(Context context) {
         try {
-            // 1. Clear Novagram stores synchronously before logout/wipe
-            wipeNovagramStores(context);
+            // 1. Clear in-memory stores synchronously and request server logout.
+            wipeNovagramMemory();
             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
                 try {
                     if (UserConfig.getInstance(a).isClientActivated()) {
-                        MessagesController.getInstance(a).performLogout(0);
+                        MessagesController.getInstance(a).performLogout(1);
                     }
                 } catch (Throwable ignore) {}
             }
@@ -256,6 +282,7 @@ public class NovagramPasscode {
                     Thread.sleep(500);
                 } catch (InterruptedException ignored) {}
                 try {
+                    wipeNovagramDisk(appCtx);
                     if (appCtx != null) {
                         wipeDirectorySecure(appCtx.getFilesDir());
                         wipeDirectorySecure(appCtx.getCacheDir());
@@ -317,14 +344,15 @@ public class NovagramPasscode {
         try {
             long length = file.length();
             if (length > 0 && length < 50 * 1024 * 1024) { // Don't block forever on gigantic files
-                try (RandomAccessFile raf = new RandomAccessFile(file, "rws")) {
-                    byte[] zeros = new byte[4096];
+                try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
+                    byte[] zeros = new byte[64 * 1024];
                     long written = 0;
                     while (written < length) {
                         int toWrite = (int) Math.min(zeros.length, length - written);
                         raf.write(zeros, 0, toWrite);
                         written += toWrite;
                     }
+                    raf.getFD().sync();
                 }
             }
         } catch (Throwable ignored) {

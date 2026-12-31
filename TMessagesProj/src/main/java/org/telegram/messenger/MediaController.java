@@ -1242,13 +1242,22 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 byte[] arr = new byte[1920];
                 int n;
                 while ((n = fis.read(arr)) > 0) {
+                    if ((n & 1) != 0) {
+                        n--;
+                    }
+                    if (n <= 0) {
+                        continue;
+                    }
                     buf.clear();
                     buf.put(arr, 0, n);
                     buf.flip();
                     if (mode != org.telegram.novagram.NovagramVoiceFilter.MODE_NORMAL) {
                         filter.process(buf, n, mode);
                     }
-                    writeFrame(buf, n);
+                    if (writeFrame(buf, n) != 0) {
+                        stopRecord();
+                        return false;
+                    }
                 }
                 stopRecord();
                 if (tmpOut.exists() && tmpOut.length() > 0) {
@@ -1269,7 +1278,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 if (tmpOut.exists()) {
                     tmpOut.delete();
                 }
-                org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
             }
         }
     }
@@ -4786,12 +4794,21 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private void completeAudioRecordingV2(AudioRecordingSession.Result result) {
         File file = result.getFile();
         if (org.telegram.novagram.NovagramVoiceFilter.activeMode != org.telegram.novagram.NovagramVoiceFilter.MODE_NORMAL && sendAfterDone != 3) {
-            reencodePcmToOgg(org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile(), file, org.telegram.novagram.NovagramVoiceFilter.activeMode);
-        }
-        if (sendAfterDone != 3) {
-            org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
+            boolean filtered = reencodePcmToOgg(org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile(), file, org.telegram.novagram.NovagramVoiceFilter.activeMode);
+            if (!filtered) {
+                if (sendAfterDone == 1) {
+                    org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
+                    org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
+                }
+                AndroidUtilities.runOnUIThread(() -> android.widget.Toast.makeText(
+                        ApplicationLoader.applicationContext,
+                        "Не удалось применить голосовой фильтр — отправка отменена",
+                        android.widget.Toast.LENGTH_SHORT).show());
+                return;
+            }
         }
         if (sendAfterDone == 1) {
+            org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
             org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
         }
         recordingAudioFile = file;
@@ -5547,12 +5564,21 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     legacyRawPcmOut = null;
                 }
                 if (org.telegram.novagram.NovagramVoiceFilter.activeMode != org.telegram.novagram.NovagramVoiceFilter.MODE_NORMAL && (send == 1 || send == 2)) {
-                    reencodePcmToOgg(org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile(), recordingAudioFileToSend_, org.telegram.novagram.NovagramVoiceFilter.activeMode);
-                }
-                if (send != 3) {
-                    org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
+                    boolean filtered = reencodePcmToOgg(org.telegram.novagram.NovagramVoiceFilter.getLastRawPcmFile(), recordingAudioFileToSend_, org.telegram.novagram.NovagramVoiceFilter.activeMode);
+                    if (!filtered) {
+                        if (send == 1) {
+                            org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
+                            org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
+                        }
+                        AndroidUtilities.runOnUIThread(() -> android.widget.Toast.makeText(
+                                ApplicationLoader.applicationContext,
+                                "Не удалось применить голосовой фильтр — отправка отменена",
+                                android.widget.Toast.LENGTH_SHORT).show());
+                        return;
+                    }
                 }
                 if (send == 1) {
+                    org.telegram.novagram.NovagramVoiceFilter.deleteLastRawPcmFile();
                     org.telegram.novagram.NovagramVoiceFilter.resetActiveMode();
                 }
                 final File recordingAudioFileToSend = joinRecord(recordingPrevAudioFileToSend_, recordingAudioFileToSend_, audioToSend);

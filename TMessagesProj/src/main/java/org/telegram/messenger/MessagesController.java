@@ -21842,6 +21842,17 @@ public class MessagesController extends BaseController implements NotificationCe
             dialogId = -chatId;
             chat = getChat(chatId);
         }
+        if (dialogId != 0
+                && org.telegram.novagram.NovagramChatVault.isLocked(currentAccount, dialogId)
+                && !org.telegram.novagram.NovagramChatVault.consumeGrant(currentAccount, dialogId)) {
+            if (fragment.getParentActivity() != null) {
+                android.widget.Toast.makeText(
+                        fragment.getParentActivity(),
+                        "Чат защищён сейфом. Откройте его из раздела «Сейф чатов».",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+            return false;
+        }
         if (user == null && chat == null) {
             return true;
         }

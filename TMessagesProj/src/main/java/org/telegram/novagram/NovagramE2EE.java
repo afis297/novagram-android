@@ -556,6 +556,11 @@ public class NovagramE2EE {
         return null;
     }
 
+    /** Strict prefix check for send/edit guards so plaintext base64/hex tokens are still encrypted. */
+    public static boolean hasEncryptedPrefix(String message) {
+        return message != null && message.startsWith(MARKER + ":");
+    }
+
     public static boolean isEncrypted(String message) {
         if (message == null) return false;
         if (message.startsWith(MARKER + ":")) return true;
